@@ -422,6 +422,7 @@ test('admin Zombies practice runs one boss, one-use supplies and exact restorati
     outsider.chat(`${playerCommand} start insane`);
     await expect(outsider).toHaveReceivedMessage(/You do not have access to this action/);
     player.chat(`${playerCommand} start insane`);
+    await expect(player).toHaveReceivedMessage(/Debug action applied: zombies start/);
     await waitForQa(player, 'status', {
       game: 'zombies', phase: 'active', participants: 1, zombies_wave: 1, zombies_alive: 1, zombies_pending: 0,
     });
@@ -451,9 +452,10 @@ test('admin Zombies practice runs one boss, one-use supplies and exact restorati
     assert.equal(wallet.zombies_iron, '10');
 
     player.chat(`${playerCommand} stop`);
-    await idle(player);
+    await expect(player).toHaveReceivedMessage(/Your pre-event state was restored/);
     await until(() => player.bot.entity.position.distanceTo(origin) < .05 && itemState(player) === original,
       'Admin practice did not return the exact inventory and origin');
+    await idle(player);
   } finally {
     player.chat('/arcevents admin zombies stop');
     observed.stop();

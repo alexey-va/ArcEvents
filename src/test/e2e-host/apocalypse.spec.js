@@ -261,7 +261,8 @@ async function withdrawSourceStack(player,container) {
 async function moveSourceStack(player,container,item) {
   await player.bot._syncWindow(container);
   assert.equal(container.selectedItem,null,'Source container transfer started with a non-empty native cursor');
-  const one=container.slots[item.slot];
+  const sourceSlot=item.slot;
+  const one=container.slots[sourceSlot];
   assert.deepEqual(itemState(one),itemState(item),'The selected source stack changed before transfer');
   const identity=JSON.stringify({...itemState(one),count:0}),amount=one.count;
   // The server syncs an open container's player slots before Mineflayer copies them back to window 0 on close.
@@ -269,13 +270,17 @@ async function moveSourceStack(player,container,item) {
     .filter(item=>item&&JSON.stringify({...itemState(item),count:0})===identity)
     .reduce((total,item)=>total+item.count,0);
   const before=count(),expected=container.slots.slice(0,container.inventoryStart).map(itemState);
-  expected[one.slot]=null;
+  expected[sourceSlot]=null;
   const remaining=JSON.stringify(expected);
   const destination=container.firstEmptySlotRange(container.hotbarStart,container.inventoryEnd);
   assert.notEqual(destination,null,'Source container fixture requires one empty hotbar slot');
   // Type-only withdraw can merge different component-backed items. A native empty-slot swap preserves identity.
-  await player.bot.clickWindow(one.slot,destination-container.hotbarStart,2);
+  await player.bot.clickWindow(sourceSlot,destination-container.hotbarStart,2);
   await player.bot._syncWindow(container);
+  // An earlier full-window reply can arrive first when taking two stacks from the same chest.
+  await until(()=>container.slots[sourceSlot]===null && container.slots[destination]!==null,
+    'Paper did not confirm the source slot emptied into the selected hotbar slot',5000);
+  assert.deepEqual(itemState(container.slots[destination]),itemState(item),'The destination stack differs from the selected source');
   assert.equal(count(),before+amount,'Native source stack transfer changed its identity or quantity');
   assert.equal(container.selectedItem,null,'Native source stack transfer left items on the cursor');
   assert.equal(JSON.stringify(container.slots.slice(0,container.inventoryStart).map(itemState)),remaining,

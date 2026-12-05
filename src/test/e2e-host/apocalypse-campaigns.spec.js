@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@drownek/plugwright';
+import chatMessage from 'prismarine-chat';
 import { Vec3 } from 'vec3';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -134,20 +135,38 @@ async function qa(player) {
   return Object.fromEntries([...line.matchAll(/ (\w+)=(\S+)/g)].map(([, key, value]) => [key, value]));
 }
 
-async function placePlayer(admin, player, realm, point) {
+async function placePlayer(admin, player, realm, point, grounded) {
   await say(admin, `/execute in ${realm} run tp ${player.username} ${point.x} ${point.y} ${point.z}`, /Teleported/);
-  await until(() => player.bot.entity.position.distanceTo(point) < 1.4, `Could not reach fixture position ${point}`);
+  const entity = player.bot.entity;
+  await until(() => (!grounded || entity.onGround) && entity.position.distanceTo(point) < (grounded ? .25 : 1.4),
+    `Could not reach fixture position ${point}`);
 }
 
-async function useObjective(admin, player, realm, block, material, stand) {
-  await placePlayer(admin, player, realm, stand);
+async function useObjective(admin, player, realm, block, material, stand, clue) {
+  await placePlayer(admin, player, realm, stand, Boolean(clue));
   const target = await until(() => {
     const seen = player.bot.blockAt(block);
     return seen?.name === material && seen;
   }, `Expected ${material} for the objective at ${block}`);
   await player.bot.unequip('hand');
-  await player.bot.activateBlock(target);
-  return target;
+  if (!clue) return player.bot.activateBlock(target);
+
+  const { bot } = player;
+  const ChatMessage = chatMessage(bot.registry);
+  let ready = false;
+  const onActionBar = ({ text }) => {
+    if (ChatMessage.fromNotch(text).toString() === `Use · ${clue.action}`) ready = true;
+  };
+  bot._client.on('action_bar', onActionBar);
+  try {
+    await bot.lookAt(block.offset(.5, .5, .5), false);
+    await until(() => ready, `The server did not offer "${clue.action}" at ${block}`);
+  } finally {
+    bot._client.removeListener('action_bar', onActionBar);
+  }
+  const since = player.getMessageBufferIndex();
+  await bot.activateBlock(target);
+  await expect(player).toHaveReceivedMessage(clue.reply, { since });
 }
 
 test('Apocalypse expedition objectives play the radio trail, power the port and commit a horde diversion', async ({player, createPlayer}) => {
@@ -158,9 +177,12 @@ test('Apocalypse expedition objectives play the radio trail, power the port and 
   const given = (key, expected) => until(async () => (await qa(player))[key] === expected, `Expected ${key}=${expected}`);
   try {
     await setWorld(player, ownerWorld, '/events apocalypse my', realm);
-    await useObjective(player, player, realm, new Vec3(-108, 72, -2), 'cartography_table', new Vec3(-106.5, 72, -2.5));
-    await useObjective(player, player, realm, new Vec3(-85, 68, -5), 'waxed_exposed_cut_copper', new Vec3(-84.5, 68, -3.5));
-    await useObjective(player, player, realm, new Vec3(-119, 66, 14), 'note_block', new Vec3(-117.5, 66, 14.5));
+    await useObjective(player, player, realm, new Vec3(-108, 72, -2), 'cartography_table', new Vec3(-106.5, 72, -2.5),
+      { action: 'Inspect map', reply: 'The tank outlet is circled in grease pencil.' });
+    await useObjective(player, player, realm, new Vec3(-85, 68, -5), 'waxed_exposed_cut_copper', new Vec3(-84.5, 66, -3.5),
+      { action: 'Inspect outlet', reply: 'A folded note is tucked under the pipe clamp.' });
+    await useObjective(player, player, realm, new Vec3(-119, 66, 14), 'note_block', new Vec3(-117.5, 66, 14.5),
+      { action: 'Use radio', reply: 'We both made it to shelter.' });
     await given('objClues', '3');
 
     await say(player, `/events apocalypse invite ${helper.username}`, /lasts five minutes/i);
