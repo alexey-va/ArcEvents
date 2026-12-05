@@ -140,6 +140,7 @@ dependencyLocking { lockAllConfigurations() }
 // independent of an ARC checkout.
 val e2eArcJar = providers.gradleProperty("e2eArcJar").map { file(it) }
 val e2eArcCoreJar = providers.gradleProperty("e2eArcCoreJar").map { file(it) }
+val e2eRedisEconomyJar = providers.gradleProperty("e2eRedisEconomyJar").map { file(it) }
 val verifyE2eProvider = tasks.register("verifyE2eProvider") {
     description = "Verifies the standalone provider used by the isolated Paper fixture."
     inputs.file(e2eArcCoreJar).optional()
@@ -174,11 +175,14 @@ plugwright {
         url("https://github.com/retrooper/packetevents/releases/download/v2.12.1/packetevents-spigot-2.12.1.jar")
         url("https://cdn.modrinth.com/data/Vebnzrzj/versions/OrIs0S6b/LuckPerms-Bukkit-5.5.17.jar")
         url("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar")
-        url("https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar")
+        if (!e2eRedisEconomyJar.isPresent) {
+            url("https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar")
+        }
     }
     writeFiles {
         e2eArcJar.orNull?.let { file("plugins/ARC.jar", it) }
         e2eArcCoreJar.orNull?.let { file("plugins/ArcCore.jar", it) }
+        e2eRedisEconomyJar.orNull?.let { file("plugins/rediseconomy-4.5.12.jar", it) }
         file("plugins/ARC/modules/runtime.yml", projectDir.resolve("src/test/e2e/fixtures/arc-runtime.yml"))
         file("plugins/ARC/modules/ops-http.yml", projectDir.resolve("src/test/e2e/fixtures/arc-ops-http.yml"))
         file("plugins/RedisEconomy/config.yml", projectDir.resolve("src/test/e2e/fixtures/rediseconomy.yml"))

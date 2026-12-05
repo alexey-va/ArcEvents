@@ -66,6 +66,9 @@ jobs:
     timeout-minutes: 20
     env:
       TEST_TIMEOUT: "60000"
+      ORG_GRADLE_PROJECT_e2eArcJar: build/e2e-runtime/ARC-1.4.527.jar
+      ORG_GRADLE_PROJECT_e2eArcCoreJar: build/e2e-runtime/ArcCore-0.1.28.jar
+      ORG_GRADLE_PROJECT_e2eRedisEconomyJar: build/e2e-runtime/rediseconomy-4.5.12.jar
     services:
       redis:
         image: redis:7.4-alpine
@@ -78,36 +81,33 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Check out ARC runtime
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: alexey-va/ARC
-          ref: 980984180337697be006ae1526898c35ed56bb83 # ARC 1.4.527, matches the production runtime version
-          path: e2e-arc
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Download the pinned standalone provider
+      - name: Download pinned Paper test plugins
+        # ARC is the production shadow JAR from alexey-va/ARC@980984180337697be006ae1526898c35ed56bb83.
         shell: bash
         run: |
           mkdir -p build/e2e-runtime
-          curl --fail --location --retry 3 --output build/e2e-runtime/ArcCore-0.1.28.jar https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ArcCore/0.1.28/ArcCore-0.1.28.jar
-          echo 'fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a  build/e2e-runtime/ArcCore-0.1.28.jar' | sha256sum --check --strict
-      - name: Build ARC runtime
-        working-directory: e2e-arc
-        run: ./gradlew --no-daemon shadowJar
+          cd build/e2e-runtime
+          curl --fail --fail-early --location --retry 3 --connect-timeout 15 --remote-name-all \
+            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ARC/1.4.527/ARC-1.4.527.jar \
+            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ArcCore/0.1.28/ArcCore-0.1.28.jar \
+            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar
+          sha256sum --check --strict <<'SHA256SUMS'
+          6a9ea43cc237a69c795875f0ee2945e8a8eabec5840b328787e460bf24483041  ARC-1.4.527.jar
+          fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a  ArcCore-0.1.28.jar
+          7ccd1c5fbc43ab1a3345f4c9705b71aa39fbbbd457647c1808629bc86884e51f  rediseconomy-4.5.12.jar
+          SHA256SUMS
       - name: Configure disposable Redis credentials
         run: docker exec "${{ job.services.redis.id }}" redis-cli CONFIG SET requirepass e2e-secret
       - name: Test ArcEvents on real Paper
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p build
-          arc_jar="$(find "$GITHUB_WORKSPACE/e2e-arc/build/libs" -maxdepth 1 -type f -name 'ARC-*.jar' ! -name '*-plain.jar' -print -quit)"
-          test -n "$arc_jar"
-          ./gradlew --no-daemon plugwrightTest -Pe2eArcJar="$arc_jar" -Pe2eArcCoreJar=build/e2e-runtime/ArcCore-0.1.28.jar 2>&1 | tee build/plugwright-e2e.log
+          ./gradlew --no-daemon plugwrightTest 2>&1 | tee build/plugwright-e2e.log
           git diff --exit-code -- src/test/e2e/package-lock.json
       - name: Test hosted arcade modes and Apocalypse on real Paper
         env:
@@ -117,9 +117,7 @@ jobs:
         run: |
           set -o pipefail
           sed -i 's/16379/6379/g' src/test/e2e/fixtures/host-redis.yml
-          arc_jar="$(find "$GITHUB_WORKSPACE/e2e-arc/build/libs" -maxdepth 1 -type f -name 'ARC-*.jar' ! -name '*-plain.jar' -print -quit)"
-          test -n "$arc_jar"
-          ARC_EVENTS_E2E_HOST=1 ./gradlew --no-daemon plugwrightTest -Pe2eArcJar="$arc_jar" -Pe2eArcCoreJar=build/e2e-runtime/ArcCore-0.1.28.jar 2>&1 | tee build/plugwright-host-e2e.log
+          ARC_EVENTS_E2E_HOST=1 ./gradlew --no-daemon plugwrightTest 2>&1 | tee build/plugwright-host-e2e.log
           git diff --exit-code -- src/test/e2e-host/package-lock.json
       - name: Upload E2E results and Paper logs
         if: always()
