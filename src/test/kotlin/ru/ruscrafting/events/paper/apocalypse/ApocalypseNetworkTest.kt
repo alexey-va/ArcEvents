@@ -81,6 +81,7 @@ class ApocalypseNetworkTest : FunSpec({
         val relay = fixture.network()
         val first = requireNotNull(relay.enter(fixture.player) { fixture.player.isOnline }.join())
         val before = JsonParser.parseString(requireNotNull(fixture.pending())).asJsonObject
+        before.keySet() shouldBe setOf("playerId", "origin", "host", "nonce", "at")
 
         val second = requireNotNull(relay.enter(fixture.player) { fixture.player.isOnline }.join())
         val after = JsonParser.parseString(requireNotNull(fixture.pending())).asJsonObject
@@ -92,7 +93,7 @@ class ApocalypseNetworkTest : FunSpec({
         relay.retryEntry(fixture.player, first) { true }.join() shouldBe false
         relay.retryEntry(fixture.player, second) { false }.join() shouldBe false
         relay.retryEntry(fixture.player, second) { true }.join() shouldBe true
-        fixture.network(serverId = "parkour").arrival(APOCALYPSE_PLAYER).join() shouldBe ApocalypseArrival("spawn")
+        fixture.network(serverId = "parkour").arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn")
         relay.retryEntry(fixture.player, second) { true }.join() shouldBe false
         verify(exactly = 3) { fixture.transfer.connect(fixture.player, BackendServerId.of("parkour")) }
     }
@@ -177,12 +178,26 @@ class ApocalypseNetworkTest : FunSpec({
         requireNotNull(fixture.network().enter(fixture.player) { fixture.player.isOnline }.join())
         val raw = fixture.pending()
 
-        fixture.network(serverId = "survival").arrival(APOCALYPSE_PLAYER).join() shouldBe null
+        fixture.network(serverId = "survival").arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe null
         fixture.pending() shouldBe raw
         val host = fixture.network(serverId = "parkour")
-        host.arrival(APOCALYPSE_PLAYER).join() shouldBe ApocalypseArrival("spawn")
-        host.arrival(APOCALYPSE_PLAYER).join() shouldBe null
+        host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn")
+        host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe null
         fixture.pending() shouldBe null
+    }
+
+    test("a reconnect claims the legacy wire only while its connection and observed attempt are current") {
+        val fixture = ApocalypseNetworkFixture()
+        val host = fixture.network(serverId = "parkour")
+        val first = ApocalypseNetworkFixture.ticket()
+        val next = ApocalypseNetworkFixture.ticket(origin = "survival")
+        fixture.seed(first)
+        host.arrival(APOCALYPSE_PLAYER) { false }.join() shouldBe null
+        fixture.pending() shouldBe first
+        host.arrival(APOCALYPSE_PLAYER) { fixture.seed(next); true }.join() shouldBe null
+        fixture.pending() shouldBe next
+        host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("survival")
+        host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe null
     }
 
     test("personal arrivals require host capability and cannot be read as legacy common tickets") {
@@ -199,13 +214,13 @@ class ApocalypseNetworkTest : FunSpec({
             val raw = requireNotNull(relay.enter(fixture.player, target) { true }.join())
             val nonce = JsonParser.parseString(raw).asJsonObject["nonce"].asString
             shouldThrow<IllegalArgumentException> { UUID.fromString(nonce) }
-            host.arrival(APOCALYPSE_PLAYER).join() shouldBe ApocalypseArrival("spawn", target)
-            host.arrival(APOCALYPSE_PLAYER).join() shouldBe null
+            host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn", target)
+            host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe null
         }
         host.advertise(ready = true, campaigns = false).join()
         shouldThrow<CompletionException> { relay.enter(fixture.player, friend) { true }.join() }
         requireNotNull(relay.enter(fixture.player) { true }.join())
-        host.arrival(APOCALYPSE_PLAYER).join() shouldBe ApocalypseArrival("spawn")
+        host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn")
     }
 
     test("a pending transfer can refresh only its original expedition destination") {
@@ -221,7 +236,7 @@ class ApocalypseNetworkTest : FunSpec({
                     .cause?.message shouldBe "arrival already pending"
                 fixture.pending() shouldBe ticket
             }
-            host.arrival(APOCALYPSE_PLAYER).join() shouldBe ApocalypseArrival("spawn", original)
+            host.arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn", original)
         }
     }
 
@@ -229,7 +244,7 @@ class ApocalypseNetworkTest : FunSpec({
         for (raw in listOf("not-json", ApocalypseNetworkFixture.ticket(at = System.currentTimeMillis() - 60_000))) {
             val fixture = ApocalypseNetworkFixture()
             fixture.seed(raw)
-            fixture.network(serverId = "parkour").arrival(APOCALYPSE_PLAYER).join() shouldBe null
+            fixture.network(serverId = "parkour").arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe null
             fixture.pending() shouldBe null
         }
     }

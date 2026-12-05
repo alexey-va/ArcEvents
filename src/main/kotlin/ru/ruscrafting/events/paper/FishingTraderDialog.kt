@@ -30,7 +30,7 @@ internal class FishingTraderDialog(
             return
         }
         val state = adventure.snapshot()
-        runtime.open(player, model(player, state, armory, feedback) { action ->
+        runtime.openInFlow(player, model(player, state, armory, feedback) { action ->
             // A reopened or expired screen cannot spend against a different run or snapshot.
             if (service.fishingAdventure(player) !== adventure || !adventure.canTrade(player)) {
                 runtime.close(player)

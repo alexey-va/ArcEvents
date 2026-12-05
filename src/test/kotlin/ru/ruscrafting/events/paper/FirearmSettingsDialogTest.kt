@@ -54,7 +54,7 @@ class FirearmSettingsDialogTest : StringSpec({
                 val runtime = mockk<PaperDialogRuntime>(relaxed = true)
                 lateinit var screen: PaperDialogScreen
                 lateinit var dismiss: () -> Unit
-                every { runtime.open(player, any(), any(), any(), any()) } answers {
+                every { runtime.openInFlow(player, any(), any(), any(), any()) } answers {
                     screen = secondArg()
                     dismiss = arg(3)
                 }

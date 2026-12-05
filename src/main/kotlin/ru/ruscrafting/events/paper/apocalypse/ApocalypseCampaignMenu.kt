@@ -106,7 +106,7 @@ internal class ApocalypseCampaignMenu(
                      input: PaperDialogTextInput? = null, columns: Int = 1, reopen: (() -> Unit)? = null) {
         val note = Component.join(JoinConfiguration.newlines(), body.map { text(player, it) })
         val panel = DialogTables.filledBody(listOf(listOf(note)), null, 310, listOf(1), DialogTables.PanelSkin.EVERGREEN)
-        runtime.open(player, PaperDialogScreen(title = text(player, title), body = listOf(panel), inputs = listOfNotNull(input),
+        runtime.openInFlow(player, PaperDialogScreen(title = text(player, title), body = listOf(panel), inputs = listOfNotNull(input),
             buttons = buttons, columns = columns, id = "events.apocalypse.campaign.$id"), reopen, {}, escapeCloses(player))
     }
 

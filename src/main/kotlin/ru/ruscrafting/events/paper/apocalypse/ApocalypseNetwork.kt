@@ -7,6 +7,7 @@ import ru.arc.network.NetworkPlayerName
 import ru.arc.paper.network.BackendTransfer
 import ru.arc.paper.network.BackendTransferResult
 import ru.arc.redis.RedisOperations
+import ru.arc.redis.network.RedisArrivalTicket
 import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.paper.EventWork
 import java.util.UUID
@@ -52,6 +53,7 @@ internal class ApocalypseNetwork(
         val nonce = (if (destination == null) "" else CAMPAIGN_NONCE) + UUID.randomUUID()
         val ticket = Ticket(id, c.serverId, c.hostServer, nonce, clock(), destination)
         val encoded = gson.toJson(ticket)
+        val issued = ticket.receipt(encoded)
         return acknowledgeReturn(player.uniqueId, currentConnection).thenCompose {
             redis.loadMapEntries(presence, if (destination == null) c.hostServer else campaignPresence(c.hostServer))
         }.thenCompose { values ->
@@ -60,54 +62,51 @@ internal class ApocalypseNetwork(
             redis.loadMapEntries(key, id)
         }.thenCompose { values ->
             val old = values.firstOrNull()
-            val pending = old?.let { ticket(it, id) }
-            require(pending == null || pending.origin == ticket.origin && pending.host == ticket.host &&
+            val pending = old?.let { raw -> ticket(raw)?.takeIf { it.receipt(raw).isFresh(clock()) } }
+            require(pending == null || pending.playerId == id && pending.origin == ticket.origin && pending.host == ticket.host &&
                 sameDestination(pending.destination, ticket.destination)) { "arrival already pending" }
-            redis.compareAndSetMapEntry(key, id, old, encoded)
+            issued.issue(old)
         }.thenCompose { saved ->
             check(saved) { "arrival changed" }
-            val sent = runCatching {
+            issued.send {
                 work.onMain {
-                    currentConnection() && fresh(ticket) &&
-                        transfer.connect(player, BackendServerId.of(c.hostServer)) == BackendTransferResult.SENT
+                    currentConnection() && issued.isFresh(clock()) &&
+                        transfer.connect(player, issued.destination) == BackendTransferResult.SENT
                 }
-            }.getOrElse { CompletableFuture.failedFuture(it) }
-            sent.handle { accepted, failure ->
-                if (failure == null && accepted == true) CompletableFuture.completedFuture<String?>(encoded)
-                else redis.compareAndSetMapEntry(key, id, encoded, null).handle<String?> { _, cleanupFailure ->
-                    if (failure != null) {
-                        if (cleanupFailure != null && cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
-                        throw failure
-                    }
-                    if (cleanupFailure != null) throw cleanupFailure
-                    null
-                }
-            }.thenCompose { it }
+            }.thenApply { sent -> encoded.takeIf { sent } }
         }
     }
 
     fun retryEntry(player: Player, issued: String, currentConnection: () -> Boolean): CompletableFuture<Boolean> {
         val id = player.uniqueId.toString()
-        val route = ticket(issued, id)
-        if (route == null || route.origin != settings().serverId || route.host != settings().hostServer)
+        val route = ticket(issued)
+        if (route == null || route.playerId != id || route.origin != settings().serverId || route.host != settings().hostServer)
             return CompletableFuture.completedFuture(false)
+        val receipt = route.receipt(issued)
+        if (!receipt.isFresh(clock())) return CompletableFuture.completedFuture(false)
         return redis.loadMapEntries(key, id).thenCompose { values ->
             if (values.firstOrNull() != issued) CompletableFuture.completedFuture(false)
             else work.onMain {
-                if (!currentConnection() || !fresh(route)) false else {
-                    transfer.connect(player, BackendServerId.of(route.host))
+                if (!currentConnection() || !receipt.isFresh(clock())) false else {
+                    // The initial dispatch was accepted. A failed retry cannot revoke that in-flight arrival.
+                    transfer.connect(player, receipt.destination)
                     true
                 }
             }
         }
     }
 
-    fun arrival(playerId: UUID): CompletableFuture<ApocalypseArrival?> = redis.loadMapEntries(key, playerId.toString()).thenCompose { values ->
-        val raw = values.firstOrNull() ?: return@thenCompose CompletableFuture.completedFuture(null)
-        val valid = ticket(raw, playerId.toString())
-        if (valid != null && valid.host != settings().serverId) return@thenCompose CompletableFuture.completedFuture(null)
-        redis.compareAndSetMapEntry(key, playerId.toString(), raw, null).thenApply { consumed ->
-            valid?.takeIf { consumed }?.let { ApocalypseArrival(it.origin, it.destination) }
+    fun arrival(playerId: UUID, currentConnection: () -> Boolean): CompletableFuture<ApocalypseArrival?> {
+        val local = settings()
+        if (local.serverId != local.hostServer) return CompletableFuture.completedFuture(null)
+        val id = playerId.toString()
+        return redis.loadMapEntries(key, id).thenCompose { values ->
+            val raw = values.single() ?: return@thenCompose CompletableFuture.completedFuture(null)
+            val valid = ticket(raw) ?: return@thenCompose redis.compareAndSetMapEntry(key, id, raw, null).thenApply { null }
+            if (valid.origin !in local.network.allowedOrigins) return@thenCompose CompletableFuture.completedFuture(null)
+            valid.receipt(raw).consume(playerId, BackendServerId.of(local.serverId), clock) { work.onMain(currentConnection) }.thenApply { consumed ->
+                if (consumed) ApocalypseArrival(valid.origin, valid.destination) else null
+            }
         }
     }
 
@@ -174,7 +173,7 @@ internal class ApocalypseNetwork(
         }
     }
 
-    private fun ticket(raw: String, playerId: String): Ticket? = runCatching {
+    private fun ticket(raw: String): Ticket? = runCatching {
         require(raw.length <= 1024)
         gson.fromJson(raw, Ticket::class.java).also {
             val nonce = if (it.destination == null) it.nonce else {
@@ -182,17 +181,22 @@ internal class ApocalypseNetwork(
                 it.destination.validate()
                 it.nonce.removePrefix(CAMPAIGN_NONCE)
             }
-            require(it.playerId == playerId && UUID.fromString(nonce).toString() == nonce)
-            require(it.origin in settings().network.allowedOrigins)
+            require(UUID.fromString(it.playerId).toString() == it.playerId && UUID.fromString(nonce).toString() == nonce)
+            BackendServerId.of(it.origin)
             BackendServerId.of(it.host)
-            require(fresh(it))
+            require(it.at in 1..(Long.MAX_VALUE - TICKET_LIFETIME_MS))
         }
     }.getOrNull()
 
-    private fun fresh(ticket: Ticket): Boolean = clock() - ticket.at in 0..30_000
+    private fun Ticket.receipt(raw: String) = RedisArrivalTicket(
+        redis, key, UUID.fromString(playerId), BackendServerId.of(host), at, at + TICKET_LIFETIME_MS, raw,
+    )
 
     private fun sameDestination(first: ApocalypseDestination?, second: ApocalypseDestination?): Boolean =
         if (first == null || second == null) first == second else first.ownerName.equals(second.ownerName, ignoreCase = true)
 
-    private companion object { const val CAMPAIGN_NONCE = "campaign:" }
+    private companion object {
+        const val CAMPAIGN_NONCE = "campaign:"
+        const val TICKET_LIFETIME_MS = 30_000L
+    }
 }

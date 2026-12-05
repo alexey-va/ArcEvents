@@ -61,6 +61,11 @@ use the existing coordinated-restart replacement barrier. Administrator commands
 The western waterfront leads from the bunker bridge to a freight pier. Existing expeditions and player-edited lots survive this map update.
 For a fresh Apocalypse world, open `/events admin apocalypse` on Parkour and choose World reset. Review the checks and confirm to stage the new world for the next Parkour restart.
 The [world rotation runbook](docs/apocalypse-world-reset.md) covers the Parkour switch, recovery checks and rollback.
+
+Apocalypse entry uses the shared `RedisArrivalTicket`. The event host checks
+the player's current connection before claiming the exact pending entry
+attempt. [Apocalypse network](src/main/kotlin/ru/ruscrafting/events/paper/apocalypse/ApocalypseNetwork.kt)
+
 After a failed transition, `/arcevents apocalypse recover` retries the recorded return. The host parks the expedition before transferring the player. The original backend acknowledges arrival against the return ticket in Redis (`arc:events:apocalypse:returns:v1`). Update the host and relays together for end-to-end acknowledgement. Read the
 [reference and fidelity limits](docs/apocalypse-reference.md),
 [economy assessment](docs/economy/apocalypse-20261114.md) and
@@ -703,11 +708,12 @@ translation profile:
 ../ruscrafting-ops/scripts/mc translate arcevents render-check
 ```
 
-Native menus use ArcCore 2.7.69 shared history and the server's Escape preference.
+Native menus use shared ArcCore history and the server's Escape preference.
 Direct `/arcevents` entry starts a new flow. Informational and loading screens
 use one muted footer; the TTT loading result replaces its current visit and
 late replies cannot reopen a dismissed menu. Unsupported clients and tactical
-inventory screens retain the inventory frontend.
+inventory screens retain the inventory frontend. The arc-core release is
+pinned in [build.gradle.kts](build.gradle.kts).
 
 
 ### Optional ARC telemetry and world loading

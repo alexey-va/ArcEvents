@@ -53,7 +53,7 @@ class ArcEventsAdminDialogTest : StringSpec({
             { id, _ -> Component.text(id) }, { false })
         lateinit var screen: PaperDialogScreen
         lateinit var dismiss: () -> Unit
-        every { runtime.open(player, any(), any(), any(), any()) } answers {
+        every { runtime.openInFlow(player, any(), any(), any(), any()) } answers {
             screen = secondArg()
             dismiss = arg(3)
         }
@@ -74,7 +74,7 @@ class ArcEventsAdminDialogTest : StringSpec({
         }
 
         menu.openApocalypse(player)
-        verify(exactly = 0) { runtime.open(player, any(), any(), any(), any()) }
+        verify(exactly = 0) { runtime.openInFlow(player, any(), any(), any(), any()) }
         every { player.hasPermission("arcevents.admin") } returns true
         menu.openApocalypse(player)
         actions() shouldBe listOf("enter", "guide", "locate", "day", "gun", "sound", "reset")
@@ -190,7 +190,7 @@ class ArcEventsAdminDialogTest : StringSpec({
         val menu = ArcEventsAdminDialog(runtime, service, locale, { settings }, command, mockk(relaxed = true),
             { false }, { id, _ -> Component.text(id) }, { false })
         lateinit var screen: PaperDialogScreen
-        every { runtime.open(player, any(), any(), any(), any()) } answers { screen = secondArg() }
+        every { runtime.openInFlow(player, any(), any(), any(), any()) } answers { screen = secondArg() }
         val click = mockk<PaperDialogClickContext> { every { this@mockk.player } returns player }
         fun choose(id: String) = screen.buttons.single { it.id.value == id }.onClick.handle(click)
         fun actions() = screen.buttons.map { it.id.value }

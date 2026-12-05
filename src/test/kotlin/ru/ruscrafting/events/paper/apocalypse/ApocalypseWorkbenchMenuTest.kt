@@ -43,7 +43,7 @@ class ApocalypseWorkbenchMenuTest : StringSpec({
             }
             val runtime = mockk<PaperDialogRuntime>(relaxed = true)
             val screen = slot<PaperDialogScreen>()
-            every { runtime.open(player, capture(screen), any(), any(), any()) } returns Unit
+            every { runtime.openInFlow(player, capture(screen), any(), any(), any()) } returns Unit
             every { player.protocolVersion } returns MIN_DIALOG_PROTOCOL
             var native = false
             val menu = ApocalypseWorkbenchMenu(mockk(), locale, catalog, crafting, runtime) { native }

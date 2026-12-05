@@ -130,7 +130,7 @@ internal class ArcEventsDialogMenu(
     private val escapeCloses: (Player) -> Boolean = { false },
     private val mainSlot: (String) -> Int,
     private val present: (Player, PaperDialogScreen, (() -> Unit)?, () -> Unit, Boolean) -> Unit =
-        { target, model, reopen, dismissed, closeOnEscape -> runtime.open(target, model, reopen, dismissed, closeOnEscape) },
+        runtime::openInFlow,
 ) {
     fun open(player: Player, view: EventsView): Boolean {
         if (!settings().ui.dialogsEnabled || !dialogFrontendSupported(true, protocols.resolve(player), view)) return false

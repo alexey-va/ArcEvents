@@ -1118,7 +1118,7 @@ class ApocalypseRuntime internal constructor(
 
     private fun reconcileJoin(player: Player) {
         if (!currentPlayer(player)) return
-        network.arrival(player.uniqueId).whenComplete { arrival, failure -> work.onMain {
+        network.arrival(player.uniqueId) { currentPlayer(player) }.whenComplete { arrival, failure -> work.onMain {
             if (!currentPlayer(player)) return@onMain
             if (failure != null) log("arrival player=${player.uniqueId}", failure)
             if (!player.isOnline) return@onMain

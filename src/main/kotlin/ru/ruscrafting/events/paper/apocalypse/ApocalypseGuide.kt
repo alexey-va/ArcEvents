@@ -222,7 +222,7 @@ internal class ApocalypseGuide(
                 })
             }
         }
-        dialogs.open(player, PaperDialogScreen(title = page("title"), body = listOf(note(lines(status, Component.empty(), next))),
+        dialogs.openInFlow(player, PaperDialogScreen(title = page("title"), body = listOf(note(lines(status, Component.empty(), next))),
             buttons = rootButtons, exitButton = closeButton(player), columns = 2, id = "events.apocalypse.guide"),
             reopen = { onRefresh(player) }, onDismiss = {}, closeOnEscape = true)
     }
@@ -283,8 +283,7 @@ internal class ApocalypseGuide(
         if (!player.isOnline) return
         val title = locale.render("apocalypse.objectives.journal-title", player)
         if (supportsDialogs(player)) {
-            dialogs.beginFlow(player)
-            dialogs.open(player, PaperDialogScreen(title = text(player, "chapter-title", "title" to title),
+            dialogs.openRoot(player, PaperDialogScreen(title = text(player, "chapter-title", "title" to title),
                 body = pages.map(::note), buttons = emptyList(), id = "events.apocalypse.guide.objectives"))
         } else {
             player.openBook(Book.book(title, text(player, "author"), bookPages))
@@ -292,7 +291,7 @@ internal class ApocalypseGuide(
     }
 
     private fun openPage(player: Player, id: String, title: Component, body: List<PaperDialogBody>, buttons: List<PaperDialogButton>) {
-        dialogs.open(player, PaperDialogScreen(title = text(player, "chapter-title", "title" to title), body = body, buttons = buttons,
+        dialogs.openInFlow(player, PaperDialogScreen(title = text(player, "chapter-title", "title" to title), body = body, buttons = buttons,
             exitButton = button("back", locale.render("menu.common.back-name", player), Component.empty()) {},
             columns = 2, id = "events.apocalypse.guide.$id"))
     }

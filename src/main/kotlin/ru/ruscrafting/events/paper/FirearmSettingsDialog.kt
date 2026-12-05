@@ -134,7 +134,7 @@ internal class FirearmSettingsDialog(
             })
         }
         val description = if (admin) "tuning-help" else if (base.magazineSize == 1) "single-help" else "burst-help"
-        runtime.open(player, PaperDialogScreen(
+        runtime.openInFlow(player, PaperDialogScreen(
             title = text(if (admin) "tuning-title" else "burst-title"),
             body = listOf(PaperDialogBody(text("held"), 320), PaperDialogBody(text(description), 320)),
             inputs = if (admin) listOf(

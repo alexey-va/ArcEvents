@@ -70,9 +70,7 @@ class ArcEventsNativePreviewTest : StringSpec({
             val trader = FishingTraderDialog(mockk<PaperDialogRuntime>(), service, locale, { config }, { false })
             val supply = ZombiesSupplyDialog(mockk<PaperDialogRuntime>(), service, locale)
             val workbenchRuntime = mockk<PaperDialogRuntime>(relaxed = true)
-            every { workbenchRuntime.open(player, any(), any(), any(), any()) } answers { last = secondArg() }
-            every { workbenchRuntime.open(player, any(), any(), any()) } answers { last = secondArg() }
-            every { workbenchRuntime.open(player, any()) } answers { last = secondArg() }
+            every { workbenchRuntime.openInFlow(player, any(), any(), any(), any()) } answers { last = secondArg() }
             val schematics = ApocalypseWorkbenchRecipes.load()
             val plugin = mockk<Plugin>(relaxed = true)
             every { plugin.name } returns "ArcEvents"

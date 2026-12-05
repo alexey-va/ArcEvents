@@ -304,7 +304,7 @@ class ArcEventsMenuMockBukkitTest : FunSpec({
                             event.isCancelled shouldBe true
                             verifyOrder {
                                 dialogs.beginFlow(player)
-                                dialogs.open(player, match { it.id == dialogId }, any(), any(), any())
+                                dialogs.openInFlow(player, match { it.id == dialogId }, any(), any(), any())
                             }
                         }
                     }
@@ -338,7 +338,7 @@ class ArcEventsMenuMockBukkitTest : FunSpec({
                 val screen = slot<PaperDialogScreen>()
                 val dismiss = slot<() -> Unit>()
                 val dialogs = mockk<PaperDialogRuntime>(relaxed = true) {
-                    every { open(player, capture(screen), any(), capture(dismiss), any()) } returns Unit
+                    every { openInFlow(player, capture(screen), any(), capture(dismiss), any()) } returns Unit
                 }
                 val click = mockk<PaperDialogClickContext>()
                 every { click.player } returns player

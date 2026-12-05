@@ -30,7 +30,7 @@ internal class ZombiesSupplyDialog(
         val state = adventure.director.players.getValue(player.uniqueId)
         val price = adventure.director.price(player.uniqueId, offer)
         val available = adventure.director.canBuy(player.uniqueId, offer)
-        runtime.open(player, model(player, offer, state, price, available) {
+        runtime.openInFlow(player, model(player, offer, state, price, available) {
             val changed = service.zombiesAdventure(player) === adventure && adventure.buy(player, state, offer)
             player.sendEventActionBar(locale.render(if (changed) "zombies.supply-done" else "zombies.supply-changed", player))
         }, reopen = { open(player, offer) }, onDismiss = {}, closeOnEscape = true)
@@ -60,7 +60,7 @@ internal class ZombiesSupplyDialog(
             }
         val body = Component.join(JoinConfiguration.newlines(), text("balance", values), text("instructions"),
             if (state.bench < 2) text("recipes") else Component.empty())
-        runtime.open(player, PaperDialogScreen(
+        runtime.openInFlow(player, PaperDialogScreen(
             title = text("kit"),
             body = listOf(DialogTables.filledBody(listOf(listOf(body)), null, 328, listOf(1), DialogTables.PanelSkin.NAVY)),
             buttons = actions,

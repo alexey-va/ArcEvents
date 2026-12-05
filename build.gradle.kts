@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.12.2"
+version = "0.12.3"
 description = "Cross-server custom events for RusCrafting"
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -30,7 +30,7 @@ java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
 kotlin { jvmToolchain(25) }
 
 val worldEditVersion = "7.3.18"
-val arcCoreVersion = "2.7.81"
+val arcCoreVersion = "2.7.90"
 val dungeonsApi = "ru.ruscrafting.arc:arc-dungeons-api:0.1.2"
 val staffHudApi = "ru.ruscrafting.arc:arc-staff-spells-api:0.1.3"
 

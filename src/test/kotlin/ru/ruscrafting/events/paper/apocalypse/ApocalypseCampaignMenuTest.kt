@@ -30,7 +30,7 @@ class ApocalypseCampaignMenuTest : StringSpec({
             every { player.sendMessage(any<Component>()) } answers { messages += firstArg<Component>() }
             val dialogs = mockk<PaperDialogRuntime>(relaxed = true)
             lateinit var shown: PaperDialogScreen
-            every { dialogs.open(player, any(), any(), any(), any()) } answers { shown = secondArg() }
+            every { dialogs.openInFlow(player, any(), any(), any(), any()) } answers { shown = secondArg() }
             val click = mockk<PaperDialogClickContext>()
             every { click.player } returns player
             var input = ""

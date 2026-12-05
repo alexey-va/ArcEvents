@@ -141,7 +141,7 @@ internal class ApocalypseWorkbenchMenu(
             return
         }
         val screen = catalogScreen(player, visit.station, page, pages, help, choices, navigation)
-        dialogs.open(player, screen, { listing(player, visit, page) },
+        dialogs.openInFlow(player, screen, { listing(player, visit, page) },
             { visits.remove(player.uniqueId, visit) }, true)
     }
 
@@ -197,7 +197,7 @@ internal class ApocalypseWorkbenchMenu(
             showBook(player, title, pages, book)
             return
         }
-        dialogs.open(player, recipeScreen(player, recipe, ingredients, state, feedback, craft),
+        dialogs.openInFlow(player, recipeScreen(player, recipe, ingredients, state, feedback, craft),
             { detail(player, visit, recipe) }, { if (visit.recipe == recipe.id) visit.recipe = null })
     }
 

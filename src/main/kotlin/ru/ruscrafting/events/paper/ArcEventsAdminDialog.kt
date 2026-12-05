@@ -80,7 +80,7 @@ internal class ArcEventsAdminDialog(
             }
             val heading = text("heading", "mode" to locale.render(catalog.nameKey, player), "section" to text(title))
             val screenId = "events.admin.${catalog.id}" + if (id.isEmpty()) "" else ".$id"
-            runtime.open(player, PaperDialogScreen(heading.color(WHITE), body = panels, inputs = inputs,
+            runtime.openInFlow(player, PaperDialogScreen(heading.color(WHITE), body = panels, inputs = inputs,
                 buttons = buttons, columns = columns, id = screenId), reopen, dismissed, escapeCloses(player))
         }
 

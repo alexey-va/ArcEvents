@@ -76,8 +76,8 @@ class ApocalypseGuideTest : StringSpec({
             every { click.player } returns player
             val dialogs = mockk<PaperDialogRuntime>(relaxed = true)
             lateinit var current: PaperDialogScreen
-            every { dialogs.open(player, any(), any(), any(), any()) } answers { current = secondArg() }
-            every { dialogs.open(player, any()) } answers { current = secondArg() }
+            every { dialogs.openInFlow(player, any(), any(), any(), any()) } answers { current = secondArg() }
+            every { dialogs.openRoot(player, any(), any(), any(), any()) } answers { current = secondArg() }
             val selected = mutableListOf<GuideTarget>()
             var left = false
             var administrativeVisits = 0
@@ -164,7 +164,8 @@ class ApocalypseGuideTest : StringSpec({
             administrativeVisits shouldBe 1
             current.id shouldBe "events.apocalypse.guide"
             current.buttons.map { it.id.value } shouldBe journal.buttons.map { it.id.value }
-            verify(exactly = 2) { dialogs.beginFlow(player) }
+            verify(exactly = 1) { dialogs.beginFlow(player) }
+            verify(exactly = 1) { dialogs.openRoot(player, match { it.id == "events.apocalypse.guide.objectives" }, any(), any(), any()) }
             guide.close()
             verify(exactly = 0) { dialogs.close() }
         }
