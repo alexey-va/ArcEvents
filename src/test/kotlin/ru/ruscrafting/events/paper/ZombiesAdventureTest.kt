@@ -10,8 +10,8 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.World
-import org.bukkit.block.Block
 import org.bukkit.block.BlockFace
+import org.bukkit.block.BlockState
 import org.bukkit.block.data.BlockData
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
@@ -23,6 +23,7 @@ import org.bukkit.event.player.PlayerToggleSneakEvent
 import org.bukkit.util.Vector
 import org.bukkit.util.RayTraceResult
 import org.bukkit.FluidCollisionMode
+import org.mockbukkit.mockbukkit.block.BlockMock
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PacketBlockDisplay
@@ -44,7 +45,7 @@ import java.util.function.Consumer
 
 class ZombiesAdventureTest : StringSpec({
     "builder practice spawns and pursues locally with private actors, gear and airdrops without touching the terrain" {
-        ZombieControllerFixture(builder = true).use { f ->
+        withZombieController(builder = true) { f ->
             val area = requireNotNull(f.builderArea)
             val outsider = mockk<Player>(relaxed = true)
             every { outsider.uniqueId } returns UUID.randomUUID()
@@ -87,9 +88,9 @@ class ZombiesAdventureTest : StringSpec({
             f.game.debugGrant(f.player) shouldBe true
             f.aimAtFloor(2, 0)
             val placement = f.block(f.at.blockX + 2, f.at.blockY, f.at.blockZ)
-            every { placement.type } returns Material.STONE_PRESSURE_PLATE
+            placement.seed(Material.STONE_PRESSURE_PLATE)
             f.game.debugGear(f.player, ZombiesGear.WALL) shouldBe false
-            every { placement.type } returns Material.AIR
+            placement.seed(Material.AIR)
             f.game.debugGear(f.player, ZombiesGear.WALL) shouldBe true
             f.game.debugGear(f.player, ZombiesGear.BENCH) shouldBe true
             f.game.debugGear(f.player, ZombiesGear.BENCH) shouldBe true
@@ -120,7 +121,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "only a living owner can hit a known mob and lethal hits remove it once without native health damage" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.startWave()
             val mob = f.mobs.first()
             val outsider = mockk<Player>(relaxed = true)
@@ -149,7 +150,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "an owned actor moved out of its arena is removed without awarding a kill" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.startWave()
             val moved = f.mobs.first()
             val otherWorld = mockk<World> { every { uid } returns UUID.randomUUID() }
@@ -166,7 +167,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "stale purchase callbacks and movement away from the physical station cannot spend points twice" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.game.start()
             val state = f.game.director.players.getValue(f.player.uniqueId)
             f.game.buy(f.player, state, ZombiesOffer.AMMO) shouldBe false
@@ -180,7 +181,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "native spawn failure resolves and closes the session instead of leaving an unfinishable wave" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.failSpawn = true
             f.startWave()
             f.completed shouldBe listOf(false)
@@ -192,7 +193,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "sneak release and leaving reach between wave ticks each restart the rescue timer" {
-        ZombieControllerFixture(multiplayer = true).use { f ->
+        withZombieController(multiplayer = true) { f ->
             val teammate = requireNotNull(f.teammate)
             val teammateId = teammate.uniqueId
             val patient = Component.text(teammate.name)
@@ -236,7 +237,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "physical box rolls before a single slot replacement and its repeated click never charges again" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.fundBox()
             val before = f.game.director.players.getValue(f.player.uniqueId).weapon
             f.clickBox()
@@ -275,7 +276,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "box expiry spends the roll while changed chest and failed inventory delivery refund once" {
-        for (failure in listOf("expiry", "chest", "inventory", "leave", "shutdown")) ZombieControllerFixture().use { f ->
+        for (failure in listOf("expiry", "chest", "inventory", "leave", "shutdown")) withZombieController { f ->
             f.fundBox()
             val oldWeapon = f.game.director.players.getValue(f.player.uniqueId).weapon
             val oldStack = f.inventory[0]?.clone()
@@ -305,7 +306,7 @@ class ZombiesAdventureTest : StringSpec({
     }
 
     "assigned zombies breach three boards before entering and continuous aimed sneak repairs without points" {
-        ZombieControllerFixture().use { f ->
+        withZombieController { f ->
             f.startWave()
             val mob = f.mobs.first()
             val index = ZombiesArenaGenerator.WINDOWS.indexOfFirst { window ->
@@ -350,8 +351,22 @@ class ZombiesAdventureTest : StringSpec({
     }
 })
 
-private class ZombieControllerFixture(multiplayer: Boolean = false, private val builder: Boolean = false) : AutoCloseable {
-    private val paper = MockBukkitTestRuntime.open()
+private fun withZombieController(
+    multiplayer: Boolean = false,
+    builder: Boolean = false,
+    test: (ZombieControllerFixture) -> Unit,
+) {
+    MockBukkitTestRuntime.open().use { paper ->
+        try {
+            val fixture = ZombieControllerFixture(paper, multiplayer, builder)
+            fixture.game.use { test(fixture) }
+        } finally {
+            Tasks.reset()
+        }
+    }
+}
+
+private class ZombieControllerFixture(paper: MockBukkitTestRuntime, multiplayer: Boolean, private val builder: Boolean) {
     private val plugin = paper.createSimplePlugin("ZombieControllerTest")
     val world = mockk<World>(relaxed = true)
     val player = mockk<Player>(relaxed = true)
@@ -370,7 +385,7 @@ private class ZombieControllerFixture(multiplayer: Boolean = false, private val 
     val boards = mutableListOf<PacketBlockDisplay>()
     val weaponDisplays = mutableListOf<PacketItemDisplay>()
     val inventory = mutableMapOf<Int, ItemStack?>()
-    private val blocks = mutableMapOf<Triple<Int, Int, Int>, Block>()
+    private val blocks = mutableMapOf<Triple<Int, Int, Int>, TerrainBlock>()
     var blockWrites = 0
         private set
     var blockStateReads = 0
@@ -477,40 +492,32 @@ private class ZombieControllerFixture(multiplayer: Boolean = false, private val 
         val hit = RayTraceResult(Vector(floor.x + .5, floor.y + 1.0, floor.z + .5), floor, BlockFace.UP)
         every { world.rayTraceBlocks(any(), any(), 4.75, FluidCollisionMode.NEVER, true) } returns hit
     }
-    fun block(x: Int, y: Int, z: Int): Block {
+    fun block(x: Int, y: Int, z: Int): TerrainBlock {
         check(!builder || world.isChunkLoaded(x shr 4, z shr 4)) { "Block read in an unloaded builder chunk" }
         return blocks.getOrPut(Triple(x, y, z)) {
-            var type = if (builder) {
+            val material = if (builder) {
                 check(x in 1006..1042 && z in 1006..1042) { "Block read outside the builder area" }
                 if (y == 80) Material.GRASS_BLOCK else Material.AIR
             } else ZombiesArenaGenerator.materialAt(x, y, z) ?: Material.AIR
-            var data = type.createBlockData()
-            mockk<Block>(relaxed = true).also { block ->
-                every { block.type } answers { type }
-                every { block.blockData } answers { data.clone() }
-                every { block.isPassable } answers { type == Material.AIR }
-                every { block.location } answers { Location(world, x.toDouble(), y.toDouble(), z.toDouble()) }
-                every { block.x } returns x
-                every { block.y } returns y
-                every { block.z } returns z
-                every { block.state } answers {
-                    blockStateReads++
-                    mockk<org.bukkit.block.Chest>(relaxed = true)
-                }
-                every { block.getRelative(any<Int>(), any<Int>(), any<Int>()) } answers {
-                    this@ZombieControllerFixture.block(x + firstArg<Int>(), y + secondArg<Int>(), z + thirdArg<Int>())
-                }
-                every { block.setType(any<Material>(), any<Boolean>()) } answers {
-                    blockWrites++
-                    type = firstArg()
-                    data = type.createBlockData()
-                }
-                every { block.setBlockData(any<BlockData>(), any<Boolean>()) } answers {
-                    blockWrites++
-                    data = firstArg<BlockData>().clone()
-                    type = data.material
-                }
-            }
+            TerrainBlock(material, Location(world, x.toDouble(), y.toDouble(), z.toDouble()))
+        }
+    }
+
+    inner class TerrainBlock(material: Material, location: Location) : BlockMock(material, location) {
+        fun seed(material: Material) = super.setType(material)
+        override fun isPassable() = type.isAir
+        override fun getLocation(): Location = super.getLocation().clone()
+        override fun getState(): BlockState {
+            blockStateReads++
+            return super.getState()
+        }
+        override fun setType(type: Material) {
+            blockWrites++
+            super.setType(type)
+        }
+        override fun setBlockData(data: BlockData, applyPhysics: Boolean) {
+            blockWrites++
+            super.setBlockData(data, applyPhysics)
         }
     }
     fun startWave() { game.start(); now = 15_000; game.tick() }
@@ -520,5 +527,4 @@ private class ZombieControllerFixture(multiplayer: Boolean = false, private val 
         at = Location(world, -4.0, 65.0, -20.5)
     }
     fun clickBox() { game.interact(player, Location(world, -4.0, 65.0, -22.0)) shouldBe true }
-    override fun close() { game.close(); Tasks.reset(); paper.close() }
 }
