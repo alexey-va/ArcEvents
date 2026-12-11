@@ -46,6 +46,31 @@ class ApocalypseCampaignAccessTest : StringSpec({
         }
     }
 
+    "name invitations share capacity and bind to an authenticated UUID without extending their deadline" {
+        withCampaignAccessRoot { root, work ->
+            val owner = UUID.randomUUID()
+            val visitor = UUID.randomUUID()
+            val stranger = UUID.randomUUID()
+            var now = 1_000L
+            val access = ApocalypseCampaignAccess(root, work) { now }
+            access.prepare()
+            work.drain()
+            access.invite(owner, null, "Two Names") shouldBe false
+            access.invite(owner, null, ".Guest") shouldBe true
+            repeat(7) { access.invite(owner, UUID.randomUUID()) shouldBe true }
+            access.invite(owner, null, "Overflow") shouldBe false
+            access.pendingInvites(visitor, ".GUEST") shouldBe setOf(owner)
+            access.pendingInvites(stranger, "Guest") shouldBe emptySet()
+            access.canEnter(owner, visitor, ownerPresent = true) shouldBe false
+            now += 299_999L
+            access.bindInvite(owner, visitor, ".guest")
+            access.pendingInvites(stranger, ".Guest") shouldBe emptySet()
+            access.canEnter(owner, visitor, ownerPresent = true) shouldBe true
+            now++
+            access.canEnter(owner, visitor, ownerPresent = true) shouldBe false
+        }
+    }
+
     "guest invitations have per-owner and global capacity with room after use or expiration" {
         withCampaignAccessRoot { root, work ->
             val owners = List(16) { UUID.randomUUID() }
@@ -184,7 +209,7 @@ private fun withCampaignAccessRoot(test: (Path, CampaignAccessTestWork) -> Unit)
     try { test(root, CampaignAccessTestWork()) } finally { root.toFile().deleteRecursively() }
 }
 
-private class CampaignAccessTestWork : EventWork {
+internal class CampaignAccessTestWork : EventWork {
     val io = ArrayDeque<() -> Unit>()
     val main = ArrayDeque<() -> Unit>()
     var rejectNext = false

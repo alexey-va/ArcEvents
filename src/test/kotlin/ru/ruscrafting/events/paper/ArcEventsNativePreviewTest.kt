@@ -46,6 +46,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 class ArcEventsNativePreviewTest : StringSpec({
     "native screens keep short summaries and export actual production components" {
@@ -88,8 +89,9 @@ class ArcEventsNativePreviewTest : StringSpec({
             every { player.inventory.storageContents } returns arrayOfNulls<ItemStack>(36)
             val workbench = ApocalypseWorkbenchMenu(mockk(), locale, schematics, crafting, workbenchRuntime) { true }
             var campaignOwner = false
+            var friends = CompletableFuture<List<String>?>()
             val campaignMenu = ApocalypseCampaignMenu(workbenchRuntime, locale, { true }, { false }, { campaignOwner },
-                { listOf("RiverTorch", "GreyWolf") }, { _, _ -> })
+                { friends }, { _, _ -> })
             val guide = ApocalypseGuide(plugin, locale, {}, { _, _ -> }, {}, dialogs = workbenchRuntime,
                 canManageCampaign = { campaignOwner }, onCampaign = campaignMenu::openManage, onObjectives = {})
             val expedition = mockk<ApocalypseRuntime>(relaxed = true)
@@ -165,7 +167,11 @@ class ArcEventsNativePreviewTest : StringSpec({
                 last!!.buttons.last().onClick.handle(click)
                 last!!.id shouldBe "events.rules.apocalypse.0"
                 save("$language-rules-apocalypse")
-                campaignMenu.openFriends(player); save("$language-campaign-friends")
+                friends = CompletableFuture()
+                campaignMenu.openFriends(player); save("$language-campaign-loading")
+                friends.complete(listOf("RiverTorch", "GreyWolf")); save("$language-campaign-friends")
+                friends = CompletableFuture.completedFuture(null)
+                campaignMenu.openFriends(player); save("$language-campaign-unavailable")
                 campaignOwner = true
                 guide.show(player, routes); save("$language-campaign-journal")
                 last!!.buttons.single { it.id.value == "campaign" }.onClick.handle(click)

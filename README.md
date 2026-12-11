@@ -49,6 +49,10 @@ dialogs, or a virtual book on older clients; no inventory slot is consumed.
 
 An owner starts their campaign on first entry and manages participants from the field journal.
 An invitation is valid for five minutes and is consumed by successful entry while its owner is present.
+The host sends a clickable invitation to the guest on Parkour, Spawn or Survival.
+**Join a friend** asks the host for current invitations and persistent companion access.
+The Redis channel `arc:events:apocalypse:campaigns:v1` carries only notifications and lookups.
+The host checks access again on entry. Manual entry by name remains available if a lookup times out.
 Permanent companions can open the campaign independently. A guest who is already inside can finish their visit. A campaign's clock pauses when it has no survivors.
 World changes and objective progress are shared within a campaign. Each player has separate saved equipment and a last position for each expedition, including the common world. The network origin inventory is restored on exit.
 The same actions are available with `/arcevents apocalypse my|friends`, `join <player>`, and, in the owner's world, `campaign`, `invite <player>`, `companion <player>` and `revoke <player>`.

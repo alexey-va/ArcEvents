@@ -15,6 +15,7 @@ import ru.arc.paper.menu.PaperDialogScreen
 import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.config.ArcEventsLocale
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 
 class ApocalypseCampaignMenuTest : StringSpec({
     "friend entry, owner forms and classic links preserve their target and current authority" {
@@ -30,16 +31,20 @@ class ApocalypseCampaignMenuTest : StringSpec({
             every { player.sendMessage(any<Component>()) } answers { messages += firstArg<Component>() }
             val dialogs = mockk<PaperDialogRuntime>(relaxed = true)
             lateinit var shown: PaperDialogScreen
-            every { dialogs.openInFlow(player, any(), any(), any(), any()) } answers { shown = secondArg() }
+            lateinit var dismiss: () -> Unit
+            every { dialogs.openInFlow(player, any(), any(), any(), any()) } answers {
+                shown = secondArg()
+                dismiss = arg(3)
+            }
             val click = mockk<PaperDialogClickContext>()
             every { click.player } returns player
             var input = ""
             every { click.text(any()) } answers { input }
             var native = true
             var owner = false
-            var known = emptyList<String>()
+            var lookup = CompletableFuture.completedFuture<List<String>?>(emptyList())
             val commands = mutableListOf<List<String>>()
-            val menu = ApocalypseCampaignMenu(dialogs, locale, { native }, { false }, { owner }, { known },
+            val menu = ApocalypseCampaignMenu(dialogs, locale, { native }, { false }, { owner }, { lookup },
                 { _, args -> commands += args })
             fun choose(id: String) = shown.buttons.single { it.id.value == id }.onClick.handle(click)
             val plain = PlainTextComponentSerializer.plainText()
@@ -58,8 +63,26 @@ class ApocalypseCampaignMenuTest : StringSpec({
             choose("join")
             commands.single() shouldBe listOf("apocalypse", "join", input)
 
-            known = listOf("Fox", "Bear", "Marten", "Lynx", "Owl", "fox")
+            lookup = CompletableFuture()
             menu.openFriends(player)
+            shown.buttons.isEmpty() shouldBe true
+            plain.serialize(shown.body.single().text) shouldContain "Ищем доступные"
+            dismiss()
+            lookup.complete(listOf("Stale"))
+            shown.buttons.isEmpty() shouldBe true
+
+            lookup = CompletableFuture()
+            menu.openFriends(player)
+            lookup.complete(null)
+            plain.serialize(shown.body.single().text) shouldContain "Список недоступен"
+            input = "Manual"
+            choose("join")
+            commands.last() shouldBe listOf("apocalypse", "join", "Manual")
+
+            lookup = CompletableFuture()
+            menu.openFriends(player)
+            lookup.complete(listOf("Fox", "Bear", "Marten", "Lynx", "Owl", "fox", "Two Names"))
+            plain.serialize(shown.body.single().text) shouldContain "Выберите экспедицию"
             input = "Guest"
             choose("next")
             shown.inputs.single().initial shouldBe input
@@ -94,7 +117,11 @@ class ApocalypseCampaignMenuTest : StringSpec({
             fun links(component: Component): List<ClickEvent> =
                 listOfNotNull(component.clickEvent()) + component.children().flatMap(::links)
             links(messages.last()) shouldBe listOf(ClickEvent.runCommand("/arcevents apocalypse common"),
-                ClickEvent.runCommand("/arcevents apocalypse my"), ClickEvent.suggestCommand("/arcevents apocalypse join "))
+                ClickEvent.runCommand("/arcevents apocalypse my"), ClickEvent.runCommand("/arcevents apocalypse friends"))
+            lookup = CompletableFuture.completedFuture(listOf("Bear"))
+            menu.openFriends(player)
+            links(messages.last()) shouldBe listOf(ClickEvent.suggestCommand("/arcevents apocalypse join "),
+                ClickEvent.runCommand("/arcevents apocalypse join Bear"))
             menu.openManage(player)
             links(messages.last()) shouldBe listOf("invite", "companion", "revoke").map {
                 ClickEvent.suggestCommand("/arcevents apocalypse $it ")

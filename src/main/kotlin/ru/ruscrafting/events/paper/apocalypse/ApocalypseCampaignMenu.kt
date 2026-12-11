@@ -17,6 +17,7 @@ import ru.arc.paper.menu.PaperDialogScreen
 import ru.arc.paper.menu.PaperDialogTextInput
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.paper.sendEventMessage
+import java.util.concurrent.CompletableFuture
 
 internal class ApocalypseCampaignMenu(
     private val runtime: PaperDialogRuntime,
@@ -24,25 +25,44 @@ internal class ApocalypseCampaignMenu(
     private val native: (Player) -> Boolean,
     private val escapeCloses: (Player) -> Boolean,
     private val canManageCampaign: (Player) -> Boolean,
-    private val campaignFriends: (Player) -> List<String>,
+    private val campaignFriends: (Player) -> CompletableFuture<List<String>?>,
     private val command: (Player, List<String>) -> Unit,
 ) {
     fun openEntryFallback(player: Player) {
         if (!allowed(player)) return
         sendLinks(player, locale.render("apocalypse.menu-name", player), listOf(
             commandLink(player, "common-name", "common"), commandLink(player, "own-name", "my"),
-            commandLink(player, "friend-name", "join", needsName = true),
+            commandLink(player, "friend-name", "friends"),
         ))
     }
 
     fun openFriends(player: Player) {
         if (!allowed(player)) return
-        if (!native(player)) {
-            sendLinks(player, text(player, "friend-help"), listOf(commandLink(player, "join-action", "join", needsName = true)))
-            return
+        val dialog = native(player)
+        if (dialog) runtime.beginFlow(player)
+        val lookup = campaignFriends(player)
+        var dismissed = false
+        if (dialog && !lookup.isDone) {
+            show(player, "friends", "friend-title", listOf("friend-loading"), emptyList(), onDismiss = { dismissed = true })
         }
-        runtime.beginFlow(player)
-        friends(player)
+        lookup.thenAccept { result ->
+            if (dismissed || !allowed(player)) return@thenAccept
+            val names = result.orEmpty().filter(::validName).distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+            val help = when {
+                result == null -> "friend-unavailable"
+                !dialog -> "friend-title"
+                names.isNotEmpty() -> "friend-list-help"
+                else -> "friend-help"
+            }
+            if (dialog) friends(player, names, help)
+            else sendLinks(player, text(player, help), buildList {
+                add(commandLink(player, "join-action", "join", needsName = true))
+                names.forEach { owner ->
+                    add(text(player, "join-owner", "name" to locale.text(owner))
+                        .clickEvent(ClickEvent.runCommand("/arcevents apocalypse join $owner")))
+                }
+            })
+        }
     }
 
     fun openManage(player: Player) {
@@ -55,28 +75,27 @@ internal class ApocalypseCampaignMenu(
         manage(player)
     }
 
-    private fun friends(player: Player, page: Int = 0, name: String = "", invalid: Boolean = false) {
+    private fun friends(player: Player, names: List<String>, help: String, page: Int = 0, name: String = "", invalid: Boolean = false) {
         if (!allowed(player)) return
-        val names = campaignFriends(player).filter(::validName).distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
         val last = (names.size - 1).coerceAtLeast(0) / FRIENDS_PER_PAGE
         val current = page.coerceIn(0, last)
         val buttons = buildList {
             add(button(player, "join", text(player, "join-action")) { click ->
                 val owner = click.text(NAME).orEmpty().trim()
                 if (validName(owner)) run(player, "join", owner)
-                else friends(player, current, owner.take(NAME_LENGTH), invalid = true)
+                else friends(player, names, help, current, owner.take(NAME_LENGTH), invalid = true)
             })
             names.drop(current * FRIENDS_PER_PAGE).take(FRIENDS_PER_PAGE).forEachIndexed { index, owner ->
                 add(button(player, "friend_$index", text(player, "join-owner", "name" to locale.text(owner))) { run(player, "join", owner) })
             }
             if (current > 0) add(button(player, "previous", text(player, "previous")) {
-                friends(player, current - 1, it.text(NAME).orEmpty().take(NAME_LENGTH))
+                friends(player, names, help, current - 1, it.text(NAME).orEmpty().take(NAME_LENGTH))
             })
             if (current < last) add(button(player, "next", text(player, "next")) {
-                friends(player, current + 1, it.text(NAME).orEmpty().take(NAME_LENGTH))
+                friends(player, names, help, current + 1, it.text(NAME).orEmpty().take(NAME_LENGTH))
             })
         }
-        show(player, "friends", "friend-title", if (invalid) listOf("friend-help", "name-error") else listOf("friend-help"),
+        show(player, "friends", "friend-title", if (invalid) listOf(help, "name-error") else listOf(help),
             buttons, input = PaperDialogTextInput(NAME, text(player, "owner-name"), name, maxLength = NAME_LENGTH),
             columns = if (names.isEmpty()) 1 else 2)
     }
@@ -103,11 +122,11 @@ internal class ApocalypseCampaignMenu(
     }
 
     private fun show(player: Player, id: String, title: String, body: List<String>, buttons: List<PaperDialogButton>,
-                     input: PaperDialogTextInput? = null, columns: Int = 1, reopen: (() -> Unit)? = null) {
+                     input: PaperDialogTextInput? = null, columns: Int = 1, reopen: (() -> Unit)? = null, onDismiss: () -> Unit = {}) {
         val note = Component.join(JoinConfiguration.newlines(), body.map { text(player, it) })
         val panel = DialogTables.filledBody(listOf(listOf(note)), null, 310, listOf(1), DialogTables.PanelSkin.EVERGREEN)
         runtime.openInFlow(player, PaperDialogScreen(title = text(player, title), body = listOf(panel), inputs = listOfNotNull(input),
-            buttons = buttons, columns = columns, id = "events.apocalypse.campaign.$id"), reopen, {}, escapeCloses(player))
+            buttons = buttons, columns = columns, id = "events.apocalypse.campaign.$id"), reopen, onDismiss, escapeCloses(player))
     }
 
     private fun button(player: Player, id: String, label: Component, owner: Boolean = false, click: (PaperDialogClickContext) -> Unit) =

@@ -15,7 +15,7 @@ internal class ApocalypseCampaignAccess(
     private val work: EventWork,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
-    private data class Visit(val owner: UUID, val visitor: UUID)
+    private data class Visit(val owner: UUID, val visitor: UUID?, val pendingName: String? = null)
 
     private data class StoredAccess(val owner: UUID, val companions: Set<UUID>, val ownerName: String? = null) {
         fun validate() {
@@ -73,20 +73,33 @@ internal class ApocalypseCampaignAccess(
             .map { it.owner }.singleOrNull()
     }
 
-    fun invite(owner: UUID, visitor: UUID): Boolean {
-        if (journal == null || owner == visitor || visitor in companions(owner)) return false
+    fun invite(owner: UUID, visitor: UUID?, visitorName: String? = null): Boolean {
+        if (journal == null || owner == visitor || visitor != null && visitor in companions(owner)) return false
         val now = nowMillis()
         expireInvitations(now)
-        val visit = Visit(owner, visitor)
+        val name = NetworkPlayerName.parseOrNull(visitorName)?.value?.lowercase()
+        if (visitor == null && name == null) return false
+        if (visitor != null && name != null) invitations.remove(Visit(owner, null, name))
+        val visit = Visit(owner, visitor, name.takeIf { visitor == null })
         if (visit !in invitations && (invitations.size >= MAX_INVITATIONS ||
                 invitations.keys.count { it.owner == owner } >= MAX_INVITATIONS_PER_OWNER)) return false
         invitations[visit] = now + INVITATION_MILLIS
         return true
     }
 
-    fun pendingInvites(visitor: UUID): Set<UUID> {
+    /** Only the player's authenticated host connection may claim a name. Keep the original deadline. */
+    fun bindInvite(owner: UUID, visitor: UUID, visitorName: String) {
+        val expiresAt = invitations.remove(Visit(owner, null, visitorName.lowercase())) ?: return
+        if (expiresAt > nowMillis() && owner != visitor && visitor !in companions(owner)) {
+            invitations[Visit(owner, visitor)] = expiresAt
+        }
+    }
+
+    fun pendingInvites(visitor: UUID, visitorName: String? = null): Set<UUID> {
         expireInvitations(nowMillis())
-        return invitations.keys.asSequence().filter { it.visitor == visitor }.map { it.owner }.toSet()
+        return invitations.keys.asSequence()
+            .filter { it.visitor == visitor || it.pendingName != null && it.pendingName.equals(visitorName, ignoreCase = true) }
+            .map { it.owner }.toSet()
     }
 
     fun canEnter(owner: UUID, visitor: UUID, ownerPresent: Boolean): Boolean =
@@ -98,7 +111,8 @@ internal class ApocalypseCampaignAccess(
         invitations.remove(Visit(owner, visitor))
     }
 
-    fun setCompanion(owner: UUID, visitor: UUID, approved: Boolean, ownerName: String? = null): CompletableFuture<Boolean> {
+    fun setCompanion(owner: UUID, visitor: UUID, approved: Boolean, ownerName: String? = null,
+                     visitorName: String? = null): CompletableFuture<Boolean> {
         if (owner == visitor) return CompletableFuture.completedFuture(false)
         val store = journal ?: return CompletableFuture.failedFuture(IllegalStateException("Campaign ACL is unavailable"))
         val validatedName = NetworkPlayerName.parseOrNull(ownerName)?.value
@@ -118,7 +132,10 @@ internal class ApocalypseCampaignAccess(
             work.onMain {
                 val changed = (visitor in companions(owner)) != (visitor in access.companions)
                 if (access.companions.isEmpty()) accessByOwner.remove(owner) else accessByOwner[owner] = access
-                if (changed) consumeInvite(owner, visitor)
+                if (changed) {
+                    consumeInvite(owner, visitor)
+                    visitorName?.let { invitations.remove(Visit(owner, null, it.lowercase())) }
+                }
                 changed
             }
         }
@@ -131,9 +148,9 @@ internal class ApocalypseCampaignAccess(
         invitations.values.removeIf { it <= now }
     }
 
-    private companion object {
+    companion object {
         const val INVITATION_MILLIS = 5 * 60_000L
-        const val MAX_INVITATIONS_PER_OWNER = 8
-        const val MAX_INVITATIONS = 128
+        private const val MAX_INVITATIONS_PER_OWNER = 8
+        private const val MAX_INVITATIONS = 128
     }
 }

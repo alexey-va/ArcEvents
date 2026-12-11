@@ -40,6 +40,11 @@ class RedisEventNetworkRepository(
         MESSAGE_REQUIRED_FIELDS,
         EventNetworkMessage::validated,
     )
+    private val campaignCodec = codec(
+        gson, ApocalypseCampaignMessage::class.java,
+        setOf("id", "visitorId", "visitorName", "ownerName", "expiresAt", "replyTo", "owners"),
+        setOf("id", "visitorName"), ApocalypseCampaignMessage::validate,
+    )
     private val queue = RedisHashUpdater(redis, QUEUE_KEY, queueCodec, MAX_CAS_ATTEMPTS)
     private val stats = RedisHashUpdater(redis, STATS_KEY, statsCodec, MAX_CAS_ATTEMPTS)
 
@@ -71,6 +76,29 @@ class RedisEventNetworkRepository(
         replay = RedisReplayPolicy(EventNetworkMessage::eventId, MESSAGE_DEDUPLICATION_MS, MAX_SEEN_MESSAGES),
         onMessage = listener,
         onReplyRejected = onReplyRejected,
+    )
+
+    internal fun openCampaigns(
+        server: String,
+        host: String,
+        allowedOrigins: Set<String>,
+        timeoutScheduler: RedisRequestTimeoutScheduler = ArcTaskRedisRequestTimeoutScheduler,
+        listener: (ApocalypseCampaignMessage) -> Unit,
+    ) = RedisRequestReplyChannel(
+        redis = redis,
+        channel = "arc:events:apocalypse:campaigns:v1",
+        codec = campaignCodec,
+        originAllowed = { it != server && it in allowedOrigins && (server == host || it == host) },
+        requestId = ApocalypseCampaignMessage::id,
+        replyTo = ApocalypseCampaignMessage::replyTo,
+        replyAllowed = { request, reply, origin ->
+            origin == host && request.visitorId == reply.visitorId && request.visitorName == reply.visitorName
+        },
+        timeoutMillis = 3_000,
+        maxPending = 64,
+        timeoutScheduler = timeoutScheduler,
+        replay = RedisReplayPolicy(ApocalypseCampaignMessage::id, MESSAGE_DEDUPLICATION_MS, MAX_SEEN_MESSAGES),
+        onMessage = { message, _ -> listener(message) },
     )
 
     fun openNodes(

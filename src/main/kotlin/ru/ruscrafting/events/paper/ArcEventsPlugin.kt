@@ -335,8 +335,8 @@ open class ArcEventsPlugin : JavaPlugin() {
             val eventsDialogs = lifecycle.own(PaperDialogRuntime(this))
             lateinit var apocalypseRuntime: ApocalypseRuntime
             val campaignAccess = if (settings.nodeMode == NodeMode.HOST) ApocalypseCampaignAccess(dataFolder.toPath(), activeWork) else null
-            val campaigns = ApocalypseCampaignControl(this, locale, campaignAccess, activeWork, { apocalypseRuntime },
-                { menu.openApocalypseCampaign(it) }, { menu.openApocalypseFriends(it) })
+            val campaigns = lifecycle.own(ApocalypseCampaignControl(this, locale, campaignAccess, activeWork, { apocalypseRuntime },
+                { menu.openApocalypseCampaign(it) }, { menu.openApocalypseFriends(it) }, repository, settings))
             apocalypseRuntime = ApocalypseRuntime(this, { settings }, locale,
                 firearms, activeWork, manager, backendTransfer,
                 occupied = { id -> activeService.isParticipant(id) || escrow.isLocked(id) || id in escrow.pendingPlayers() },

@@ -75,7 +75,7 @@ class ArcEventsMenu(
         val perform: (Player, List<String>) -> Unit = { player, args -> control.command(player, args); Unit }
         campaignCommand = perform
         campaignMenu = ru.ruscrafting.events.paper.apocalypse.ApocalypseCampaignMenu(dialogRuntime, locale, ::supportsDialogs,
-            escapeCloses, control::canManage, control::friends, perform)
+            escapeCloses, control::canManage, control::loadFriends, perform)
     }
 
     internal fun openApocalypseFriends(player: Player) { campaignMenu?.openFriends(player) }
