@@ -87,8 +87,9 @@ tasks {
         filesMatching("plugin.yml") { expand("version" to project.version) }
     }
     test {
-        // The complete Paper/MockK suite exceeds the default512MiB after native-class instrumentation.
+        // Release instrumented Paper classes between batches of MockBukkit specs.
         maxHeapSize = "1g"
+        forkEvery = 32
         useJUnitPlatform()
         testLogging {
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
