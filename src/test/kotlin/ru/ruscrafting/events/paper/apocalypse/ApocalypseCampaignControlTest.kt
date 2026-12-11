@@ -15,12 +15,16 @@ import ru.arc.redis.InMemoryRedis
 import ru.arc.redis.network.RedisRequestTimeoutHandle
 import ru.arc.redis.network.RedisRequestTimeoutScheduler
 import ru.ruscrafting.events.config.ArcEventsConfig
+import ru.ruscrafting.events.domain.apocalypse.CampaignMilestone
+import ru.ruscrafting.events.domain.apocalypse.CampaignProgress
+import ru.ruscrafting.events.network.CampaignFriend
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.config.NetworkSettings
 import ru.ruscrafting.events.network.ApocalypseCampaignMessage
 import ru.ruscrafting.events.network.RedisEventNetworkRepository
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.logging.Logger
 
 class ApocalypseCampaignControlTest : StringSpec({
@@ -41,10 +45,10 @@ class ApocalypseCampaignControlTest : StringSpec({
             received.size shouldBe 0
             work.drain()
             received.single().clickEvent() shouldBe ClickEvent.runCommand("/events apocalypse join Owner")
-            spawn.lookup() shouldBe listOf("Owner")
+            spawn.lookup() shouldBe listOf(CampaignFriend("Owner", false))
             spawn.online.clear()
             survival.online += guest
-            survival.lookup() shouldBe listOf("Owner")
+            survival.lookup() shouldBe listOf(CampaignFriend("Owner", false))
             host.online.clear()
             survival.lookup() shouldBe emptyList()
 
@@ -59,7 +63,7 @@ class ApocalypseCampaignControlTest : StringSpec({
             invite()
             received.size shouldBe 2
             host.redis.getPublishedMessages().size shouldBe sent
-            host.control.loadFriends(guest).join() shouldBe listOf("Owner")
+            host.control.loadFriends(guest).join() shouldBe listOf(CampaignFriend("Owner", false))
         } }
     }
 
@@ -73,21 +77,45 @@ class ApocalypseCampaignControlTest : StringSpec({
             survival.deliver(host.last())
             work.drain()
             received.single().clickEvent() shouldBe ClickEvent.runCommand("/events apocalypse join Owner")
-            survival.lookup() shouldBe listOf("Owner")
+            survival.lookup() shouldBe listOf(CampaignFriend("Owner", false))
             host.control.command(owner, listOf("apocalypse", "companion", "Guest")) shouldBe true
             work.drain()
             host.control.command(owner, listOf("apocalypse", "invite", "NewFriend")) shouldBe true
             Gson().fromJson(host.last().message, ApocalypseCampaignMessage::class.java).visitorName shouldBe "NewFriend"
             host.online.clear()
             now += 300_000
-            survival.lookup() shouldBe listOf("Owner")
-            spawn.lookup() shouldBe listOf("Owner")
+            survival.lookup() shouldBe listOf(CampaignFriend("Owner", true, saved))
+            spawn.lookup() shouldBe listOf(CampaignFriend("Owner", true, saved))
             host.control.resolve(guest, ApocalypseDestination("owner")) shouldBe owner.uniqueId
+            val pending = CompletableFuture<Map<UUID, CampaignProgress>>()
+            progress = pending
+            val lookup = host.control.loadFriends(guest)
+            lookup.isDone shouldBe false
             host.online += owner
             host.control.command(owner, listOf("apocalypse", "revoke", "Guest")) shouldBe true
             work.drain()
+            pending.complete(mapOf(owner.uniqueId to saved))
+            work.drain()
+            lookup.join() shouldBe emptyList()
             survival.lookup() shouldBe emptyList()
             host.control.resolve(guest, ApocalypseDestination("Owner")) shouldBe null
+        } }
+    }
+
+    "a 0.12.4 lookup stays a flat list of names and never invents a role" {
+        CampaignNodes().use { nodes -> with(nodes) {
+            host.online += owner
+            invite()
+            val lookup = spawn.control.loadFriends(guest)
+            spawn.timeout()
+            val legacy = spawn.last()
+            legacy.channel shouldBe "arc:events:apocalypse:campaigns:v1"
+            host.deliver(legacy)
+            work.drain()
+            host.last().message.contains("friends") shouldBe false
+            spawn.deliver(host.last())
+            work.drain()
+            lookup.join() shouldBe listOf(CampaignFriend("Owner"))
         } }
     }
 
@@ -109,10 +137,11 @@ class ApocalypseCampaignControlTest : StringSpec({
             val lookup = spawn.control.loadFriends(guest)
             val request = spawn.last()
             val query = gson.fromJson(request.message, ApocalypseCampaignMessage::class.java)
-            val other = ApocalypseCampaignMessage(UUID.randomUUID().toString(), guest.name, replyTo = query.id, owners = listOf("Other"))
+            val other = ApocalypseCampaignMessage(UUID.randomUUID().toString(), guest.name, replyTo = query.id, friends = listOf(CampaignFriend("Other", false)))
             spawn.deliver(request.copy(message = gson.toJson(other)), origin = "parkour")
             work.drain()
             lookup.isDone shouldBe false
+            spawn.timeout()
             spawn.timeout()
             work.drain()
             lookup.join() shouldBe null
@@ -140,6 +169,8 @@ private class CampaignNodes : AutoCloseable {
     val guest = player("Guest").also { player ->
         every { player.sendMessage(any<Component>()) } answers { received += firstArg<Component>() }
     }
+    val saved = CampaignProgress(CampaignMilestone.MAP, CampaignMilestone.LOG)
+    var progress = CompletableFuture.completedFuture(mapOf(owner.uniqueId to saved))
     val host = Node("parkour")
     val spawn = Node("spawn")
     val survival = Node("survival")
@@ -178,6 +209,7 @@ private class CampaignNodes : AutoCloseable {
         private val runtime = mockk<ApocalypseRuntime> {
             every { campaignOwnerOf(ownerId) } returns ownerId
             every { isBusy(any()) } returns false
+            every { campaignProgress(setOf(ownerId)) } answers { progress }
         }
         private val access = if (node == "parkour") ApocalypseCampaignAccess(root, work) { now } else null
         val control = ApocalypseCampaignControl(plugin, locale, access, work, { runtime }, {}, {},
@@ -190,7 +222,7 @@ private class CampaignNodes : AutoCloseable {
         fun deliver(wire: InMemoryRedis.PublishedMessage, origin: String = wire.originServer) =
             redis.simulateExternalMessage(wire.channel, wire.message, origin)
 
-        fun lookup(): List<String>? {
+        fun lookup(): List<CampaignFriend>? {
             val result = control.loadFriends(guest)
             host.deliver(last())
             work.drain()

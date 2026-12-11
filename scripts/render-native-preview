@@ -64,7 +64,7 @@ def main():
     sources += [ROOT / 'src/main/kotlin/ru/ruscrafting/events/paper' / name for name in
                 ('ArcEventsDialogMenu.kt', 'ArcEventsAdminDialog.kt', 'FishingTraderDialog.kt', 'ZombiesSupplyDialog.kt')]
     sources += [ROOT / 'src/main/kotlin/ru/ruscrafting/events/paper/apocalypse' / name for name in
-                ('ApocalypseGuide.kt', 'ApocalypseWorkbenchMenu.kt')]
+                ('ApocalypseGuide.kt', 'ApocalypseWorkbenchMenu.kt', 'ApocalypseCampaignMenu.kt')]
     sources.append(ROOT / 'src/main/resources/apocalypse/workbench-recipes.json')
     if any(path.stat().st_mtime > export.stat().st_mtime for path in sources):
         raise SystemExit('Export is stale; run ArcEventsNativePreviewTest before rendering.')
@@ -89,6 +89,12 @@ def main():
         dialog = {'id': state, 'source': 'compiled', 'format': 'reference-multi-action',
                   'name-key': f'{state}.title', 'columns': screen['columns'], 'body': body,
                   'buttons': buttons, 'viewport': [640, 360], 'variants': [{'id': 'default'}]}
+        for entry in screen.get('inputs', []):
+            key = entry['id']
+            values[f'{key}_label'] = entry['label']
+            values[f'{key}_initial'] = entry['initial']
+            dialog.setdefault('inputs', []).append({'id': key, 'label-key': f'{state}.{key}_label',
+                                                    'initial-key': f'{state}.{key}_initial', 'width': entry['width']})
         if screen.get('exit'):
             values['exit'] = screen['exit']['text']
             values['exit_tip'] = screen['exit']['tooltip']

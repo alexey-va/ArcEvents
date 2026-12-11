@@ -40,9 +40,15 @@ class RedisEventNetworkRepository(
         MESSAGE_REQUIRED_FIELDS,
         EventNetworkMessage::validated,
     )
+    private val campaignFields = setOf("id", "visitorId", "visitorName", "ownerName", "expiresAt", "replyTo")
     private val campaignCodec = codec(
         gson, ApocalypseCampaignMessage::class.java,
-        setOf("id", "visitorId", "visitorName", "ownerName", "expiresAt", "replyTo", "owners"),
+        campaignFields + "owners",
+        setOf("id", "visitorName"), ApocalypseCampaignMessage::validate,
+    )
+    private val campaignDetailsCodec = codec(
+        gson, ApocalypseCampaignMessage::class.java,
+        campaignFields - "ownerName" - "expiresAt" + "friends",
         setOf("id", "visitorName"), ApocalypseCampaignMessage::validate,
     )
     private val queue = RedisHashUpdater(redis, QUEUE_KEY, queueCodec, MAX_CAS_ATTEMPTS)
@@ -83,11 +89,12 @@ class RedisEventNetworkRepository(
         host: String,
         allowedOrigins: Set<String>,
         timeoutScheduler: RedisRequestTimeoutScheduler = ArcTaskRedisRequestTimeoutScheduler,
+        detailed: Boolean = false,
         listener: (ApocalypseCampaignMessage) -> Unit,
     ) = RedisRequestReplyChannel(
         redis = redis,
-        channel = "arc:events:apocalypse:campaigns:v1",
-        codec = campaignCodec,
+        channel = if (detailed) "arc:events:apocalypse:campaigns:v2" else "arc:events:apocalypse:campaigns:v1",
+        codec = if (detailed) campaignDetailsCodec else campaignCodec,
         originAllowed = { it != server && it in allowedOrigins && (server == host || it == host) },
         requestId = ApocalypseCampaignMessage::id,
         replyTo = ApocalypseCampaignMessage::replyTo,

@@ -22,6 +22,20 @@ class ApocalypseObjectivesTest : StringSpec({
         start shouldBe ApocalypseObjectivesState()
     }
 
+    "shared campaign milestones follow the last committed branch and never suggest a finished objective" {
+        val empty = ApocalypseObjectivesState()
+        empty.campaignProgress() shouldBe null
+        val map = empty.inspect(APARTMENT).withMilestoneSince(empty)
+        val both = map.inspect(DRAIN).withMilestoneSince(map)
+        both.campaignProgress() shouldBe CampaignProgress(CampaignMilestone.LOG, CampaignMilestone.RADIO)
+        val relay = both.inspect(RELAY).withMilestoneSince(both)
+        relay.campaignProgress() shouldBe CampaignProgress(CampaignMilestone.RELAY, CampaignMilestone.PORT)
+        val powered = relay.copy(portPowered = true).withMilestoneSince(relay)
+        powered.campaignProgress() shouldBe CampaignProgress(CampaignMilestone.PORT, CampaignMilestone.RADIO)
+        powered.inspect(RADIO).withMilestoneSince(powered).campaignProgress() shouldBe CampaignProgress(CampaignMilestone.RADIO, null)
+        ApocalypseObjectivesState(diesel = true).campaignProgress() shouldBe CampaignProgress(CampaignMilestone.DIESEL, CampaignMilestone.RELAY)
+    }
+
     "generator and siren progress round-trip by expedition and corrupted state is rejected" {
         val progress = ApocalypseObjectivesState().inspect(RELAY).inspect(DRAIN).copy(portPowered = true, sirenDay = 10)
         val gson = Gson()

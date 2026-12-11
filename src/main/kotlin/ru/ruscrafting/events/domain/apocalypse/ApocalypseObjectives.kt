@@ -7,6 +7,7 @@ internal data class ApocalypseObjectivesState(
     val portPowered: Boolean = false,
     val radioClues: Int = 0,
     val sirenDay: Long = 0,
+    val lastMilestone: CampaignMilestone? = null,
 ) {
     fun validated() = apply {
         require(radioClues in 0..3 && sirenDay >= 0)
@@ -21,6 +22,47 @@ internal data class ApocalypseObjectivesState(
         else -> this
     }
 
+    /** The port and radio can advance independently, even during the same drain inspection. */
+    fun withMilestoneSince(previous: ApocalypseObjectivesState) = copy(lastMilestone = when {
+        radioClues > previous.radioClues -> radioMilestone()
+        portPowered && !previous.portPowered -> CampaignMilestone.PORT
+        diesel && !previous.diesel -> CampaignMilestone.DIESEL
+        relay && !previous.relay -> CampaignMilestone.RELAY
+        else -> previous.lastMilestone
+    })
+
+    private fun radioMilestone() = when (radioClues) {
+        1 -> CampaignMilestone.MAP
+        2 -> CampaignMilestone.LOG
+        3 -> CampaignMilestone.RADIO
+        else -> null
+    }
+
+    fun campaignProgress(): CampaignProgress? {
+        val radio = radioMilestone()
+        val port = when {
+            portPowered -> CampaignMilestone.PORT
+            diesel -> CampaignMilestone.DIESEL
+            relay -> CampaignMilestone.RELAY
+            else -> null
+        }
+        // Older checkpoints have no chronology. Show a saved fact without claiming which branch came first.
+        val saved = lastMilestone?.takeIf { it == radio || it == port || it == CampaignMilestone.RELAY && relay }
+            ?: radio ?: port ?: return null
+        val next = when {
+            saved == CampaignMilestone.MAP -> CampaignMilestone.LOG
+            saved == CampaignMilestone.LOG -> CampaignMilestone.RADIO
+            !relay -> CampaignMilestone.RELAY
+            !diesel -> CampaignMilestone.DIESEL
+            !portPowered -> CampaignMilestone.PORT
+            radioClues == 0 -> CampaignMilestone.MAP
+            radioClues == 1 -> CampaignMilestone.LOG
+            radioClues == 2 -> CampaignMilestone.RADIO
+            else -> null
+        }
+        return CampaignProgress(saved, next)
+    }
+
     /** Each third actor from each personal wave is drawn to the warehouse. Ambient and bunker actors stay put. */
     fun diverted(token: String): Boolean {
         if (sirenDay == 0L) return false
@@ -31,6 +73,9 @@ internal data class ApocalypseObjectivesState(
         return index >= 0 && index % 3 == 2
     }
 }
+
+internal enum class CampaignMilestone { RELAY, DIESEL, PORT, MAP, LOG, RADIO }
+internal data class CampaignProgress(val saved: CampaignMilestone, val next: CampaignMilestone?)
 
 internal enum class ApocalypseObjectivePoint { RELAY, DRAIN, GENERATOR, WINCH, HOME, APARTMENT, RADIO, SIREN }
 

@@ -227,6 +227,28 @@ class ApocalypseRuntime internal constructor(
     val ready: Boolean get() = opened && !worldOpenFailed && !checkpointWrites.failed && resetTarget == null && (!host || world != null)
     fun isPlaying(id: UUID): Boolean = id in active || campaigns.values.any { id in it.active }
     fun isBusy(id: UUID): Boolean = id in busy
+    /** Only the host calls this, after selecting companion UUIDs from the current ACL. */
+    internal fun campaignProgress(owners: Set<UUID>): CompletableFuture<Map<UUID, CampaignProgress>> {
+        val result = mutableMapOf<UUID, CampaignProgress>()
+        val unloaded = owners.filter { owner ->
+            val session = campaigns[owner]?.takeIf { it.world != null } ?: return@filter true
+            session.committedObjectives.campaignProgress()?.let { result[owner] = it }
+            false
+        }
+        if (unloaded.isEmpty()) return CompletableFuture.completedFuture(result)
+        val store = requireNotNull(storage)
+        return work.compute {
+            for (owner in unloaded) {
+                try {
+                    store.loadProgress(campaignWorldName(owner), options.seed)?.let { result[owner] = it }
+                } catch (failure: Exception) {
+                    plugin.logger.log(Level.WARNING, "Could not read Apocalypse campaign progress owner=$owner", failure)
+                }
+            }
+            result
+        }
+    }
+
     fun campaignOwnerOf(id: UUID): UUID? = currentCampaignRuntime(id).takeIf { id in it.active }?.campaignOwner
     fun currentCampaignRuntime(id: UUID): ApocalypseRuntime =
         campaigns.values.firstOrNull { id in it.active } ?: admissions[id] ?: this
@@ -339,7 +361,7 @@ class ApocalypseRuntime internal constructor(
         val source = layout
         require(source is ApocalypseOriginalLayout && source.seed == options.seed) { "Apocalypse source layout identity changed" }
         val gson = Gson()
-        val checkpointJournal = DurableRecordJournal(root, Path.of("data/apocalypse/world-${options.world}"), 32L * 1024 * 1024,
+        val checkpointJournal = DurableRecordJournal(root, checkpointDirectory(options.world), CHECKPOINT_MAX_BYTES,
             { s: ApocalypseCheckpoint -> gson.toJson(s).toByteArray(Charsets.UTF_8) },
             { b -> gson.fromJson(b.toString(Charsets.UTF_8), ApocalypseCheckpoint::class.java) },
             { s ->
@@ -705,7 +727,7 @@ class ApocalypseRuntime internal constructor(
 
     private fun saveObjectives(next: ApocalypseObjectivesState, after: () -> Unit): Boolean {
         if (!ready || checkpointPending) return false
-        state = state.copy(objectives = next.validated())
+        state = state.copy(objectives = next.validated().withMilestoneSince(committedObjectives))
         checkpoint(after)
         return true
     }

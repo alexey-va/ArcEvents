@@ -2,6 +2,9 @@ package ru.ruscrafting.events.paper.apocalypse
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.assertions.throwables.shouldThrow
+import ru.ruscrafting.events.domain.apocalypse.CampaignMilestone
+import ru.ruscrafting.events.domain.apocalypse.CampaignProgress
 import ru.ruscrafting.events.paper.EventWork
 import java.nio.file.Files
 import java.nio.file.Path
@@ -11,6 +14,24 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.RejectedExecutionException
 
 class ApocalypseCampaignAccessTest : StringSpec({
+    "an unloaded campaign reads only the shared checkpoint, accepting missing and legacy progress" {
+        withCampaignAccessRoot { root, _ ->
+            val store = ApocalypseStorage(root)
+            val world = "arcevents_campaign_test"
+            val folder = root.resolve(checkpointDirectory(world))
+            store.loadProgress(world, 42L) shouldBe null
+            Files.exists(folder) shouldBe false
+            val file = Files.createDirectories(folder).resolve("world.json")
+            Files.writeString(file, """{"format":1,"seed":42,"infections":{"someone":"private"}}""")
+            store.loadProgress(world, 42L) shouldBe null
+            Files.writeString(file, """{"format":1,"seed":42,"objectives":{"relay":true}}""")
+            store.loadProgress(world, 42L) shouldBe CampaignProgress(CampaignMilestone.RELAY, CampaignMilestone.DIESEL)
+            shouldThrow<IllegalArgumentException> { store.loadProgress(world, 43L) }
+            Files.writeString(file, """{"format":1,"seed":42,"objectives":{"portPowered":true}}""")
+            shouldThrow<IllegalArgumentException> { store.loadProgress(world, 42L) }
+        }
+    }
+
     "a visit is targeted, requires the owner, expires after five minutes and is spent by entry" {
         withCampaignAccessRoot { root, work ->
             val owner = UUID.randomUUID()

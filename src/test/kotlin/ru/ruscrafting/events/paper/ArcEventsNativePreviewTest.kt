@@ -18,6 +18,9 @@ import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogRuntime
 import ru.arc.paper.menu.PaperDialogScreen
 import ru.ruscrafting.events.config.ArcEventsConfig
+import ru.ruscrafting.events.domain.apocalypse.CampaignMilestone
+import ru.ruscrafting.events.domain.apocalypse.CampaignProgress
+import ru.ruscrafting.events.network.CampaignFriend
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.config.NodeMode
 import ru.ruscrafting.events.domain.EventMode
@@ -89,7 +92,7 @@ class ArcEventsNativePreviewTest : StringSpec({
             every { player.inventory.storageContents } returns arrayOfNulls<ItemStack>(36)
             val workbench = ApocalypseWorkbenchMenu(mockk(), locale, schematics, crafting, workbenchRuntime) { true }
             var campaignOwner = false
-            var friends = CompletableFuture<List<String>?>()
+            var friends = CompletableFuture<List<CampaignFriend>?>()
             val campaignMenu = ApocalypseCampaignMenu(workbenchRuntime, locale, { true }, { false }, { campaignOwner },
                 { friends }, { _, _ -> })
             val guide = ApocalypseGuide(plugin, locale, {}, { _, _ -> }, {}, dialogs = workbenchRuntime,
@@ -122,6 +125,8 @@ class ArcEventsNativePreviewTest : StringSpec({
                 exports[id] = mapOf(
                     "title" to legacy.serialize(screen.title), "columns" to screen.columns,
                     "body" to screen.body.map { mapOf("text" to legacy.serialize(it.text), "width" to it.width) },
+                    "inputs" to screen.inputs.map { mapOf("id" to it.id.value, "label" to legacy.serialize(it.label),
+                        "initial" to it.initial, "width" to it.width) },
                     "buttons" to screen.buttons.map { mapOf("id" to it.id.value, "text" to legacy.serialize(it.label),
                         "tooltip" to legacy.serialize(it.tooltip), "width" to it.width) },
                     "exit" to screen.exitButton?.let { mapOf("text" to legacy.serialize(it.label), "tooltip" to legacy.serialize(it.tooltip), "width" to it.width) },
@@ -169,7 +174,13 @@ class ArcEventsNativePreviewTest : StringSpec({
                 save("$language-rules-apocalypse")
                 friends = CompletableFuture()
                 campaignMenu.openFriends(player); save("$language-campaign-loading")
-                friends.complete(listOf("RiverTorch", "GreyWolf")); save("$language-campaign-friends")
+                friends.complete(listOf(
+                    CampaignFriend("RiverTorch", false),
+                    CampaignFriend("GreyWolf", true, CampaignProgress(CampaignMilestone.RELAY, CampaignMilestone.DIESEL)),
+                    CampaignFriend(".MountainScout123", true, CampaignProgress(CampaignMilestone.LOG, CampaignMilestone.RADIO)),
+                    CampaignFriend("Skylark", true), CampaignFriend("Winter", false),
+                ))
+                save("$language-campaign-friends")
                 friends = CompletableFuture.completedFuture(null)
                 campaignMenu.openFriends(player); save("$language-campaign-unavailable")
                 campaignOwner = true

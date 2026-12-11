@@ -13,6 +13,9 @@ import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogRuntime
 import ru.arc.paper.menu.PaperDialogScreen
 import ru.ruscrafting.events.config.ArcEventsConfig
+import ru.ruscrafting.events.domain.apocalypse.CampaignMilestone
+import ru.ruscrafting.events.domain.apocalypse.CampaignProgress
+import ru.ruscrafting.events.network.CampaignFriend
 import ru.ruscrafting.events.config.ArcEventsLocale
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
@@ -42,7 +45,7 @@ class ApocalypseCampaignMenuTest : StringSpec({
             every { click.text(any()) } answers { input }
             var native = true
             var owner = false
-            var lookup = CompletableFuture.completedFuture<List<String>?>(emptyList())
+            var lookup = CompletableFuture.completedFuture<List<CampaignFriend>?>(emptyList())
             val commands = mutableListOf<List<String>>()
             val menu = ApocalypseCampaignMenu(dialogs, locale, { native }, { false }, { owner }, { lookup },
                 { _, args -> commands += args })
@@ -68,7 +71,7 @@ class ApocalypseCampaignMenuTest : StringSpec({
             shown.buttons.isEmpty() shouldBe true
             plain.serialize(shown.body.single().text) shouldContain "Ищем доступные"
             dismiss()
-            lookup.complete(listOf("Stale"))
+            lookup.complete(listOf(CampaignFriend("Stale")))
             shown.buttons.isEmpty() shouldBe true
 
             lookup = CompletableFuture()
@@ -81,10 +84,20 @@ class ApocalypseCampaignMenuTest : StringSpec({
 
             lookup = CompletableFuture()
             menu.openFriends(player)
-            lookup.complete(listOf("Fox", "Bear", "Marten", "Lynx", "Owl", "fox", "Two Names"))
+            val saved = CampaignProgress(CampaignMilestone.RELAY, CampaignMilestone.DIESEL)
+            lookup.complete(listOf(CampaignFriend("Fox", true, saved), CampaignFriend("Bear", false),
+                CampaignFriend("Marten", true), CampaignFriend("Lynx", true), CampaignFriend("Owl", false),
+                CampaignFriend("fox"), CampaignFriend("Two Names")))
+            val summary = plain.serialize(shown.body.single().text)
+            summary shouldContain "Напарник"
+            summary shouldContain "Гость"
+            summary shouldContain "Реле снято"
+            summary shouldContain "Наберите дизель"
+            shown.buttons.count { it.id.value.startsWith("friend_") } shouldBe 4
             plain.serialize(shown.body.single().text) shouldContain "Выберите экспедицию"
             input = "Guest"
             choose("next")
+            plain.serialize(shown.body.single().text).contains("Реле снято") shouldBe false
             shown.inputs.single().initial shouldBe input
             choose("friend_0")
             commands.last() shouldBe listOf("apocalypse", "join", "Owl")
@@ -118,8 +131,9 @@ class ApocalypseCampaignMenuTest : StringSpec({
                 listOfNotNull(component.clickEvent()) + component.children().flatMap(::links)
             links(messages.last()) shouldBe listOf(ClickEvent.runCommand("/arcevents apocalypse common"),
                 ClickEvent.runCommand("/arcevents apocalypse my"), ClickEvent.runCommand("/arcevents apocalypse friends"))
-            lookup = CompletableFuture.completedFuture(listOf("Bear"))
+            lookup = CompletableFuture.completedFuture(listOf(CampaignFriend("Bear", true, saved)))
             menu.openFriends(player)
+            plain.serialize(messages.last()) shouldContain "Наберите дизель"
             links(messages.last()) shouldBe listOf(ClickEvent.suggestCommand("/arcevents apocalypse join "),
                 ClickEvent.runCommand("/arcevents apocalypse join Bear"))
             menu.openManage(player)

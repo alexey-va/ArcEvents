@@ -10,6 +10,7 @@ import ru.arc.redis.network.RedisRequestTimeoutScheduler
 import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.network.ApocalypseCampaignMessage
+import ru.ruscrafting.events.network.CampaignFriend
 import ru.ruscrafting.events.network.RedisEventNetworkRepository
 import ru.ruscrafting.events.paper.EventWork
 import ru.ruscrafting.events.paper.sendEventMessage
@@ -36,13 +37,20 @@ internal class ApocalypseCampaignControl(
         if (failure != null) plugin.logger.log(Level.SEVERE, "Could not load Apocalypse campaign access", failure)
     }
     private val channel = repository.openCampaigns(settings.serverId, settings.hostServer, settings.network.allowedOrigins,
-        timeoutScheduler) { message ->
-        work.onMain { receive(message) }.whenComplete { _, failure ->
+        timeoutScheduler) { dispatch(it, detailed = false) }
+    private val details = repository.openCampaigns(settings.serverId, settings.hostServer, settings.network.allowedOrigins,
+        timeoutScheduler, detailed = true) { dispatch(it, detailed = true) }
+
+    private fun dispatch(message: ApocalypseCampaignMessage, detailed: Boolean) {
+        work.onMain { receive(message, detailed) }.whenComplete { _, failure ->
             if (failure != null && work.isCurrent()) plugin.logger.log(Level.WARNING, "Could not process Apocalypse campaign message", failure)
         }
     }
 
-    override fun close() = channel.close()
+    override fun close() {
+        details.close()
+        channel.close()
+    }
 
     fun isReady(): Boolean = ready?.let { it.isDone && !it.isCompletedExceptionally } == true
 
@@ -65,31 +73,63 @@ internal class ApocalypseCampaignControl(
 
     fun admitted(player: Player, owner: UUID) { access?.consumeInvite(owner, player.uniqueId) }
 
-    fun friends(player: Player): List<String> = friends(player.uniqueId, player.name)
+    fun friends(player: Player): List<String> = friends(player.uniqueId, player.name).values.map { it.name }
 
-    private fun friends(id: UUID, name: String): List<String> {
-        val acl = access ?: return emptyList()
-        return (acl.pendingInvites(id, name).filter(::ownerPresent) + acl.companionCampaigns(id)).mapNotNull { owner ->
-            plugin.server.getPlayer(owner)?.name ?: acl.companionOwnerName(owner)
-        }.distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    private fun friends(id: UUID, name: String): Map<UUID, CampaignFriend> {
+        val acl = access ?: return emptyMap()
+        val companions = acl.companionCampaigns(id)
+        return (acl.pendingInvites(id, name).filter(::ownerPresent) + companions).mapNotNull { owner ->
+            val ownerName = plugin.server.getPlayer(owner)?.name ?: acl.companionOwnerName(owner) ?: return@mapNotNull null
+            owner to CampaignFriend(ownerName, owner in companions)
+        }.distinctBy { it.second.name.lowercase() }.sortedBy { it.second.name.lowercase() }.toMap()
     }
 
-    /** Completes on the owning thread. Null means the host could not supply a current list. */
-    fun loadFriends(player: Player): CompletableFuture<List<String>?> {
-        if (access != null) return CompletableFuture.completedFuture(if (isReady()) friends(player) else null)
-        val request = ApocalypseCampaignMessage(player.uniqueId.toString(), player.name)
-        return channel.request(request).thenCompose { result -> work.onMain {
-            if (result is RedisRequestResult.InfrastructureFailure)
-                plugin.logger.log(Level.WARNING, "Apocalypse campaign lookup failed during ${result.phase}", result.cause)
-            (result as? RedisRequestResult.Reply)?.message?.owners
+    private fun lookup(id: UUID, name: String): CompletableFuture<List<CampaignFriend>?> {
+        if (!isReady()) return CompletableFuture.completedFuture(null)
+        val current = friends(id, name)
+        val companions = current.filterValues { it.companion == true }.keys
+        if (companions.isEmpty()) return CompletableFuture.completedFuture(current.values.toList())
+        return runtime().campaignProgress(companions).handle { progress, error ->
+            if (error != null) plugin.logger.log(Level.WARNING, "Could not read Apocalypse campaign progress", error)
+            progress.orEmpty()
+        }.thenCompose { progress -> work.onMain {
+            // Access may have changed while an unloaded campaign's checkpoint was on the worker.
+            friends(id, name).map { (owner, entry) ->
+                if (entry.companion == true) entry.copy(progress = progress[owner]) else entry
+            }
         } }
     }
 
-    private fun receive(message: ApocalypseCampaignMessage) {
+    /** Completes on the owning thread. Null means the host could not supply a current list. */
+    fun loadFriends(player: Player): CompletableFuture<List<CampaignFriend>?> {
+        if (access != null) return lookup(player.uniqueId, player.name)
+        val request = ApocalypseCampaignMessage(player.uniqueId.toString(), player.name)
+        return details.request(request).thenCompose {
+            // A 0.12.4 host only listens on v1, whose closed schema cannot accept any new fields.
+            if (it == RedisRequestResult.TimedOut) channel.request(request) else CompletableFuture.completedFuture(it)
+        }.thenCompose { result -> work.onMain {
+            if (result is RedisRequestResult.InfrastructureFailure)
+                plugin.logger.log(Level.WARNING, "Apocalypse campaign lookup failed during ${result.phase}", result.cause)
+            val reply = (result as? RedisRequestResult.Reply)?.message
+            reply?.friends ?: reply?.owners?.map { CampaignFriend(it) }
+        } }
+    }
+
+    private fun receive(message: ApocalypseCampaignMessage, detailed: Boolean) {
         if (access != null) {
             if (message.ownerName != null) return
-            val owners = if (isReady()) friends(UUID.fromString(message.visitorId), message.visitorName) else null
-            channel.publish(ApocalypseCampaignMessage(message.visitorId, message.visitorName, replyTo = message.id, owners = owners))
+            val visitor = UUID.fromString(message.visitorId)
+            val reply = ApocalypseCampaignMessage(message.visitorId, message.visitorName, replyTo = message.id)
+            if (detailed) {
+                lookup(visitor, message.visitorName).thenAccept { entries ->
+                    if (work.isCurrent()) details.publish(reply.copy(friends = entries))
+                }.whenComplete { _, failure ->
+                    if (failure != null && work.isCurrent()) plugin.logger.log(Level.WARNING, "Could not reply to Apocalypse campaign lookup", failure)
+                }
+            } else {
+                val owners = if (isReady()) friends(visitor, message.visitorName).values.map { it.name } else null
+                channel.publish(reply.copy(owners = owners))
+            }
         } else {
             val owner = message.ownerName ?: return
             val remaining = requireNotNull(message.expiresAt) - clock()

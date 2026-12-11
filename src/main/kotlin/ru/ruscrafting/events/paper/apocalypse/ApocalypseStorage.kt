@@ -3,7 +3,10 @@ package ru.ruscrafting.events.paper.apocalypse
 import com.google.gson.Gson
 import ru.arc.paper.playerstate.PaperPlayerStateEnvelope
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
+import ru.arc.persistence.AtomicFileStore
 import ru.arc.persistence.DurableRecordJournal
+import ru.ruscrafting.events.domain.apocalypse.ApocalypseObjectivesState
+import ru.ruscrafting.events.domain.apocalypse.CampaignProgress
 import ru.ruscrafting.events.paper.EventWork
 import java.nio.file.Path
 import java.util.UUID
@@ -38,6 +41,9 @@ data class ApocalypsePlayerRecord(
     }
 }
 
+internal const val CHECKPOINT_MAX_BYTES = 32L * 1024 * 1024
+internal fun checkpointDirectory(world: String) = Path.of("data/apocalypse/world-$world")
+
 /** The existing core journal owns atomic replacement, bounds, fsync and readback. Worker-only. */
 class ApocalypseStorage(private val root: Path) {
     private val gson = Gson()
@@ -45,6 +51,16 @@ class ApocalypseStorage(private val root: Path) {
         { value: ApocalypsePlayerRecord -> gson.toJson(value).toByteArray(Charsets.UTF_8) },
         { bytes -> gson.fromJson(bytes.toString(Charsets.UTF_8), ApocalypsePlayerRecord::class.java) },
         ApocalypsePlayerRecord::validated)
+
+    private data class SharedProgress(val format: Int, val seed: Long, val objectives: ApocalypseObjectivesState?)
+
+    /** Read only the shared fields. No player envelopes, native worlds or new journal directories. */
+    internal fun loadProgress(world: String, seed: Long): CampaignProgress? = AtomicFileStore(
+        root, checkpointDirectory(world).resolve("world.json"), CHECKPOINT_MAX_BYTES,
+        { _: SharedProgress -> error("Read-only checkpoint projection") },
+        { bytes -> gson.fromJson(bytes.toString(Charsets.UTF_8), SharedProgress::class.java) },
+        { require(it.format == 1 && it.seed == seed) },
+    ).loadOrNull()?.objectives?.validated()?.campaignProgress()
 
     fun loadPlayers(): Map<UUID, ApocalypsePlayerRecord> = players.loadAll().associate {
         UUID.fromString(it.value.playerId) to it.value
