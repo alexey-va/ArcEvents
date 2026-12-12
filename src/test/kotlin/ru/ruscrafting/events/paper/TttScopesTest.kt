@@ -47,6 +47,20 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class TttScopesTest : StringSpec({
+    "reload keeps hand sweeps continuous and uses as many distinct frames as the timer permits" {
+        for (duration in 1..200) {
+            val frames = (0 until duration).map { FirearmReloadAnimation.frame(it, duration) }
+            frames.first() shouldBe if (duration == 1) 39 else 0
+            frames.last() shouldBe 39
+            frames.distinct().size shouldBe minOf(40, duration)
+            frames shouldBe frames.sorted()
+            if (duration >= 28) {
+                frames.take(7) shouldBe (0..6).toList()
+                frames.takeLast(7) shouldBe (33..39).toList()
+            }
+        }
+    }
+
     "reload samples all twelve mechanical model sequences at authoritative gameplay ticks" {
         ScopeFixture().use { f ->
             f.real = gunPacketItem()
@@ -57,20 +71,42 @@ class TttScopesTest : StringSpec({
                 val duration = if (id == FirearmId.FIVE_SEVEN) 28 else 64
                 val handle = f.scopes.animateReload(f.player, f.target.copy(firearm = id), duration) { true }
                 f.scopes.isReloading(f.playerId) shouldBe true
+                f.scopes.reloadProgress(f.playerId) shouldBe 0.0
                 f.models().single() shouldBe "arc:event_sights/${id.name.lowercase()}_reload_00"
                 f.scopes.isAiming(f.playerId) shouldBe false
                 f.scopes.projectedZoom(f.playerId) shouldBe null
                 f.tick(duration - 1)
+                f.scopes.reloadProgress(f.playerId) shouldBe (duration - 1).toDouble() / duration
                 f.models().last() shouldBe "arc:event_sights/${id.name.lowercase()}_reload_39"
                 (f.models().size <= minOf(duration, 40)) shouldBe true
                 f.tick(1)
                 f.scopes.isReloading(f.playerId) shouldBe false
+                f.scopes.reloadProgress(f.playerId) shouldBe null
                 f.models().last() shouldBe "arc:event_sights/${id.name.lowercase()}_hip"
                 f.pendingTimers() shouldBe 0
                 handle.close()
                 f.real shouldBe authoritativeBefore
                 f.scopes.clear(f.playerId)
             }
+        }
+    }
+
+    "reload sound accents follow the displayed sample and never stack on a short timer" {
+        ScopeFixture().use { f ->
+            f.real = gunPacketItem()
+            every { f.player.location } returns Location(f.player.world, 0.0, 64.0, 0.0)
+            val accents = mutableListOf<String>()
+            every { f.player.playSound(any<Location>(), any<Sound>(), SoundCategory.PLAYERS, any<Float>(), any<Float>()) } answers {
+                accents += f.models().last().takeLast(2)
+            }
+            f.scopes.animateReload(f.player, f.target, 28, sounds = true) { true }
+            f.tick(28)
+            accents shouldBe listOf("00", "10", "26", "33")
+            accents.clear()
+            f.scopes.animateReload(f.player, f.target, 1, sounds = true) { true }
+            f.tick(1)
+            accents shouldBe listOf("39")
+            f.pendingTimers() shouldBe 0
         }
     }
 
@@ -244,6 +280,7 @@ class TttScopesTest : StringSpec({
             f.tick(5)
             f.models().last().contains("_reload_") shouldBe true
             f.scopes.cancelReload(f.playerId)
+            f.scopes.reloadProgress(f.playerId) shouldBe null
             f.pendingTimers() shouldBe 0
             f.scopes.hasViewmodel(f.playerId) shouldBe false
             f.scopes.animateReload(f.player, f.target.copy(matchId = null), 28) { true }
@@ -473,6 +510,7 @@ class TttScopesTest : StringSpec({
             f.scopes.hasViewmodel(f.playerId) shouldBe true
             f.scopes.animateReload(f.player, target, 10, false) { true }.use {
                 f.tick(2)
+                f.scopes.reloadProgress(f.playerId) shouldBe .2
                 val reloading = f.filter(WrapperPlayServerSetPlayerInventory(target.heldSlot, native)) as WrapperPlayServerSetPlayerInventory
                 reloading.stack.getComponent(ComponentTypes.ITEM_MODEL) shouldBe model
             }

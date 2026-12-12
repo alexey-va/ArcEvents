@@ -7,6 +7,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
+import org.bukkit.potion.PotionEffectType
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.FirearmId
@@ -17,6 +18,66 @@ import ru.ruscrafting.events.network.QueueEntry
 import java.util.UUID
 
 class ArcadeRoundLifecycleMockBukkitTest : FunSpec({
+    test("Crown Hunt rotates the shared kit, transfers glow on accepted hits and restores all players") {
+        failOnUnsupportedMockBukkitOperation {
+            val shots = mockk<FirearmShots>(relaxed = true)
+            val impact = slot<(Entity, FirearmHit, Double) -> Boolean>()
+            every { shots.fire(any(), any(), any(), any(), any(), any(), any(), capture(impact)) } returns true
+            every { shots.fireBurst(any(), any(), any(), any(), any(), any(), any(), any(), capture(impact)) } returns true
+            TttRoundFixture(shots = shots).use { fixture ->
+                fixture.reloadRuntime { it.replace("weapons:\n  enabled: false", "weapons:\n  enabled: true") }
+                fixture.startActiveArcade(EventMode.CROWN)
+                val (first, next, victim) = fixture.players
+                val service = fixture.service
+                fun sharedKit(): FirearmId {
+                    val equipped = fixture.players.map { player ->
+                        fixture.items.kind(player.inventory.getItem(1)) shouldBe EventItemKind.CROWN_GRENADE
+                        fixture.items.kind(player.inventory.getItem(2)) shouldBe EventItemKind.CROWN_MINE
+                        requireNotNull(fixture.firearms.state(player.inventory.itemInMainHand)).id
+                    }
+                    return equipped.distinct().single()
+                }
+                fun eliminate(shooter: Player, opponent: Player) {
+                    service.useFirearm(shooter) shouldBe true
+                    val target = mockk<Player>(relaxed = true)
+                    every { target.uniqueId } returns opponent.uniqueId
+                    every { target.location } returns opponent.location
+                    every { target.inventory } returns opponent.inventory
+                    every { target.health } returns opponent.health
+                    every { target.isOnline } returns true
+                    every { target.damage(any<Double>(), shooter) } answers {
+                        fixture.meleeHit(shooter, target, firstArg()).isCancelled shouldBe true
+                    }
+                    impact.captured(target, FirearmHit(opponent.eyeLocation.toVector(), false), 40.0) shouldBe true
+                    service.arcadeSnapshot()?.crownHolder shouldBe shooter.uniqueId
+                    fixture.paper.performTicks(1)
+                    shooter.hasPotionEffect(PotionEffectType.GLOWING) shouldBe true
+                }
+                val original = sharedKit()
+                first.inventory.heldItemSlot = 1
+                service.useSpecialItem(first, EventItemKind.CROWN_GRENADE) shouldBe false
+                fixture.items.kind(first.inventory.itemInMainHand) shouldBe EventItemKind.CROWN_GRENADE
+                first.inventory.heldItemSlot = 0
+                fixture.advanceTime(2_000)
+                fixture.meleeHit(first, victim, 40.0).isCancelled shouldBe true
+                service.arcadeSnapshot()?.crownHolder shouldBe null
+                eliminate(first, victim)
+                fixture.advanceTime(18_000)
+                (sharedKit() != original) shouldBe true
+                service.arcadeSnapshot()?.participants?.get(first.uniqueId)?.score shouldBe 18
+                eliminate(next, first)
+                first.hasPotionEffect(PotionEffectType.GLOWING) shouldBe false
+                fixture.advanceTime(60_000)
+                service.arcadeSnapshot()?.winners shouldBe setOf(next.uniqueId)
+                next.hasPotionEffect(PotionEffectType.GLOWING) shouldBe false
+                fixture.advanceTime(9_000)
+                service.arcadeSnapshot() shouldBe null
+                fixture.escrow.pendingCount() shouldBe 0
+                fixture.assertOriginalPlayerStateRestored()
+            }
+        }
+    }
+
     test("Gun Game starts on distinct configured spawns and respawns away from the living roster") {
         failOnUnsupportedMockBukkitOperation {
             val spawns = (0..7).map { 8 * it + 0.5 }

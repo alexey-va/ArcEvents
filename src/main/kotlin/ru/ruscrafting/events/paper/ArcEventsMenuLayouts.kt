@@ -50,7 +50,7 @@ class ArcEventsMenuLayouts(dataRoot: Path) {
         private val modeContract = MenuContract(requiredElements = elements("overview", "left", "center", "right", "arena", "help", "back", "evacuate"),
             optionalElements = setOf(ADMIN_ELEMENT))
         val CONTRACTS = linkedMapOf(
-            MAIN to MenuContract(requiredElements = elements("ttt", "gungame", "disasters", "fishing", "zombies", "apocalypse", "statistics", "help"),
+            MAIN to MenuContract(requiredElements = elements("ttt", "gungame", "crown", "disasters", "fishing", "zombies", "apocalypse", "statistics", "help"),
                 optionalElements = setOf(ADMIN_ELEMENT)),
             HELP to MenuContract(requiredElements = elements("innocent", "traitor", "detective", "flow", "evidence", "weapons", "controls", "back")),
             TTT to modeContract,

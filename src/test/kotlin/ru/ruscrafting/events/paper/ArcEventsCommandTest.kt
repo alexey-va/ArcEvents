@@ -42,6 +42,19 @@ class ArcEventsCommandTest : StringSpec({
         verify(exactly = 1) { service.selectableArenaIds(EventMode.DISASTERS) }
     }
 
+    "events crown opens the mode without joining and is suggested only to players" {
+        val player = mockk<Player>(relaxed = true) { every { hasPermission("arcevents.play") } returns true }
+        val console = mockk<CommandSender>(relaxed = true) { every { hasPermission("arcevents.play") } returns true }
+        val menu = mockk<ArcEventsMenu>(relaxed = true)
+        val scoped = ArcEventsCommand(plugin, service, menu, mockk(), mockk(), { settings },
+            { CompletableFuture.completedFuture(Result.success(Unit)) })
+        scoped.onTabComplete(player, command, "events", arrayOf("Cr")) shouldBe listOf("crown")
+        scoped.onTabComplete(console, command, "events", arrayOf("Cr")) shouldBe emptyList()
+        scoped.onCommand(player, command, "events", arrayOf("crown")) shouldBe true
+        verify(exactly = 1) { menu.openRoot(player, EventsView.Arcade(EventMode.CROWN)) }
+        verify(exactly = 0) { service.joinQueue(player, any()) }
+    }
+
     "nested staff completion is permission gated and ordinary start only offers fishing" {
         val player = mockk<Player>(relaxed = true)
         every { player.hasPermission("arcevents.play") } returns true
@@ -53,9 +66,9 @@ class ArcEventsCommandTest : StringSpec({
         executor.onTabComplete(player, command, "arcevents", arrayOf("start", "")) shouldBe listOf("fishing")
         every { player.hasPermission("arcevents.admin") } returns true
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "solo", "")) shouldBe
-            listOf("apocalypse", "disasters", "fishing", "gungame", "ttt", "zombies")
+            listOf("apocalypse", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "menu", "")) shouldBe
-            listOf("apocalypse", "disasters", "fishing", "gungame", "ttt", "zombies")
+            listOf("apocalypse", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "apoc")) shouldBe
             listOf("apocalypse", "apocalypse-reset", "apocalypse-reset-plan")
         executor.onTabComplete(player, command, "arcevents", arrayOf("start", "G")) shouldBe listOf("gungame")
@@ -80,7 +93,7 @@ class ArcEventsCommandTest : StringSpec({
         scoped.admin(player, listOf("apocalypse"), replies::add)
         scoped.admin(player, listOf("menu", "fishing"), replies::add)
         scoped.admin(player, emptyList(), replies::add)
-        replies shouldBe listOf(Component.text("command.admin-mode-usage"))
+        replies shouldBe listOf(Component.text("command.admin-mode-choice"))
         verify(exactly = 1) { adminMenu.openApocalypseAdmin(player) }
         verify(exactly = 1) { adminMenu.openModeAdmin(player, EventMode.FISHING) }
     }

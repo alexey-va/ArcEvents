@@ -27,6 +27,28 @@ class LocaleContractTest : StringSpec({
         }
     }
 
+    "upgrading an existing locale adds Crown Hunt without replacing local help or custom values" {
+        val root = Files.createTempDirectory("arcevents-crown-upgrade-")
+        try {
+            Files.createDirectories(root.resolve("lang"))
+            for (language in listOf("ru", "en")) {
+                Files.writeString(root.resolve("lang/$language.yml"),
+                    "command:\n  help: 'Local help'\narcade:\n  gungame-name: 'Local name'\n")
+            }
+            ArcEventsLocale.mergeMissingFiles(root)
+            ArcEventsLocale.validateFiles(root)
+            for (language in listOf("ru", "en")) {
+                val config = Config(root, "lang/$language.yml")
+                config.string("command.help") shouldBe "Local help"
+                config.string("arcade.gungame-name") shouldBe "Local name"
+                config.string("command.crown-help").contains("/events crown") shouldBe true
+                parameters(config.string("admin.practice-choice")) shouldBe setOf("prefix", "modes")
+                parameters(config.string("command.admin-mode-choice")) shouldBe setOf("prefix", "modes")
+                config.stringList("dialog.rules-crown-0").isNotEmpty() shouldBe true
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "Russian and English catalogs have identical nonblank leaves and parameters" {
         val root = Files.createTempDirectory("arcevents-locale-")
         try {
@@ -135,7 +157,7 @@ class LocaleContractTest : StringSpec({
                     "menu.admin.reload-lore", "menu.admin.recover-lore", "menu.arenas.entry-lore",
                     "menu.arenas.auto-lore", "menu.body.dna-lore", "menu.body.call-lore",
                     "menu.body.roster-lore", "menu.report.combat-lore", "menu.common.previous-lore",
-                    "menu.common.next-lore", "arcade.gungame-lore", "arcade.disasters-lore", "arcade.join-lore",
+                    "menu.common.next-lore", "arcade.gungame-lore", "arcade.crown-lore", "arcade.disasters-lore", "arcade.join-lore",
                     "arcade.leave-lore", "arcade.start-lore", "arcade.fishing-lore", "arcade.fishing-start-lore",
                 ).forEach { path ->
                     val lines = config.stringList(path).map(::visible).filter(String::isNotBlank)
@@ -155,7 +177,7 @@ class LocaleContractTest : StringSpec({
         try {
             listOf("ru", "en").forEach { language ->
                 val config = Config(root, "lang/$language.yml")
-                listOf("gungame", "disasters", "fishing", "zombies").forEach { mode ->
+                listOf("gungame", "crown", "disasters", "fishing", "zombies").forEach { mode ->
                     val briefing = config.string("arcade.$mode-briefing")
                     val lines = authoredLines(briefing)
                     (lines.size in 1..2) shouldBe true
@@ -163,7 +185,7 @@ class LocaleContractTest : StringSpec({
                     briefing.contains("<prefix>") shouldBe false
                     Regex("(?i)\\bHUD\\b").containsMatchIn(briefing) shouldBe false
                 }
-                listOf("ttt-0", "ttt-1", "gungame-0", "disasters-0", "fishing-0", "zombies-0", "zombies-1").forEach { page ->
+                listOf("ttt-0", "ttt-1", "gungame-0", "crown-0", "disasters-0", "fishing-0", "zombies-0", "zombies-1").forEach { page ->
                     val rules = config.stringList("dialog.rules-$page")
                     (rules.size in 1..12) shouldBe true
                     (rules.sumOf { visible(it).length } <= 700) shouldBe true
@@ -174,13 +196,16 @@ class LocaleContractTest : StringSpec({
                 }
                 val controls = config.stringList("dialog.rules-ttt-1").joinToString(" ")
                 controls.contains("/arcevents team") shouldBe true
-                listOf("arcade.gungame-briefing", "arcade.zombies-briefing").forEach { path ->
+                listOf("arcade.gungame-briefing", "arcade.crown-briefing", "arcade.zombies-briefing").forEach { path ->
                     val line = config.string(path)
                     line.contains(if (language == "ru") "ЛКМ" else "LMB") shouldBe true
                     line.contains(if (language == "ru") "ПКМ" else "RMB") shouldBe true
                     line.contains("F") shouldBe true
                 }
                 parameters(config.stringList("dialog.rules-disasters-0").joinToString(" ")) shouldBe setOf("rounds")
+                parameters(config.stringList("dialog.rules-crown-0").joinToString(" ")) shouldBe setOf("target", "duration", "swap", "respawn", "protection")
+                parameters(config.string("arcade.crown-hud")) shouldBe setOf("holder", "score", "target", "swap", "seconds")
+                parameters(config.string("arcade.crown-result")) shouldBe setOf("winners", "best", "score")
                 parameters(config.stringList("dialog.rules-zombies-0").joinToString(" ")) shouldBe setOf("waves", "minimum", "maximum")
             }
         } finally {

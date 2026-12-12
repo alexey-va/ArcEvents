@@ -8,7 +8,7 @@ internal class PracticeRoster(val matchId: UUID, val ownerId: UUID, val bots: Li
         fun create(matchId: UUID, owner: QueuedPlayer, mode: EventMode, tttPlayers: Int): PracticeRoster {
             val count = when (mode) {
                 EventMode.TTT -> tttPlayers - 1
-                EventMode.GUN_GAME, EventMode.DISASTERS -> 1
+                EventMode.GUN_GAME, EventMode.CROWN, EventMode.DISASTERS -> 1
                 EventMode.FISHING, EventMode.ZOMBIES -> 0
             }
             val names = listOf("Kedr", "Lis", "Sova", "Volk", "Yasen", "Sever")

@@ -16,6 +16,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.bukkit.Bukkit
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
@@ -65,6 +66,73 @@ class FirearmShotsTest : StringSpec({
             releases.size shouldBe stopAfter
             releases.zipWithNext().all { (a, b) -> b - a >= 2 } shouldBe true
             completed shouldBe listOf(stopAfter == 48)
+        }
+    }
+
+    "the packed world rocket leaves a delayed two-colour wake and opens on the exposed wall face" {
+        withShotFixture { f ->
+            f.enableVisuals()
+            every { Bukkit.createBlockData(Material.SHROOMLIGHT) } returns mockk(relaxed = true)
+            every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
+            val wall = mockk<Block>(relaxed = true)
+            val hit = Vector(0.0, f.eye.y, 19.0)
+            f.aimHit = RayTraceResult(hit, wall, BlockFace.NORTH)
+            f.ray = { origin, direction, length ->
+                val distance = (hit.z - origin.z) / direction.z
+                if (distance in 0.0..length) RayTraceResult(hit, wall, BlockFace.NORTH) else null
+            }
+            data class Spark(val tick: Int, val type: Particle, val at: Vector, val color: Int?, val fade: Int?, val size: Float?)
+            val sparks = mutableListOf<Spark>()
+            every { f.world.getNearbyPlayers(any<Location>(), 64.0) } returns listOf(f.player)
+            every { f.world.spawnParticle(any<Particle>(), listOf(f.player), f.player, any<Double>(), any<Double>(), any<Double>(),
+                1, 0.0, 0.0, 0.0, 0.0, anyNullable<Particle.DustTransition>(), true) } answers {
+                val dust = arg<Particle.DustTransition?>(11)
+                sparks += Spark(f.tick, firstArg(), Vector(arg<Double>(3), arg<Double>(4), arg<Double>(5)),
+                    dust?.color?.asRGB(), dust?.toColor?.asRGB(), dust?.size)
+            }
+            val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+            f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
+            f.particleBirths.count { it.particle == Particle.ELECTRIC_SPARK } shouldBe 3
+            f.until { f.scheduler.timerCount() == 0 }
+            val contact = f.rays.last().tick
+            f.removals.single() shouldBe contact + 2
+            f.frames.last().position.toVector() shouldBe hit
+            f.frames.last().transform.scale.x shouldBe .26f
+            sparks.first().tick shouldBe f.rays.first().tick + 1
+            sparks.filter { it.tick <= contact }.mapNotNull { it.color }.toSet() shouldBe setOf(0xFF8040, 0x72FFF3)
+            sparks.all { it.at.z < hit.z && it.at.distanceSquared(f.eye.toVector()) >= .64 } shouldBe true
+            val bloom = sparks.filter { it.tick > contact && it.at.z > hit.z - 1.2 }.groupBy { it.tick }
+            bloom.keys shouldBe (contact + 1..contact + 6).toSet()
+            bloom.getValue(contact + 1).any { it.color == 0xFFF9BD } shouldBe true
+            bloom.getValue(contact + 6).maxOf { it.at.distance(hit) } shouldBe (2.15 plusOrMinus .03)
+            verify(exactly = 1) { Bukkit.createBlockData(Material.SHROOMLIGHT) }
+            verify(exactly = 0) { f.world.spawnParticle(Particle.EXPLOSION, any<Location>(), 1) }
+            System.getenv("ARC_EVENTS_ROCKET_PREVIEW")?.let { output ->
+                val export = mapOf("contact" to contact, "eye" to f.eye.toVector(), "sparks" to sparks,
+                    "launch" to f.particleBirths.map { listOf(it.particle, it.at.toVector(), it.count, it.offsets, it.extra) },
+                    "core" to f.frames.map { listOf(it.position.toVector(), it.transform.scale.x, it.transform.scale.z) },
+                    "ticks" to f.rays.map { it.tick }, "removal" to f.removals.single())
+                Files.writeString(Path.of(output), GsonBuilder().create().toJson(export))
+            }
+        }
+    }
+
+    "disabling particles during a rocket bloom stops further frames and releases the flight ticker" {
+        withShotFixture { f ->
+            f.enableVisuals()
+            every { Bukkit.createBlockData(Material.SHROOMLIGHT) } returns mockk(relaxed = true)
+            every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
+            every { f.world.getNearbyPlayers(any<Location>(), 64.0) } returns listOf(f.player)
+            f.ray = { origin, direction, _ ->
+                RayTraceResult(origin.toVector().add(direction.clone().multiply(2.0)), f.target)
+            }
+            f.fire(f.spec.copy(projectile = FirearmProjectile.ROCKET)) shouldBe true
+            f.until { f.rays.isNotEmpty() }
+            f.until { f.tick == f.rays.last().tick + 1 }
+            f.particlesEnabled = false
+            f.until { f.scheduler.timerCount() == 0 }
+            f.removals.size shouldBe 1
+            verify(exactly = 1) { f.world.getNearbyPlayers(any<Location>(), 64.0) }
         }
     }
 
@@ -753,6 +821,34 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "only a boosted headshot on the first accepted target earns the critical mark and snare" {
+        for ((bodyAccepted, multiplier, critical) in listOf(Triple(true, 1.5, false),
+            Triple(false, 1.0, false), Triple(false, 1.5, true))) withShotFixture { f ->
+            f.eventFeedback = true
+            f.soundsEnabled = true
+            val marker = mockk<PacketTextDisplay>(relaxed = true)
+            every { f.displays.spawnText(any(), any()) } returns marker
+            val other = f.listener(f.eye.clone().add(0.0, 0.0, 2.0))
+            var pellet = 0
+            f.ray = { _, _, _ ->
+                if (pellet++ == 0) RayTraceResult(Vector(0.0, f.targetEyeY - 1.0, 1.0), f.target)
+                else RayTraceResult(other.eyeLocation.toVector(), other)
+            }
+            f.shots.fire(f.player, f.spec.copy(pellets = 2), { false }, { true },
+                { it === f.target || it === other }, headshotMultiplier = multiplier) { target, _, _ ->
+                target === other || bodyAccepted
+            } shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            val color = if (critical) 0xFF8950 else 0xFFF3DF
+            verify(exactly = 1) {
+                f.displays.spawnText(any(), match { it.color()?.value() == color })
+                f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
+                    .64f, if (critical) 1.95f else 1.65f)
+            }
+            verify(exactly = 0) { marker.text(any()) }
+        }
+    }
+
     "a mark refreshes in place, fits the scoped camera and ends after four ticks or a world change" {
         withShotFixture { f ->
             val display = mockk<PacketTextDisplay>(relaxed = true)
@@ -760,16 +856,25 @@ class FirearmShotsTest : StringSpec({
             every { f.displays.spawnText(any(), any()) } returns display
             every { display.transformation = any() } answers { poses += firstArg<Transformation>() }
             val marks = FirearmHitMarkers(f.displays) { f.zoom }
-            marks.show(f.player, 10)
+            marks.show(f.player, 10, critical = false)
             val hip = poses.last()
             hip.translation.z shouldBe -4f
             f.zoom = 3f
-            marks.show(f.player, 12)
-            marks.advance(15) shouldBe true
+            marks.advance(13) shouldBe true
+            marks.show(f.player, 13, critical = true)
+            marks.show(f.player, 14, critical = false)
+            verifyOrder {
+                display.textOpacity = 115
+                display.text(match { it.color()?.value() == 0xFF8950 })
+                display.textOpacity = -1
+                display.text(match { it.color()?.value() == 0xFFF3DF })
+            }
+            marks.advance(17) shouldBe true
             (poses.last().scale.x * 3).toDouble() shouldBe (hip.scale.x.toDouble() plusOrMinus 1e-6)
-            verify(exactly = 1) { f.displays.spawnText(any(), any()); display.textOpacity = 115 }
-            marks.advance(16) shouldBe false
-            marks.show(f.player, 20)
+            verify(exactly = 1) { f.displays.spawnText(any(), any()) }
+            verify(exactly = 2) { display.textOpacity = 115 }
+            marks.advance(18) shouldBe false
+            marks.show(f.player, 20, critical = false)
             every { f.player.world } returns mockk(relaxed = true)
             marks.advance(21) shouldBe false
             verify(exactly = 2) { display.remove() }
@@ -790,6 +895,7 @@ class FirearmShotsTest : StringSpec({
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_HAT, SoundCategory.PLAYERS, .32f, 1.45f)
             }
             verify(exactly = 0) { f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, any<SoundCategory>(), any<Float>(), any<Float>()) }
+            verify(exactly = 0) { f.displays.spawnText(any(), any()) }
         }
     }
 

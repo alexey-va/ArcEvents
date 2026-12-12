@@ -157,7 +157,7 @@ class ArcEventsService(
         get() = runtime.current
     private val arcade = ArcadeSession(plugin, settings, locale, items, firearms, arenaPool, network, escrow,
         ::teleport, ::recoverPlayer, { player, recovery -> completeRecovery(player, recovery) }, ::clearWeaponState,
-        packetDisplays, clock, hud, work, practiceOpponentLocation = { practiceFighters?.actor(it)?.location })
+        packetDisplays, clock, hud, work, practiceOpponent = { practiceFighters?.actor(it) }, crownHit = ::hitByCrownGadget)
     private var arcadeRules: ArcadeRules? = null
     private var nextDebugZombiesDifficulty = ZombiesDifficulty.CLASSIC
     private var reservation: ReservationBatch? = null
@@ -227,7 +227,7 @@ class ArcEventsService(
         ?: arcade.current?.let { it.matchId to it.phase }
         ?: reservation?.let { it.matchId to MatchPhase.RESERVED }
         ?: (null to null)
-    fun currentMode(): EventMode? = if (match != null) EventMode.TTT else arcade.current?.mode ?: reservation?.mode
+    override fun currentMode(): EventMode? = if (match != null) EventMode.TTT else arcade.current?.mode ?: reservation?.mode
     fun arcadeSnapshot(): ArcadeMatch? = arcade.current
     fun currentMatch(): TttMatch? = match
     fun participant(playerId: UUID): TttParticipant? = match?.participant(playerId)
@@ -825,7 +825,7 @@ class ArcEventsService(
         // The match accepts a lethal hit by scheduling elimination and cancelling native death.
         if (lethal && hit != null) hit.lethalElimination = true
         recordTttDamage(victim.uniqueId, attackerId, finalDamage, lethal,
-            hit?.let { "firearm.${it.firearmId.name.lowercase()}" } ?: if (bot != null) "melee" else weaponKey(attacker), hit?.headshot == true)
+            hit?.firearmId?.let { "firearm.${it.name.lowercase()}" } ?: if (bot != null) "melee" else weaponKey(attacker), hit?.headshot == true)
     }
 
     private fun recordTttDamage(victimId: UUID, attackerId: UUID?, finalDamage: Double, lethal: Boolean, weaponKey: String, headshot: Boolean) {
@@ -856,7 +856,8 @@ class ArcEventsService(
         if (arcadeMatch != null) {
             val firearmHit = pendingFirearmHit(attackerId, victimId) != null
             if (attackerId != null && (arcade.isParticipant(victimId) || arcade.isParticipant(attackerId)) &&
-                arcadeMatch.mode == EventMode.GUN_GAME && !firearmHit && pendingPracticeAttack != (attackerId to victimId)) {
+                arcadeMatch.mode.isRespawningPvp && !firearmHit && pendingPracticeAttack != (attackerId to victimId)) {
+                if (arcadeMatch.mode == EventMode.CROWN) return true
                 val held = plugin.server.getPlayer(attackerId)?.inventory?.itemInMainHand
                 if (arcadeMatch.participants[attackerId]?.stage != GunGameProgression.knifeStage ||
                     items.kind(held) != EventItemKind.ARCADE_KNIFE ||
@@ -1128,6 +1129,9 @@ class ArcEventsService(
     }
 
     override fun useSpecialItem(player: Player, kind: EventItemKind): Boolean {
+        if (kind == EventItemKind.CROWN_GRENADE || kind == EventItemKind.CROWN_MINE) {
+            return arcade.useCrownGadget(player, kind)
+        }
         val current = match ?: return false
         val participant = current.participant(player.uniqueId) ?: return false
         if (current.phase != MatchPhase.ACTIVE || participant.status != ParticipantStatus.ALIVE ||
@@ -1138,7 +1142,8 @@ class ArcEventsService(
             EventItemKind.TRAITOR_SMOKE -> activateSmoke(player)
             EventItemKind.DETECTIVE_MEDKIT -> activateMedkit(player)
             EventItemKind.GUIDE, EventItemKind.SHOP, EventItemKind.FIREARM, EventItemKind.AMMUNITION, EventItemKind.ROUND_REPORT,
-            EventItemKind.ARCADE_KNIFE, EventItemKind.DETECTIVE_SCANNER, EventItemKind.TRAITOR_BLADE, EventItemKind.DETECTIVE_ARMOR,
+            EventItemKind.ARCADE_KNIFE, EventItemKind.CROWN_GRENADE, EventItemKind.CROWN_MINE,
+            EventItemKind.DETECTIVE_SCANNER, EventItemKind.TRAITOR_BLADE, EventItemKind.DETECTIVE_ARMOR,
             EventItemKind.FISHING_ROD, EventItemKind.FISHING_WEAPON, EventItemKind.FISHING_DYNAMITE,
             EventItemKind.FISHING_LIVE_CATCH, EventItemKind.FISHING_CATCH_BAG -> false
         }
@@ -1149,6 +1154,7 @@ class ArcEventsService(
 
     override fun useFirearm(player: Player): Boolean {
         val state = authorizedFirearm(player) ?: return false
+        if (arcade.crownFinished()) return false
         val matchId = state.matchId
         val held = player.inventory.itemInMainHand
         if (player.gameMode == GameMode.CREATIVE) reloadTasks.remove(player.uniqueId)?.cancel()
@@ -1262,14 +1268,16 @@ class ArcEventsService(
             currentMode() == EventMode.DISASTERS || state.matchId != activeMatchId() ||
             !hasSelectedFishingFirearm(player, state.id, state.matchId)
         ) return null
+        val reloading = player.uniqueId in reloadTasks || scopes?.isReloading(player.uniqueId) == true
         return FirearmAmmoHudState(
             loaded = state.loaded,
             capacity = firearms.spec(state.id).magazineSize,
             reserve = firearms.reserveAmmo(player, state.matchId),
             creative = player.gameMode == GameMode.CREATIVE,
-            reloading = player.uniqueId in reloadTasks || scopes?.isReloading(player.uniqueId) == true,
+            reloading = reloading,
             zoom = scopes?.projectedZoom(player.uniqueId) ?: 1f,
             burstSize = firearms.selectedBurst(player.inventory.itemInMainHand, firearms.spec(state.id)),
+            reloadProgress = if (reloading) scopes?.reloadProgress(player.uniqueId) else null,
         )
     }
 
@@ -1452,6 +1460,7 @@ class ArcEventsService(
             "participants" to state.participants,
             "practice" to (state.matchId?.let(::isPracticeMatch) == true),
             "practice_fighters" to (practiceFighters?.count ?: 0),
+            "crown_holder" to (arcade.current?.crownHolder?.let { arcade.participant(it)?.playerName } ?: "-"),
             "alive" to state.alive,
             "traitors" to state.traitors,
             "detectives" to state.detectives,
@@ -1493,6 +1502,7 @@ class ArcEventsService(
             "zombies_self_revives" to (zombiePlayer?.selfRevives ?: 0),
             "credits" to (participant?.credits ?: 0),
             "kills" to (participant?.kills ?: arcadePlayer?.kills ?: 0),
+            "score" to (arcadePlayer?.score ?: 0),
             "damage" to (participant?.damageDealt?.let { "%.1f".format(it) } ?: "0.0"),
             "friendly_damage" to (participant?.friendlyDamage?.let { "%.1f".format(it) } ?: "0.0"),
             "firearm" to (firearm?.id?.name?.lowercase() ?: "-"),
@@ -2833,7 +2843,7 @@ class ArcEventsService(
         val roster = practice
         val mode = currentMode()
         if (roster == null || roster.matchId != matchIdentity() || phase() != MatchPhase.ACTIVE ||
-            mode !in setOf(EventMode.TTT, EventMode.GUN_GAME)) {
+            mode != EventMode.TTT && mode?.isRespawningPvp != true) {
             closePracticeFighters()
             return
         }
@@ -2844,9 +2854,9 @@ class ArcEventsService(
             fighters.tick(
                 alive = { phase() == MatchPhase.ACTIVE && isAlive(it) },
                 weapon = { if (mode == EventMode.TTT) FirearmId.REVOLVER.takeIf { settings().weapons.enabled }
-                    else GunGameProgression.firearmAt(arcade.participant(it)?.stage ?: 0) },
+                    else arcade.pvpFirearm(it) },
                 enemy = { id, target, aggressor ->
-                    if (mode == EventMode.GUN_GAME) true
+                    if (mode != EventMode.TTT) true
                     else if (participant(id)?.role == TttRole.TRAITOR) participant(target)?.role?.team == TttTeam.INNOCENTS
                     else target == aggressor
                 },
@@ -2893,6 +2903,7 @@ class ArcEventsService(
         val victim = fighters.identity(entity) ?: return false
         val held = player.inventory.itemInMainHand
         if (items.kind(held) == EventItemKind.FIREARM && player.uniqueId == fighters.roster.ownerId) return false
+        if (currentMode() == EventMode.CROWN) return true
         if (player.uniqueId != fighters.roster.ownerId || phase() != MatchPhase.ACTIVE || !isAlive(player.uniqueId) ||
             !isAlive(victim) || !fighters.beginMelee()) return true
         val kind = items.kind(held)
@@ -2914,7 +2925,7 @@ class ArcEventsService(
             !amount.isFinite() || amount <= 0.0 || !isAlive(attacker) || !isAlive(victim)) return false
         val at = fighters.actor(victim)?.location ?: return false
         val availableHealth = fighters.health(victim) ?: return false
-        if (arcade.current?.mode == EventMode.GUN_GAME && arcade.shouldCancelDamage(victim, attacker, false, null)) return false
+        if (arcade.current?.mode?.isRespawningPvp == true && arcade.shouldCancelDamage(victim, attacker, false, null)) return false
         val weaponKey = weapon?.let { "firearm.${it.name.lowercase()}" } ?: if (blade) "traitor-blade" else "melee"
         recordTttDamage(victim, attacker, minOf(availableHealth, amount), amount >= availableHealth, weaponKey, headshot)
         if (!fighters.damage(victim, attacker, amount)) return (fighters.health(victim) ?: availableHealth) < availableHealth
@@ -2972,7 +2983,19 @@ class ArcEventsService(
             return fishingAdventure(shooter)?.hitByFirearm(shooter, entity, baseDamage, matchId, impact.position) == true
         }
         val target = entity as? Player ?: return false
-        val context = PendingHitContext(shooter.uniqueId, target.uniqueId, firearmId, impact.headshot)
+        return applyMatchHit(shooter, target, baseDamage, firearmId, impact.headshot)
+    }
+
+    private fun hitByCrownGadget(owner: Player, victim: UUID, amount: Double): Boolean {
+        if (arcade.current?.mode != EventMode.CROWN || !amount.isFinite() || amount <= 0 ||
+            arcade.shouldCancelDamage(victim, owner.uniqueId, false, null)) return false
+        val target = plugin.server.getPlayer(victim)
+            ?: return damagePracticeFighter(victim, owner.uniqueId, amount, null)
+        return applyMatchHit(owner, target, amount, null, false)
+    }
+
+    private fun applyMatchHit(shooter: Player, target: Player, baseDamage: Double, firearmId: FirearmId?, headshot: Boolean): Boolean {
+        val context = PendingHitContext(shooter.uniqueId, target.uniqueId, firearmId, headshot)
         pendingHit = context
         return try {
             target.takeFirearmDamage(baseDamage, shooter) || context.lethalElimination

@@ -157,12 +157,10 @@ class ArcEventsMenu(
     /** Start a fresh dialog flow for an entry outside a native dialog callback. */
     fun openRoot(player: Player, view: EventsView = EventsView.Main) {
         val requestedView = if (view == EventsView.Main && service.isParticipant(player.uniqueId)) {
-            when (service.currentMode()) {
-                EventMode.GUN_GAME -> EventsView.Arcade(EventMode.GUN_GAME)
-                EventMode.DISASTERS -> EventsView.Arcade(EventMode.DISASTERS)
+            when (val mode = service.currentMode()) {
+                EventMode.TTT, null -> EventsView.Ttt
                 EventMode.FISHING -> EventsView.Fishing
-                EventMode.ZOMBIES -> EventsView.Arcade(EventMode.ZOMBIES)
-                else -> EventsView.Ttt
+                else -> EventsView.Arcade(mode)
             }
         } else view
         pendingDialogLoads.remove(player.uniqueId)
@@ -336,7 +334,10 @@ class ArcEventsMenu(
     }
 
     companion object {
-        val nativeDialogViews = setOf<EventsView>(EventsView.Main, EventsView.Help, EventsView.EventHelp, EventsView.Ttt, EventsView.Fishing, EventsView.Apocalypse, EventsView.Arcade(EventMode.ZOMBIES), EventsView.Arcade(EventMode.GUN_GAME), EventsView.Arcade(EventMode.DISASTERS), EventsView.Statistics, EventsView.Report)
+        val nativeDialogViews = setOf(EventsView.Main, EventsView.Help, EventsView.EventHelp, EventsView.Ttt,
+            EventsView.Fishing, EventsView.Apocalypse, EventsView.Statistics, EventsView.Report,
+            EventsView.Arcade(EventMode.ZOMBIES), EventsView.Arcade(EventMode.GUN_GAME),
+            EventsView.Arcade(EventMode.CROWN), EventsView.Arcade(EventMode.DISASTERS))
 
         internal fun closeSurfaceForPresentation(
             player: Player,
@@ -360,6 +361,7 @@ class ArcEventsMenu(
             "queue" to locale.text(state.queueSize),
             "minimum" to locale.text(settings().arcade.rules(EventMode.GUN_GAME).minimumPlayers),
         )))
+        inventory.setItem(element(view, "crown"), item(Material.GOLDEN_HELMET, player, "arcade.crown-name", "arcade.crown-lore"))
         inventory.setItem(element(view, "disasters"), item(Material.LIGHTNING_ROD, player, "arcade.disasters-name", "arcade.disasters-lore", mapOf(
             "queue" to locale.text(state.queueSize),
             "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers),
@@ -377,6 +379,7 @@ class ArcEventsMenu(
         when (slot) {
             element(view, "ttt") -> open(player, EventsView.Ttt)
             element(view, "gungame") -> open(player, EventsView.Arcade(EventMode.GUN_GAME))
+            element(view, "crown") -> open(player, EventsView.Arcade(EventMode.CROWN))
             element(view, "disasters") -> open(player, EventsView.Arcade(EventMode.DISASTERS))
             element(view, "fishing") -> open(player, EventsView.Fishing)
             element(view, "zombies") -> open(player, EventsView.Arcade(EventMode.ZOMBIES))
@@ -438,15 +441,18 @@ class ArcEventsMenu(
                     return@runSync
                 }
                 if (feedback != null) player.sendEventMessage(locale.render(feedback, player))
-                val values = mapOf(
+                val values = locale.ruleValues(mode) + mapOf(
                     "queue" to locale.text(control?.queueSize ?: 0),
-                    "minimum" to locale.text(rules.minimumPlayers),
-                    "rounds" to locale.text(rules.disasterRounds),
                     "mode" to locale.render("arcade.${mode.id}-name", player),
                     "selected_arena" to arena,
                 )
                 val inventory = inventory(player, view, "arcade.${mode.id}-title", values)
-                inventory.setItem(element(view, "overview"), item(Material.IRON_SWORD.takeIf { mode == EventMode.GUN_GAME } ?: Material.LIGHTNING_ROD, player, "arcade.${mode.id}-name", "arcade.${mode.id}-guide", values))
+                val icon = when (mode) {
+                    EventMode.GUN_GAME -> Material.IRON_SWORD
+                    EventMode.CROWN -> Material.GOLDEN_HELMET
+                    else -> Material.LIGHTNING_ROD
+                }
+                inventory.setItem(element(view, "overview"), item(icon, player, "arcade.${mode.id}-name", "arcade.${mode.id}-guide", values))
                 val queued = queueState == QueueState.QUEUED
                 val center = when {
                     inArcadeMatch -> Material.ENDER_PEARL to "menu.event.evacuate"

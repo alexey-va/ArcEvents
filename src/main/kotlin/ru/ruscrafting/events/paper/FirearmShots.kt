@@ -112,6 +112,7 @@ class FirearmShots(
     private val inputCompletions = ArrayDeque<Shot>()
     private val bullets = ArrayDeque<Bullet>()
     private val blasts = ArrayDeque<Blast>()
+    private val rocketSweeps = ArrayDeque<Pair<Shot, RocketSweep>>()
     private val retired = ArrayDeque<Retired>()
     private val impactMarks = FirearmImpactMarks(displays, particles)
     private val hitMarkers = FirearmHitMarkers(displays, scopeZoom)
@@ -121,6 +122,7 @@ class FirearmShots(
     private var tick = 0L
     private var soundWork = 0
     private var trailParticles = 0
+    private var rocketParticles = 0
     private var inputWorkNanos = 0L
     private var task: ScheduledTask? = null
     private var closed = false
@@ -198,6 +200,8 @@ class FirearmShots(
         tick++
         soundWork = 0
         trailParticles = 0
+        rocketParticles = 0
+        val previousSweeps = rocketSweeps.size
         while (retired.firstOrNull()?.due?.let { it <= tick } == true) retired.removeFirst().display.remove()
         // A single-shot owner debits after admission returns. Its completion may start the reload.
         while (inputCompletions.isNotEmpty()) resolveRound(inputCompletions.removeFirst(), true)
@@ -258,10 +262,19 @@ class FirearmShots(
                 }
             } catch (failure: Exception) { fail(impact.shot, "impact", failure) }
         }
+        repeat(previousSweeps) {
+            val frame = rocketSweeps.removeFirstOrNull() ?: return@repeat
+            val (shot, sweep) = frame
+            cosmetic(shot, "rocket-animation") {
+                if (rocketParticles < MAX_ROCKET_PARTICLES_PER_TICK && particles() && authorized(shot) &&
+                    sweep.advance(shot.shooter) { claimRocketParticles(1) }
+                ) rocketSweeps += frame
+            }
+        }
         recoverRecoil()
         val marksAlive = impactMarks.advance(tick)
         val hitMarkersAlive = hitMarkers.advance(tick)
-        if (!marksAlive && !hitMarkersAlive && inputCompletions.isEmpty() && rounds.isEmpty() && bullets.isEmpty() && blasts.isEmpty() && completed.isEmpty() && retired.isEmpty() && recoils.isEmpty()) {
+        if (!marksAlive && !hitMarkersAlive && inputCompletions.isEmpty() && rounds.isEmpty() && bullets.isEmpty() && blasts.isEmpty() && rocketSweeps.isEmpty() && completed.isEmpty() && retired.isEmpty() && recoils.isEmpty()) {
             task?.cancel()
             task = null
         }
@@ -282,11 +295,12 @@ class FirearmShots(
         }
         if (round.confirmed) return
         round.confirmed = true
+        val critical = impact.headshot && shot.headshotMultiplier > 1.0
         // Like the ammo HUD, this private mark stays readable with world particles disabled.
-        cosmetic(shot, "hit-marker") { hitMarkers.show(player, tick) }
+        cosmetic(shot, "hit-marker") { hitMarkers.show(player, tick, critical) }
         if (sounds()) cosmetic(shot, "hit-sound") {
             player.playSound(player.eyeLocation, Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
-                .64f, if (impact.headshot) 1.95f else 1.65f)
+                .64f, if (critical) 1.95f else 1.65f)
         }
     }
 
@@ -372,6 +386,11 @@ class FirearmShots(
         if (bullet.showTrail && shot.spec.projectile == FirearmProjectile.BULLET && travel >= 3.0) {
             cosmetic(shot, "flight-trail") { flightTrail(shot, origin, direction, travel) }
         }
+        if (bullet.showTrail && shot.spec.projectile == FirearmProjectile.ROCKET && rocketSweeps.size < MAX_ROCKET_SWEEPS) {
+            cosmetic(shot, "rocket-animation") {
+                if (particles()) rocketSweeps += shot to RocketSweep(origin, direction, shot.spec.range - bullet.remaining, travel, result)
+            }
+        }
         bullet.remaining -= travel
         bullet.position.copy(end)
         // Gravity is in blocks/tick²; retain the same swept segment at every speed, never point-test a bullet.
@@ -412,7 +431,7 @@ class FirearmShots(
         val radius = if (shot.spec.projectile == FirearmProjectile.ROCKET) 3.0 else 2.5
         val location = center.toLocation(shot.world)
         cosmetic(shot, "blast") {
-            if (particles()) shot.world.spawnParticle(Particle.EXPLOSION, location, 1)
+            if (particles() && shot.spec.projectile != FirearmProjectile.ROCKET) shot.world.spawnParticle(Particle.EXPLOSION, location, 1)
             if (sounds() && claimSoundWork()) shot.world.playSound(location, Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, 1f, .85f)
         }
         // Keep accepted blast work inside the same per-tick budget, retaining the round until it finishes.
@@ -471,7 +490,9 @@ class FirearmShots(
         val shot = bullet.round.shot
         // The quaternion below already contains the world heading: root yaw/pitch must stay zero.
         val position = bullet.position.toLocation(shot.world)
-        val display = bullet.display ?: displays.spawnBlock(position, Material.YELLOW_CONCRETE.createBlockData()).also {
+        val rocket = shot.spec.projectile == FirearmProjectile.ROCKET
+        val material = if (rocket) Material.SHROOMLIGHT else Material.YELLOW_CONCRETE
+        val display = bullet.display ?: displays.spawnBlock(position, material.createBlockData()).also {
             bullet.display = it
             it.brightness = Display.Brightness(15, 15)
             it.viewRange = 1.25f
@@ -485,10 +506,10 @@ class FirearmShots(
         display.teleportDuration = duration
         display.interpolationDuration = if (bullet.born == tick) 0 else duration
         display.teleport(position)
-        val length = min(travel, 2.1).toFloat()
+        val length = min(travel, if (rocket) .68 else 2.1).toFloat()
         // Bound the apparent width when a nearby obstacle has pushed the barrel close to the eye.
         val nearWidth = .024 * position.distance(shot.shooter.eyeLocation) / (scopeZoom(shot.shooter.uniqueId) ?: 1f)
-        val width = minOf(.10f, length, nearWidth.toFloat())
+        val width = minOf(if (rocket) .26f else .10f, length, nearWidth.toFloat())
         display.transformation = firearmBulletTransform(direction, length, width)
     }
 
@@ -526,7 +547,9 @@ class FirearmShots(
     }
 
     private fun muzzle(shot: Shot, location: Location, direction: Vector) {
-        if (particles()) {
+        if (shot.spec.projectile == FirearmProjectile.ROCKET) {
+            if (particles() && claimRocketParticles(8)) RocketSweep.launch(shot.shooter, location, direction)
+        } else if (particles()) {
             val style = shot.profile.muzzle
             if (style != FirearmMuzzleStyle.SUPPRESSED) {
                 // A short, bright core follows the barrel; no screen-filling FLASH or explosion sprite.
@@ -604,6 +627,12 @@ class FirearmShots(
         if (blockData == null || !sounds() || !claimSoundWork()) return
         val cue = firearmSurfaceSound(blockData.soundGroup.hitSound)
         shot.world.playSound(contact.toLocation(shot.world), cue.sound, SoundCategory.PLAYERS, cue.volume, cue.pitch)
+    }
+
+    private fun claimRocketParticles(count: Int): Boolean {
+        if (rocketParticles + count > MAX_ROCKET_PARTICLES_PER_TICK) return false
+        rocketParticles += count
+        return true
     }
 
     private fun claimSoundWork(): Boolean {
@@ -690,6 +719,7 @@ class FirearmShots(
         retired.forEach { it.display.remove() }
         bullets.clear()
         blasts.clear()
+        rocketSweeps.clear()
         inputCompletions.forEach { resolveRound(it, false) }
         inputCompletions.clear()
         rounds.forEach { resolveRound(it.shot, false) }
@@ -710,6 +740,8 @@ class FirearmShots(
         private const val MAX_STEPS_PER_TICK = 96
         private const val MAX_SOUND_WORK_PER_TICK = MAX_STEPS_PER_TICK / 3
         private const val MAX_TRAIL_PARTICLES_PER_TICK = 48
+        private const val MAX_ROCKET_PARTICLES_PER_TICK = 48
+        private const val MAX_ROCKET_SWEEPS = 12
         private val TRAIL_DASH = listOf(
             0.0 to Particle.DustTransition(Color.fromRGB(213, 160, 94), Color.fromRGB(69, 62, 56), .90f),
             .85 to Particle.DustTransition(Color.fromRGB(255, 231, 165), Color.fromRGB(99, 85, 68), 1.45f),

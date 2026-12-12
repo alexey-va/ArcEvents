@@ -6,6 +6,7 @@ import org.bukkit.entity.Player
 import ru.arc.config.Config
 import ru.arc.text.ConfigLocaleCatalog
 import ru.arc.text.LocalizedMiniMessage
+import ru.ruscrafting.events.domain.CrownHunt
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmRarity
 import ru.ruscrafting.events.domain.EventMode
@@ -34,6 +35,24 @@ class ArcEventsLocale(
 
     fun text(value: Any?): Component = renderer.literal(value)
 
+    internal fun ruleValues(mode: EventMode): Map<String, Component> {
+        if (mode == EventMode.TTT) return emptyMap()
+        val rules = settings().arcade.rules(mode)
+        return buildMap {
+            put("minimum", text(rules.minimumPlayers))
+            put("maximum", text(rules.maximumPlayers))
+            put("rounds", text(rules.disasterRounds))
+            if (mode == EventMode.ZOMBIES) put("waves", text(settings().zombies.waves))
+            if (mode == EventMode.CROWN) {
+                put("target", text(CrownHunt.TARGET))
+                put("swap", text(CrownHunt.ROTATION_SECONDS))
+                put("duration", text("%d:%02d".format(rules.roundSeconds / 60, rules.roundSeconds % 60)))
+                put("respawn", text(rules.respawnSeconds))
+                put("protection", text(rules.spawnProtectionSeconds))
+            }
+        }
+    }
+
     fun soloTestText(player: Player, mode: EventMode) = mapOf(
         "action" to render("practice.${mode.id}.action", player),
         "roster" to render("practice.${mode.id}.roster", player),
@@ -60,7 +79,8 @@ class ArcEventsLocale(
     companion object {
         val REQUIRED_SCALARS = setOf(
             "prefix", "command.player-only", "command.no-permission", "command.help", "command.failed",
-            "menu.admin.solo-test-name", "admin.solo-usage", "apocalypse.enter-name", "apocalypse.test-name",
+            "command.admin-mode-choice", "command.crown-help",
+            "menu.admin.solo-test-name", "admin.practice-choice", "apocalypse.enter-name", "apocalypse.test-name",
             "dialog.apocalypse-overview", "dialog.apocalypse-facts", "practice.companion.angler", "practice.companion.runner",
             "fishing.card-bite", "fishing.card-release", "zombies.card-revive",
             "reason.network", "reason.contended", "reason.transfer", "reason.return-transfer",
@@ -90,6 +110,7 @@ class ArcEventsLocale(
             "match.spawn-return-requested", "match.spawn-return-actionbar", "match.spawn-return-cancelled",
             "match.spawn-return-complete", "match.spawn-return-unavailable", "match.spawn-return-already",
             "opening.gungame-title", "opening.gungame", "opening.disasters-title", "opening.fishing-title", "opening.fishing",
+            "opening.crown-title", "opening.crown",
             "opening.zombies", "opening.innocent", "opening.traitor", "opening.detective", "role.traitor-subtitle",
             "role.innocent-title", "role.traitor-title", "role.detective-title", "role.actionbar",
             "role.innocent-label", "role.traitor-label", "role.detective-label",
@@ -117,6 +138,10 @@ class ArcEventsLocale(
             "admin.start-recovery-pending", "debug.disabled", "debug.usage",
             "debug.applied", "debug.rejected", "debug.reason.mutations-disabled", "debug.reason.wrong-node",
             "arcade.gungame-title", "arcade.gungame-name", "arcade.disasters-title", "arcade.disasters-name",
+            "arcade.crown-title", "arcade.crown-name", "arcade.crown-guide-name", "arcade.crown-briefing", "dialog.crown-overview",
+            "arcade.crown-hud", "arcade.crown-unclaimed", "arcade.crown-taken", "arcade.crown-yours", "arcade.crown-lost",
+            "arcade.crown-switch", "arcade.crown-result", "arcade.crown-draw", "arcade.crown-win-title", "arcade.crown-end-title",
+            "arcade.crown-grenade-name", "arcade.crown-mine-name", "arcade.crown-mine-floor", "arcade.crown-protected", "arcade.crown-busy",
             "arcade.gungame-guide-name", "arcade.disasters-guide-name", "arcade.join-name", "arcade.leave-name",
             "arcade.start-name", "arcade.status-name", "arcade.unsupported-mode",
             "arcade.fishing-title", "arcade.fishing-name", "arcade.fishing-guide-name", "arcade.fishing-start-name",
@@ -193,6 +218,8 @@ class ArcEventsLocale(
             "menu.arenas.entry-lore", "menu.arenas.auto-lore", "menu.event-arenas.entry-lore",
             "menu.event-arenas.auto-lore", "menu.shop.credits-lore",
             "arcade.gungame-lore", "arcade.gungame-guide", "arcade.disasters-lore", "arcade.disasters-guide",
+            "arcade.crown-lore", "arcade.crown-guide", "dialog.rules-crown-0",
+            "arcade.crown-grenade-lore", "arcade.crown-mine-lore",
             "arcade.fishing-lore", "arcade.fishing-guide", "arcade.fishing-start-lore", "arcade.fishing-unavailable-lore", "arcade.fishing-loading-lore",
             "arcade.zombies-solo-lore", "arcade.zombies-team-lore",
             "dialog.rules-ttt-0", "dialog.rules-ttt-1", "dialog.rules-gungame-0", "dialog.rules-disasters-0",

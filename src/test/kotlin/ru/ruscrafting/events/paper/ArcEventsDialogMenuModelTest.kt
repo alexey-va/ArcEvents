@@ -78,6 +78,7 @@ class ArcEventsDialogMenuModelTest : StringSpec({
                 button.id.value to PlainTextComponentSerializer.plainText().serialize(button.label)
             }
             mainButtons.getValue("action_arcade_gungame_name") shouldContain "›"
+            mainButtons.getValue("action_arcade_crown_name") shouldContain "Охота за короной ›"
             mainButtons.getValue("action_arcade_disasters_name") shouldContain "›"
             mainButtons.getValue("action_arcade_fishing_name") shouldContain "›"
             PlainTextComponentSerializer.plainText().serialize(displayed.last().buttons.first().label) shouldContain "Начать одному"
@@ -100,6 +101,11 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             var checks = 0
             val click = mockk<PaperDialogClickContext>()
             every { click.player } returns player
+            displayed.first().buttons.single { it.id.value == "action_arcade_crown_name" }.onClick.handle(click)
+            clicks.removeLast() shouldBe (EventsView.Main to layouts.slot(EventsView.Main, "crown"))
+            displayed[1].buttons.single { it.id.value == "rules_crown" }.onClick.handle(click)
+            displayed.last().id shouldBe "events.rules.crown.0"
+            plain.serialize(displayed.last().body.single().text) shouldContain "60 очков"
             val route = EventEntryStatus(reserved, busy)
             menu.openFishing(player, route, {}, checkEntry = { checks++ }) shouldBe true
             displayed.last().buttons.map { it.id.value } shouldBe listOf("action_menu_event_check_route_name", "rules_fishing")

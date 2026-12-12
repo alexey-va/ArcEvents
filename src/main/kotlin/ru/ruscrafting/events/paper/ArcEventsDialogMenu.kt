@@ -67,6 +67,7 @@ private enum class NativeButtonRole(
 internal enum class CatalogMode(val match: EventMode?, val skin: PanelSkin) {
     TTT(EventMode.TTT, PanelSkin.PLUM),
     GUN_GAME(EventMode.GUN_GAME, PanelSkin.COCOA),
+    CROWN(EventMode.CROWN, PanelSkin.ORNATE),
     DISASTERS(EventMode.DISASTERS, PanelSkin.NAVY),
     FISHING(EventMode.FISHING, PanelSkin.EVERGREEN),
     ZOMBIES(EventMode.ZOMBIES, PanelSkin.ORNATE),
@@ -87,6 +88,7 @@ internal enum class CatalogMode(val match: EventMode?, val skin: PanelSkin) {
 private val NATIVE_DESTINATIONS = mapOf(
     "menu.main.ttt-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.gungame-name" to NativeButtonRole.ACTIVITY_DESTINATION,
+    "arcade.crown-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.disasters-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.fishing-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.zombies-name" to NativeButtonRole.ACTIVITY_DESTINATION,
@@ -113,11 +115,7 @@ private val NATIVE_TITLE_COLORS = mapOf(
 private val INVENTORY_ACTION_FOOTER = Regex("^\\s*\\[\\s*▶\\s*]\\s*(?:Нажмите|Click)(?=\\s|[.,!]|$)", RegexOption.IGNORE_CASE)
 
 internal fun dialogFrontendSupported(enabled: Boolean, protocolVersion: Int, view: EventsView): Boolean =
-    enabled && protocolVersion >= MIN_DIALOG_PROTOCOL && view in setOf(
-        EventsView.Main, EventsView.Help, EventsView.EventHelp, EventsView.Ttt,
-        EventsView.Statistics, EventsView.Fishing, EventsView.Apocalypse, EventsView.Report,
-        EventsView.Arcade(EventMode.ZOMBIES), EventsView.Arcade(EventMode.GUN_GAME), EventsView.Arcade(EventMode.DISASTERS),
-    )
+    enabled && protocolVersion >= MIN_DIALOG_PROTOCOL && view in ArcEventsMenu.nativeDialogViews
 
 @Suppress("UnstableApiUsage")
 internal class ArcEventsDialogMenu(
@@ -203,6 +201,7 @@ internal class ArcEventsDialogMenu(
                     "arena_state" to locale.render(if (state.arenaReady) "state.arena-ready" else "state.arena-unavailable", player))))
             add(entry("gungame", "arcade.gungame",
                 mapOf("queue" to locale.text(state.queueSize), "minimum" to locale.text(settings().arcade.rules(EventMode.GUN_GAME).minimumPlayers))))
+            add(entry("crown", "arcade.crown"))
             add(entry("disasters", "arcade.disasters",
                 mapOf("queue" to locale.text(state.queueSize), "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers))))
             add(entry("fishing", "arcade.fishing"))
@@ -293,7 +292,7 @@ internal class ArcEventsDialogMenu(
         val view = EventsView.Arcade(mode)
         val catalog = CatalogMode.of(mode)
         if (!settings().ui.dialogsEnabled || !dialogFrontendSupported(true, protocols.resolve(player), view)) return false
-        val values = ruleValues(mode) + mapOf("queue" to locale.text(queueSize), "arena" to arena,
+        val values = locale.ruleValues(mode) + mapOf("queue" to locale.text(queueSize), "arena" to arena,
             "mode" to locale.render("arcade.${mode.id}-name", player))
         val queued = entry.queue == QueueState.QUEUED
         val actions = buildList {
@@ -406,13 +405,6 @@ internal class ArcEventsDialogMenu(
     private fun help(player: Player) = screen(player, "dialog.rules-index-title", emptyList(),
         CatalogMode.entries.map { rulesButton(player, it, catalog = true) }, 2, "events.help")
 
-    private fun ruleValues(mode: EventMode): Map<String, Component> {
-        if (mode == EventMode.TTT) return emptyMap()
-        val rules = settings().arcade.rules(mode)
-        return mapOf("waves" to locale.text(settings().zombies.waves), "minimum" to locale.text(rules.minimumPlayers),
-            "maximum" to locale.text(rules.maximumPlayers), "rounds" to locale.text(rules.disasterRounds))
-    }
-
     private fun rulesButton(player: Player, mode: CatalogMode, catalog: Boolean = false) =
         PaperDialogButton(PaperDialogActionId.of("rules_${mode.id}"),
             nativeLabel(player, locale.render(if (catalog) mode.nameKey else "dialog.rules-name", player),
@@ -427,7 +419,7 @@ internal class ArcEventsDialogMenu(
         val safePage = page.coerceIn(0, lastPage)
         val name = locale.render(mode.nameKey, player)
         val model = screen(player, "dialog.rules-title", listOf(panel(player,
-            listOf("dialog.rules-${mode.id}-$safePage"), mode.match?.let(::ruleValues).orEmpty(), mode.skin)), buildList {
+            listOf("dialog.rules-${mode.id}-$safePage"), mode.match?.let(locale::ruleValues).orEmpty(), mode.skin)), buildList {
             if (safePage > 0) add(PaperDialogButton(PaperDialogActionId.of("previous"),
                 nativeText(locale.render("dialog.rules-previous", player)), width = 220,
                 onClick = PaperDialogClickHandler { openRules(it.player, mode, safePage - 1) }))

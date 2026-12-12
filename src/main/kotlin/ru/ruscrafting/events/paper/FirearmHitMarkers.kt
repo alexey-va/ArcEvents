@@ -25,17 +25,20 @@ internal class FirearmHitMarkers(
 
     private val active = mutableMapOf<UUID, Marker>()
 
-    fun show(player: Player, tick: Long) {
+    fun show(player: Player, tick: Long, critical: Boolean) {
+        val cross = if (critical) CRITICAL_CROSS else CROSS
         val previous = active[player.uniqueId]
         if (previous != null) {
             if (previous.player === player && previous.current()) {
+                previous.display.text(cross)
+                previous.display.textOpacity = -1
                 previous.until = tick + VISIBLE_TICKS
                 return
             }
             previous.display.remove()
             active.remove(player.uniqueId)
         }
-        val display = displays.spawnText(player.location, CROSS)
+        val display = displays.spawnText(player.location, cross)
         try {
             display.isVisibleByDefault = false
             display.pauseWhenNotObserved = false
@@ -86,5 +89,6 @@ internal class FirearmHitMarkers(
     companion object {
         private const val VISIBLE_TICKS = 4L
         private val CROSS = Component.text("×", TextColor.color(0xFFF3DF))
+        private val CRITICAL_CROSS = CROSS.color(TextColor.color(0xFF8950))
     }
 }

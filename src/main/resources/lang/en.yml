@@ -1,6 +1,7 @@
 prefix: '<white></white>'
 command:
-  admin-mode-usage: '<prefix> <#e8dfd2>In an event, press Shift+F and choose Admin panel.<newline>  <#92bed8>/events admin <#e8dfd2>mode<newline>  ttt, gungame, disasters, fishing, zombies, apocalypse'
+  crown-help: '<#e8dfd2>   Crown Hunt <#92bed8>/events crown'
+  admin-mode-choice: '<prefix> <#e8dfd2>In an event, press Shift+F and choose Admin panel.<newline>  <#92bed8>/events admin <#e8dfd2>mode<newline>  <modes>'
   player-only: '<prefix> <#c42323>This command is only available to players.'
   no-permission: '<prefix> <#c42323>You do not have access to this action.'
   help: |-
@@ -438,6 +439,8 @@ match:
 opening:
   gungame-title: '<#f4c575>Gun Game'
   gungame: '<#f2f0e6>Get a kill to switch weapons'
+  crown-title: '<#ffe27a>Crown Hunt'
+  crown: '<#f2f0e6>Eliminate a rival to claim the crown'
   disasters-title: '<#9fc6ff><bold><hazard>'
   fishing-title: '<#74ded2><bold>First catch'
   fishing: '<#f2f0e6>Cast between the buoys'
@@ -674,7 +677,7 @@ chat:
 
 admin:
   arena-unavailable: '<prefix> <#c42323>Arena not ready: check its world and points.'
-  solo-usage: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2>ttt, gungame, disasters, fishing, zombies, apocalypse'
+  practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
     <prefix> <#e6fff3>Zombies practice <#8c8c8c>(/arcevents admin zombies)
     <#92bed8>   start [difficulty] <#8c8c8c>— solo practice
@@ -907,6 +910,47 @@ arcade:
   - ''
   - <#f4c575>Respawning
   - <#e8dfd2>After elimination, return with brief spawn protection.
+  crown-title: '<#20252b>Crown Hunt'
+  crown-name: '<#ffe27a><bold>Crown Hunt'
+  crown-lore:
+  - ''
+  - <#e8dfd2>Take the crown from the glowing player.
+  - <#e8dfd2>Earn a point for every second you hold it.
+  crown-guide-name: '<#ffe27a><bold>Crown Hunt rules'
+  crown-guide:
+  - ''
+  - '<#e8dfd2>Map · <#ffffff><selected_arena> <#e8dfd2>· <minimum>–<maximum> players'
+  - ''
+  - <#ffe27a>No holder? Eliminate any rival to claim the crown.
+  - <#e8dfd2>Eliminate the glowing holder to take it.
+  - <#e8dfd2>If they leave or die on their own,
+  - <#e8dfd2>the crown is up for grabs again.
+  - ''
+  - <#ffe27a>+1 point per second · First to <target> wins
+  - <#e8dfd2>You keep your points. The leader wins at <duration>.
+  - <#e8dfd2>Everyone gets the same new weapon every <swap>s.
+  - <#e8dfd2>Respawn in <respawn>s · Protected for <protection>s
+  - <#e8dfd2>LMB — fire · RMB — aim · F — reload
+  - ''
+  - <#e8dfd2>Right-click to throw the <#ffb277>grenade <#e8dfd2>or place the <#c4abff>mine<#e8dfd2>.
+  - <#e8dfd2>Both return on every weapon swap and respawn.
+  crown-grenade-name: '<#ffb277><bold>Comet Grenade'
+  crown-grenade-lore:
+  - ''
+  - <#e8dfd2>The comet’s burst damages rivals
+  - <#e8dfd2>in the blast area.
+  - ''
+  - <#ffb277>RMB <#e8dfd2>— throw
+  crown-mine-name: '<#c4abff><bold>Crystal Mine'
+  crown-mine-lore:
+  - ''
+  - <#e8dfd2>Triggers when a rival comes near.
+  - <#e8dfd2>Deals damage and slows them for <#c4abff>2s<#e8dfd2>.
+  - ''
+  - <#c4abff>RMB <#e8dfd2>— place at your feet
+  crown-mine-floor: '<#ffb277>Stand on the ground to place the mine.'
+  crown-busy: '<#ffb277>Your previous charge is still active. You kept the new one.'
+  crown-protected: '<#ffb277>Wait for spawn protection to end.'
   disasters-title: '<#20252b>Disasters'
   disasters-name: '<#9fc6ff><bold>Disasters'
   disasters-lore:
@@ -955,6 +999,16 @@ arcade:
   started: '<#7bd88f><mode> has started.'
   hud: '<#f2f0e6><mode> <#8c8c8c>| <#e3b341><seconds>s <#8c8c8c>| Score: <#7bd88f><score> <#8c8c8c>| Stage: <#92bed8><stage>/<total> <#8c8c8c>| Round: <#92bed8><round>'
   gungame-hud: <#f4c575>Weapon <stage>/<total> <#ffffff>· <seconds>s · <score> kills
+  crown-hud: '<#ffe27a>Crown · <holder>  <#ffffff>You <score>/<target>  <#c7f5ff>Swap <swap>s  <#ffffff><seconds>s'
+  crown-unclaimed: 'unclaimed'
+  crown-taken: '<#ffe27a><player> <#e8dfd2>has the crown'
+  crown-yours: '<#ffe27a>You have the crown. <#ffffff>You’re glowing now.'
+  crown-lost: '<#ffe27a>Crown unclaimed. <#ffffff>Eliminate any rival to take it.'
+  crown-switch: '<#e8dfd2>New weapon for everyone — <#86dcf1><weapon>'
+  crown-result: '<newline>  <#ffe27a>Winners · <#ffffff><winners><newline>  <#e8dfd2>Top score <#ffe27a><best> <#e8dfd2>· Your score <#ffffff><score><newline>'
+  crown-draw: '<#ffe27a>Draw. <#ffffff>Nobody scored.'
+  crown-win-title: '<#ffe27a>You won'
+  crown-end-title: '<#ffe27a>Round over'
   disasters-hud: <#9fc6ff><hazard> <#ffffff>· <round>/<rounds> · <seconds>s · <score> pts
   fishing-hud: <#74ded2>Expedition <#ffffff>· <seconds>s
   result: '<#ffb277>Winners: <#ffffff><winners>'
@@ -989,6 +1043,7 @@ arcade:
 
   zombies-briefing: <#ff9c82>Survive <waves> waves.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
   gungame-briefing: <#f4c575>Each elimination advances your weapon. Finish with the knife.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
+  crown-briefing: <#ffe27a>First elimination wins the crown. The holder glows.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
   disasters-briefing: <#9fc6ff>Meteors are falling on the wharf. <#ffffff>Step outside the ring of fire.
   fishing-briefing: <#74ded2>Follow the planks to the buoys and take out your rod.
   zombies-solo-name: <#9bd48d>Play solo
@@ -1004,6 +1059,9 @@ practice:
   gungame:
     action: 'Duel a bot'
     roster: 'Face one bot on the weapon ladder.'
+  crown:
+    action: 'Hunt with a bot'
+    roster: 'Compete against one bot for the crown.'
   disasters:
     action: 'Test with a rival'
     roster: 'A bot tries to survive the disasters alongside you.'
@@ -1368,6 +1426,7 @@ dialog:
   ttt-map: '<#e8dfd2>Map · <#ffffff><selected_arena>'
   map: '<#e8dfd2>Map · <#ffffff><arena>'
   gungame-overview: '<#f4c575>Get a new weapon with each kill. Win with the knife.'
+  crown-overview: '<#ffe27a>Hold the crown <#e8dfd2>to earn a point each second.<newline>First to <#ffe27a><target> points <#e8dfd2>wins · Time limit <#ffffff><duration>'
   disasters-overview: '<#9fc6ff>Weather <rounds> rounds at Pirate Cove. Earn a point for every round you survive.'
   zombies-overview: '<#ff9c82>Repair the barricades and fend off <waves> waves of zombies.'
   fishing-overview: '<#74ded2>Cast between the buoys. Each island has a boss.'
@@ -1420,6 +1479,19 @@ dialog:
   - ''
   - <#f4c575>Respawning
   - <#e8dfd2>After elimination, return with brief spawn protection.
+  rules-crown-0:
+  - <#ffe27a>Claim the crown
+  - <#e8dfd2>When nobody has it, eliminate any rival to claim it.
+  - <#e8dfd2>The holder glows. Eliminate them to take the crown.
+  - <#e8dfd2>If they leave or die on their own, it’s free again.
+  - <#e8dfd2>Earn one point per second. You keep all your points.
+  - <#e8dfd2>Reach <#ffe27a><target> points <#e8dfd2>to win. At <duration>, the leader wins.
+  - ''
+  - <#ffe27a>Everyone gets the same new weapon every <swap>s
+  - <#e8dfd2>LMB — fire · RMB — aim · F — reload
+  - <#e8dfd2>Right-click to throw the <#ffb277>grenade <#e8dfd2>or place the <#c4abff>mine<#e8dfd2>.
+  - <#e8dfd2>Both return on every weapon swap and respawn.
+  - <#e8dfd2>Respawn in <respawn>s · Protected for <protection>s
   rules-disasters-0:
   - <#9fc6ff>Goal
   - <#e8dfd2>Earn one point for each of the <rounds> rounds you survive.

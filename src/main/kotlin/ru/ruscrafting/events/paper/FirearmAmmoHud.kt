@@ -15,12 +15,14 @@ internal data class FirearmAmmoHudState(
     val reloading: Boolean = false,
     val zoom: Float = 1f,
     val burstSize: Int? = null,
+    val reloadProgress: Double? = null,
 ) {
     init {
         require(capacity in 1..64 && loaded in 0..capacity)
         require(reserve == null || reserve >= 0)
         require(zoom.isFinite() && zoom >= 1f)
         require(burstSize == null || burstSize in 1..capacity)
+        require(reloadProgress == null || reloadProgress in 0.0..1.0)
     }
 }
 
@@ -54,6 +56,11 @@ internal fun firearmAmmoHudText(
         else -> "weapon.ammo-hud-reload"
     }
     output.append(Component.newline()).append(localized(reloadKey, emptyMap()))
+    if (state.reloading && state.reloadProgress != null) {
+        val filled = (state.reloadProgress * 10).toInt()
+        output.append(Component.text("  " + "■".repeat(filled), TextColor.color(0xFFD080)))
+        output.append(Component.text("■".repeat(10 - filled), TextColor.color(0x526170)))
+    }
     state.burstSize?.let { output.append(localized("weapon.settings.hud-count", mapOf("rounds" to Component.text(it)))) }
     return output.build()
 }

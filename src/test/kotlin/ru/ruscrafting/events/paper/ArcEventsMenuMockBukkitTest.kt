@@ -119,6 +119,7 @@ class ArcEventsMenuMockBukkitTest : FunSpec({
                 val service = mockk<ArcEventsService> {
                     every { snapshot() } returns testSnapshot(0)
                     every { defaultArenaId(EventMode.GUN_GAME) } returns "deadwood"
+                    every { defaultArenaId(EventMode.CROWN) } returns "deadwood"
                     every { isParticipant(any()) } returns false
                     every { modeAvailable(any()) } returns true
                     every { modeUnavailable(any()) } returns null
@@ -127,9 +128,11 @@ class ArcEventsMenuMockBukkitTest : FunSpec({
                 }
                 ArcEventsMenu(plugin, service, mockk<TttItems>(), locale, { settings }, layouts).use { menu ->
                     menu.open(player)
-                    for ((slot, mode) in listOf(2 to EventMode.GUN_GAME, 6 to EventMode.DISASTERS)) {
+                    for ((slot, mode, icon) in listOf(Triple(2, EventMode.GUN_GAME, Material.IRON_SWORD),
+                        Triple(24, EventMode.CROWN, Material.GOLDEN_HELMET), Triple(6, EventMode.DISASTERS, Material.LIGHTNING_ROD))) {
+                        player.openInventory.topInventory.getItem(slot)?.type shouldBe icon
                         paper.callEvent(InventoryClickEvent(player.openInventory, InventoryType.SlotType.CONTAINER, slot, ClickType.LEFT, InventoryAction.PICKUP_ALL)); paper.performTicks(2)
-                        player.openInventory.topInventory.getItem(layouts.slot(EventsView.Arcade(mode), "overview"))?.type shouldBe if (mode == EventMode.GUN_GAME) Material.IRON_SWORD else Material.LIGHTNING_ROD
+                        player.openInventory.topInventory.getItem(layouts.slot(EventsView.Arcade(mode), "overview"))?.type shouldBe icon
                         val arcadeInventory = player.openInventory.topInventory
                         paper.callEvent(InventoryClickEvent(player.openInventory, InventoryType.SlotType.CONTAINER, layouts.slot(EventsView.Arcade(mode), "help"), ClickType.LEFT, InventoryAction.PICKUP_ALL)); paper.performTicks(2)
                         player.openInventory.topInventory shouldBe arcadeInventory

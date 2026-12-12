@@ -121,7 +121,7 @@ class ArcEventsNativePreviewTest : StringSpec({
             fun save(id: String) {
                 val screen = requireNotNull(last)
                 val components = listOf(screen.title) + screen.body.map { it.text } + screen.buttons.flatMap { listOf(it.label, it.tooltip) }
-                components.map(plain::serialize).none { Regex("<(?:queue|waves|minimum|maximum|mode|minutes|rounds|availability|action|roster|arena|selected_arena)>").containsMatchIn(it) } shouldBe true
+                components.map(plain::serialize).none { Regex("<(?:queue|waves|minimum|maximum|mode|minutes|rounds|availability|action|roster|arena|selected_arena|target|swap|duration|respawn|protection)>").containsMatchIn(it) } shouldBe true
                 exports[id] = mapOf(
                     "title" to legacy.serialize(screen.title), "columns" to screen.columns,
                     "body" to screen.body.map { mapOf("text" to legacy.serialize(it.text), "width" to it.width) },
@@ -161,8 +161,8 @@ class ArcEventsNativePreviewTest : StringSpec({
                 journal.buttons.single { it.id.value == "hazards" }.onClick.handle(click)
                 save("$language-apocalypse-hazards")
                 menu.open(player, EventsView.Main); save("$language-root")
-                val subjects = last!!.buttons.take(6).map { legacy.serialize(it.label).take(8) }
-                subjects.toSet().size shouldBe 6
+                val subjects = last!!.buttons.take(CatalogMode.entries.size).map { legacy.serialize(it.label).take(8) }
+                subjects.toSet().size shouldBe CatalogMode.entries.size
                 menu.open(player, EventsView.Help); save("$language-rules-index")
                 last!!.buttons.map { it.id.value }.toSet() shouldBe (EventMode.entries.map { "rules_${it.id}" } + "rules_apocalypse").toSet()
                 menu.open(player, EventsView.Apocalypse); save("$language-apocalypse")
@@ -197,11 +197,11 @@ class ArcEventsNativePreviewTest : StringSpec({
                 last!!.buttons.any { it.id.value == "rules_fishing" } shouldBe true
                 menu.openFishing(player, EventEntryStatus(QueueState.RESERVED, ReservationStartResult.BUSY), {}); save("$language-fishing-transfer")
                 menu.openFishing(player, EventEntryStatus(null, ReservationStartResult.ARENA_UNAVAILABLE), {}); save("$language-fishing-unavailable")
-                for (mode in listOf(EventMode.ZOMBIES, EventMode.GUN_GAME, EventMode.DISASTERS)) {
+                for (mode in listOf(EventMode.ZOMBIES, EventMode.GUN_GAME, EventMode.CROWN, EventMode.DISASTERS)) {
                     menu.openArcade(player, mode, EventEntryStatus(null), false, false, primaryArena(mode), 22, 24, {}, queueSize = 1)
                     save("$language-${mode.id}")
                     last!!.buttons.any { it.id.value == "rules_${mode.id}" } shouldBe true
-                    menu.openArcade(player, mode, EventEntryStatus(QueueState.QUEUED), true, false, primaryArena(mode), 22, 24, {}, queueSize = 1)
+                    menu.openArcade(player, mode, EventEntryStatus(QueueState.QUEUED), true, false, primaryArena(mode), 22, 24, {}, queueSize = config.arcade.rules(mode).minimumPlayers)
                     save("$language-${mode.id}-queued")
                 }
                 menu.openArcadeLoading(player, EventMode.ZOMBIES, {}, {}); save("$language-zombies-loading")
@@ -248,7 +248,7 @@ class ArcEventsNativePreviewTest : StringSpec({
                     }
                     val name = when (mode) {
                         EventMode.TTT -> "Riot in Prison"
-                        EventMode.GUN_GAME -> "Deadwood"
+                        EventMode.GUN_GAME, EventMode.CROWN -> "Deadwood"
                         EventMode.DISASTERS -> "Pirate Cove"
                         EventMode.FISHING -> if (language == "ru") "Архипелаг пяти островов" else "Five Isles"
                         EventMode.ZOMBIES -> "Infection: Store"

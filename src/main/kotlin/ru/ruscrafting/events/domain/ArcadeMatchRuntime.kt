@@ -8,9 +8,12 @@ import kotlin.math.ceil
 enum class EventMode(val id: String, val primaryArenaId: String, val usesSharedArenas: Boolean = false) {
     TTT("ttt", "riot-in-prison", usesSharedArenas = true),
     GUN_GAME("gungame", "deadwood", usesSharedArenas = true),
+    CROWN("crown", "deadwood", usesSharedArenas = true),
     DISASTERS("disasters", "disasters"),
     FISHING("fishing", "fishing"),
     ZOMBIES("zombies", "zombies");
+
+    val isRespawningPvp: Boolean get() = this == GUN_GAME || this == CROWN
 
     fun acceptsArena(arenaId: String): Boolean = arenaId == primaryArenaId ||
         (usesSharedArenas && arenaId !in primaryArenaIds)
@@ -77,6 +80,7 @@ data class ArcadeMatch(
     val endReason: MatchEndReason? = null,
     val disasterRound: Int = 0,
     val disasterActive: Boolean = false,
+    val crownHolder: UUID? = null,
 )
 
 class ArcadeMatchRuntime(
@@ -86,6 +90,8 @@ class ArcadeMatchRuntime(
         private set
     override val matchId: UUID? get() = current?.matchId
     override val phase: MatchPhase? get() = current?.phase
+    private val crownHeldMs = mutableMapOf<UUID, Long>()
+    private var crownScoredAtMs = 0L
 
     fun start(matchId: UUID, mode: EventMode, players: List<QueuedPlayer>, rules: ArcadeRules = ArcadeRules(),
               extendedZombiesRound: Boolean = false): ArcadeMatch {
@@ -118,9 +124,11 @@ class ArcadeMatchRuntime(
         var match = requireCurrent()
         val now = clock()
         if (match.phase == MatchPhase.COUNTDOWN && now >= requireNotNull(match.deadlineMs)) {
+            val protection = if (match.mode.isRespawningPvp) now + match.rules.spawnProtectionSeconds * 1000L else null
             val participants = match.participants.mapValues { (_, p) ->
-                if (p.status == ParticipantStatus.RESERVED) p.copy(status = ParticipantStatus.ALIVE, protectedUntilMs = if (match.mode == EventMode.GUN_GAME) now + match.rules.spawnProtectionSeconds * 1000L else null) else p
+                if (p.status == ParticipantStatus.RESERVED) p.copy(status = ParticipantStatus.ALIVE, protectedUntilMs = protection) else p
             }
+            if (match.mode == EventMode.CROWN) crownScoredAtMs = now
             match = change(match, phase = MatchPhase.ACTIVE, participants = participants,
                 activeAtMs = now, deadlineMs = now + match.rules.roundSeconds * 1000L)
         }
@@ -130,54 +138,70 @@ class ArcadeMatchRuntime(
         if (match.phase == MatchPhase.ACTIVE && match.mode in setOf(EventMode.FISHING, EventMode.ZOMBIES) && now >= requireNotNull(match.deadlineMs)) {
             match = finish(match, match.participants, emptySet(), MatchEndReason.TIMEOUT)
         }
-        current = match
-        return match
+        return advanceCrown(match, now)
     }
 
-    fun eliminate(victimId: UUID, killerId: UUID?, knifeKill: Boolean = false, firearmId: FirearmId? = null): ArcadeMatch {
-        val match = requireCurrent()
-        require(match.phase == MatchPhase.ACTIVE)
-        require(match.mode in setOf(EventMode.GUN_GAME, EventMode.DISASTERS, EventMode.FISHING, EventMode.ZOMBIES))
-        val victim = requireNotNull(match.participants[victimId])
-        if (victim.status != ParticipantStatus.ALIVE) return match
-        if (victim.protectedUntilMs?.let { clock() < it } == true) return match
+    fun eliminate(victimId: UUID, killerId: UUID?, knifeKill: Boolean = false, firearmId: FirearmId? = null,
+        crownGadget: Boolean = false): ArcadeMatch {
+        val before = requireCurrent()
+        require(before.phase == MatchPhase.ACTIVE)
+        require(before.mode != EventMode.TTT)
+        require(victimId in before.participants)
         val now = clock()
+        val match = advanceCrown(before, now)
+        if (match.phase != MatchPhase.ACTIVE) return match
+        val victim = match.participants.getValue(victimId)
+        if (victim.status != ParticipantStatus.ALIVE) return match
+        if (victim.protectedUntilMs?.let { now < it } == true) return match
         val players = match.participants.toMutableMap()
         players[victimId] = victim.copy(status = ParticipantStatus.DEAD, deaths = victim.deaths + 1, respawnAtMs = now + match.rules.respawnSeconds * 1000L, protectedUntilMs = null)
         if (match.mode == EventMode.FISHING) return finish(match, players, emptySet(), MatchEndReason.ELIMINATION)
         if (match.mode == EventMode.ZOMBIES) return update(match, players)
         if (match.mode == EventMode.DISASTERS) return update(match, players)
-        if (killerId != null && killerId != victimId) {
-            val killer = players[killerId]
-            if (killer?.status == ParticipantStatus.ALIVE) {
-                val knifeWins = knifeKill && killer.stage == GunGameProgression.knifeStage
-                if (firearmId != null || knifeWins) {
-                    val advances = firearmId != null && GunGameProgression.firearmAt(killer.stage) == firearmId
-                    val nextStage = if (advances) killer.stage + 1 else killer.stage
-                    players[killerId] = killer.copy(kills = killer.kills + 1, stage = nextStage)
-                    if (knifeWins) return finish(match, players, setOf(killerId), MatchEndReason.ELIMINATION)
-                }
+        val killer = killerId?.let(players::get)?.takeIf { it.status == ParticipantStatus.ALIVE }
+        if (match.mode == EventMode.CROWN) {
+            val scorer = killer?.takeIf {
+                !knifeKill && (crownGadget || firearmId != null && firearmId in GunGameProgression.firearms) &&
+                    (it.protectedUntilMs ?: now) <= now
+            }
+            if (scorer != null) players[scorer.playerId] = scorer.copy(kills = scorer.kills + 1)
+            val holder = match.crownHolder?.takeUnless { it == victimId } ?: scorer?.playerId
+            return change(match, participants = players, crownHolder = holder)
+        }
+        if (killer != null) {
+            val knifeWins = knifeKill && killer.stage == GunGameProgression.knifeStage
+            if (firearmId != null || knifeWins) {
+                val advances = firearmId != null && GunGameProgression.firearmAt(killer.stage) == firearmId
+                val nextStage = if (advances) killer.stage + 1 else killer.stage
+                players[killer.playerId] = killer.copy(kills = killer.kills + 1, stage = nextStage)
+                if (knifeWins) return finish(match, players, setOf(killer.playerId), MatchEndReason.ELIMINATION)
             }
         }
         return update(match, players)
     }
 
     fun respawn(playerId: UUID): ArcadeMatch {
-        val match = requireCurrent()
-        require(match.phase == MatchPhase.ACTIVE)
-        val player = requireNotNull(match.participants[playerId])
+        val before = requireCurrent()
+        require(before.phase == MatchPhase.ACTIVE)
+        val player = requireNotNull(before.participants[playerId])
         require(player.status == ParticipantStatus.DEAD)
-        require(player.respawnAtMs?.let { clock() >= it } == true) { "Respawn is not due" }
-        val until = clock() + match.rules.spawnProtectionSeconds * 1000L
+        val now = clock()
+        require(player.respawnAtMs?.let { now >= it } == true) { "Respawn is not due" }
+        val match = advanceCrown(before, now)
+        if (match.phase != MatchPhase.ACTIVE) return match
+        val until = now + match.rules.spawnProtectionSeconds * 1000L
         return update(match, match.participants + (playerId to player.copy(status = ParticipantStatus.ALIVE, respawnAtMs = null, protectedUntilMs = until)))
     }
 
     fun disconnect(playerId: UUID): ArcadeMatch {
-        val match = requireCurrent()
-        if (match.phase !in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE)) return match
+        val before = requireCurrent()
+        if (before.phase !in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE)) return before
+        val match = if (before.mode == EventMode.CROWN) advanceCrown(before, clock()) else before
+        if (match.phase == MatchPhase.RESOLVING) return match
         val player = requireNotNull(match.participants[playerId])
         if (player.status !in setOf(ParticipantStatus.RESERVED, ParticipantStatus.ALIVE, ParticipantStatus.DEAD)) return match
-        val changed = update(match, match.participants + (playerId to player.copy(status = ParticipantStatus.DISCONNECTED)))
+        val changed = change(match, participants = match.participants + (playerId to player.copy(status = ParticipantStatus.DISCONNECTED)),
+            crownHolder = match.crownHolder?.takeUnless { it == playerId })
         return if (changed.phase in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN) && connected(changed) < changed.rules.minimumPlayers)
             cancel(MatchEndReason.INSUFFICIENT_PLAYERS) else if (changed.phase == MatchPhase.ACTIVE && connected(changed) < if (changed.mode in setOf(EventMode.FISHING, EventMode.ZOMBIES)) 1 else 2)
             cancel(MatchEndReason.INSUFFICIENT_PLAYERS) else changed
@@ -251,13 +275,15 @@ class ArcadeMatchRuntime(
         return change(match, phase = MatchPhase.RESTORING, deadlineMs = null)
     }
     fun markRecoveryApplied(playerId: UUID): ArcadeMatch {
-        val match = requireCurrent()
+        val before = requireCurrent()
+        val match = if (before.mode == EventMode.CROWN && before.phase == MatchPhase.ACTIVE) advanceCrown(before, clock()) else before
         val player = requireNotNull(match.participants[playerId])
         if (player.status == ParticipantStatus.RESTORED) return match
         require(match.phase in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE, MatchPhase.RESOLVING, MatchPhase.CANCELLED, MatchPhase.RESTORING, MatchPhase.COMPLETED))
         val players = match.participants + (playerId to player.copy(status = ParticipantStatus.RESTORED))
         val complete = match.phase == MatchPhase.RESTORING && players.values.all { it.status in setOf(ParticipantStatus.RESTORED, ParticipantStatus.DISCONNECTED) }
-        return change(match, participants = players, phase = if (complete) MatchPhase.COMPLETED else match.phase)
+        return change(match, participants = players, phase = if (complete) MatchPhase.COMPLETED else match.phase,
+            crownHolder = match.crownHolder?.takeUnless { it == playerId })
     }
 
     fun phaseSecondsRemaining(): Int = current?.takeIf { it.phase in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE) }?.let {
@@ -266,7 +292,32 @@ class ArcadeMatchRuntime(
     override fun diagnostics() = EventRuntimeDiagnostics(matchId, phase, phaseSecondsRemaining(), mapOf("players" to (current?.participants?.size ?: 0), "round" to (current?.disasterRound ?: 0)))
     override fun release() {
         require(current?.phase in setOf(null, MatchPhase.RESTORING, MatchPhase.COMPLETED))
+        crownHeldMs.clear()
         current = null
+    }
+
+    private fun advanceCrown(match: ArcadeMatch, now: Long): ArcadeMatch {
+        if (match.mode != EventMode.CROWN || match.phase != MatchPhase.ACTIVE) return match
+        val deadline = requireNotNull(match.deadlineMs)
+        val through = minOf(now, deadline).coerceAtLeast(crownScoredAtMs)
+        val elapsedMs = through - crownScoredAtMs
+        crownScoredAtMs = through
+        val holder = match.crownHolder?.let(match.participants::getValue)
+        var players = match.participants
+        if (holder != null && elapsedMs > 0) {
+            val heldMs = (crownHeldMs.getOrDefault(holder.playerId, 0) + elapsedMs).coerceAtMost(CrownHunt.TARGET * 1000L)
+            crownHeldMs[holder.playerId] = heldMs
+            val score = (heldMs / 1000L).toInt()
+            if (score != holder.score) players = players + (holder.playerId to holder.copy(score = score))
+            if (score == CrownHunt.TARGET) return finish(match, players, setOf(holder.playerId), MatchEndReason.ELIMINATION)
+        }
+        if (now >= deadline) {
+            val eligible = players.values.filter { it.status == ParticipantStatus.ALIVE || it.status == ParticipantStatus.DEAD }
+            val best = eligible.maxOfOrNull(ArcadePlayer::score) ?: 0
+            val winners = eligible.filter { best > 0 && it.score == best }.map { it.playerId }.toSet()
+            return finish(match, players, winners, MatchEndReason.TIMEOUT)
+        }
+        return if (players === match.participants) match else update(match, players)
     }
 
     private fun resolveGunGameTimeout(match: ArcadeMatch): ArcadeMatch {
@@ -283,6 +334,21 @@ class ArcadeMatchRuntime(
     private fun finish(match: ArcadeMatch, players: Map<UUID, ArcadePlayer>, winners: Set<UUID>, reason: MatchEndReason) = change(match, phase = MatchPhase.RESOLVING, participants = players, deadlineMs = null, winners = winners, endReason = reason)
     private fun connected(match: ArcadeMatch) = match.participants.values.count { it.status != ParticipantStatus.DISCONNECTED && it.status != ParticipantStatus.RESTORED }
     private fun update(match: ArcadeMatch, participants: Map<UUID, ArcadePlayer>) = change(match, participants = participants)
-    private fun change(match: ArcadeMatch, phase: MatchPhase = match.phase, participants: Map<UUID, ArcadePlayer> = match.participants, activeAtMs: Long? = match.activeAtMs, deadlineMs: Long? = match.deadlineMs, winners: Set<UUID> = match.winners, endReason: MatchEndReason? = match.endReason, disasterRound: Int = match.disasterRound, disasterActive: Boolean = match.disasterActive) = match.copy(revision = match.revision + 1, phase = phase, participants = participants, activeAtMs = activeAtMs, deadlineMs = deadlineMs, winners = winners, endReason = endReason, disasterRound = disasterRound, disasterActive = disasterActive).also { current = it }
+    private fun change(
+        match: ArcadeMatch,
+        phase: MatchPhase = match.phase,
+        participants: Map<UUID, ArcadePlayer> = match.participants,
+        activeAtMs: Long? = match.activeAtMs,
+        deadlineMs: Long? = match.deadlineMs,
+        winners: Set<UUID> = match.winners,
+        endReason: MatchEndReason? = match.endReason,
+        disasterRound: Int = match.disasterRound,
+        disasterActive: Boolean = match.disasterActive,
+        crownHolder: UUID? = match.crownHolder,
+    ) = match.copy(
+        revision = match.revision + 1, phase = phase, participants = participants, activeAtMs = activeAtMs,
+        deadlineMs = deadlineMs, winners = winners, endReason = endReason, disasterRound = disasterRound,
+        disasterActive = disasterActive, crownHolder = crownHolder.takeIf { phase == MatchPhase.ACTIVE },
+    ).also { current = it }
     private fun requireCurrent() = checkNotNull(current) { "No match is active" }
 }

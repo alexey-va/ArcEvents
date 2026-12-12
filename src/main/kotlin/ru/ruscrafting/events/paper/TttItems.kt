@@ -24,6 +24,8 @@ enum class EventItemKind {
     FISHING_LIVE_CATCH,
     FISHING_CATCH_BAG,
     ARCADE_KNIFE,
+    CROWN_GRENADE,
+    CROWN_MINE,
     GUIDE,
     SHOP,
     FIREARM,
@@ -140,6 +142,16 @@ class TttItems(
     fun arcadeKnife(player: Player, matchId: String): ItemStack = tagged(
         Material.IRON_SWORD, EventItemKind.ARCADE_KNIFE, matchId,
         locale.render("arcade.knife-name", player), locale.lore("arcade.knife-lore", player),
+    )
+
+    fun crownGrenade(player: Player, matchId: String): ItemStack = tagged(
+        Material.FIREWORK_STAR, EventItemKind.CROWN_GRENADE, matchId,
+        locale.render("arcade.crown-grenade-name", player), locale.lore("arcade.crown-grenade-lore", player),
+    )
+
+    fun crownMine(player: Player, matchId: String): ItemStack = tagged(
+        Material.AMETHYST_CLUSTER, EventItemKind.CROWN_MINE, matchId,
+        locale.render("arcade.crown-mine-name", player), locale.lore("arcade.crown-mine-lore", player),
     )
 
     fun zombiesFieldKit(player: Player, matchId: String): ItemStack = tagged(

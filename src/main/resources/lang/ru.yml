@@ -1,6 +1,7 @@
 prefix: '<white></white>'
 command:
-  admin-mode-usage: '<prefix> <#e8dfd2>Внутри ивента нажмите Shift+F и выберите «Админ-панель».<newline>  <#92bed8>/events admin <#e8dfd2>режим<newline>  ttt, gungame, disasters, fishing, zombies, apocalypse'
+  crown-help: '<#e8dfd2>   Охота за короной <#92bed8>/events crown'
+  admin-mode-choice: '<prefix> <#e8dfd2>В ивенте откройте «Админ-панель» через Shift+F.<newline>  <#92bed8>/events admin <#e8dfd2>режим<newline>  <modes>'
   player-only: '<prefix> <#c42323>Эта команда доступна только игроку.'
   no-permission: '<prefix> <#c42323>У вас нет доступа к этому действию.'
   help: |-
@@ -438,6 +439,8 @@ match:
 opening:
   gungame-title: '<#f4c575>Гонка оружия'
   gungame: '<#f2f0e6>Новое оружие за устранение'
+  crown-title: '<#ffe27a>Охота за короной'
+  crown: '<#f2f0e6>Выбейте соперника и заберите корону'
   disasters-title: '<#9fc6ff><bold><hazard>'
   fishing-title: '<#74ded2><bold>Первый улов'
   fishing: '<#f2f0e6>Забросьте между буями'
@@ -674,7 +677,7 @@ chat:
 
 admin:
   arena-unavailable: '<prefix> <#c42323>Арена не готова: проверьте мир и точки.'
-  solo-usage: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2>ttt, gungame, disasters, fishing, zombies, apocalypse'
+  practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
     <prefix> <#e6fff3>Тренировка «Зомби» <#8c8c8c>(/arcevents admin zombies)
     <#92bed8>   start [сложность] <#8c8c8c>— одиночная тренировка
@@ -907,6 +910,47 @@ arcade:
   - ''
   - <#f4c575>Возрождение
   - <#e8dfd2>После устранения вы вернётесь с короткой защитой.
+  crown-title: '<#20252b>Охота за короной'
+  crown-name: '<#ffe27a><bold>Охота за короной'
+  crown-lore:
+  - ''
+  - <#e8dfd2>Отберите корону у подсвеченного игрока.
+  - <#e8dfd2>Каждая секунда с ней приносит очко.
+  crown-guide-name: '<#ffe27a><bold>Правила охоты за короной'
+  crown-guide:
+  - ''
+  - '<#e8dfd2>Карта · <#ffffff><selected_arena> <#e8dfd2>· <minimum>–<maximum> игроков'
+  - ''
+  - <#ffe27a>Корона свободна? Выбейте любого соперника.
+  - <#e8dfd2>Чтобы отобрать корону, выбейте её владельца.
+  - <#e8dfd2>Он светится. Если выйдет или погибнет сам,
+  - <#e8dfd2>корона снова свободна.
+  - ''
+  - <#ffe27a>+1 очко в секунду · Цель — <target> очков
+  - <#e8dfd2>Очки сохраняются. Через <duration> победит лидер.
+  - <#e8dfd2>Каждые <swap> с все получают одинаковое оружие.
+  - <#e8dfd2>Возрождение через <respawn> с · Защита на <protection> с
+  - <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
+  - ''
+  - <#e8dfd2>ПКМ с <#ffb277>гранатой <#e8dfd2>— бросить, с <#c4abff>миной <#e8dfd2>— поставить.
+  - <#e8dfd2>Обе вернутся при смене оружия и возрождении.
+  crown-grenade-name: '<#ffb277><bold>Граната-комета'
+  crown-grenade-lore:
+  - ''
+  - <#e8dfd2>Вспышка кометы наносит урон
+  - <#e8dfd2>соперникам в зоне взрыва.
+  - ''
+  - <#ffb277>ПКМ <#e8dfd2>— бросить
+  crown-mine-name: '<#c4abff><bold>Кристальная мина'
+  crown-mine-lore:
+  - ''
+  - <#e8dfd2>Срабатывает, когда соперник подходит.
+  - <#e8dfd2>Наносит урон и замедляет на <#c4abff>2 с<#e8dfd2>.
+  - ''
+  - <#c4abff>ПКМ <#e8dfd2>— поставить под собой
+  crown-mine-floor: '<#ffb277>Встаньте на пол, чтобы поставить мину.'
+  crown-busy: '<#ffb277>Предыдущий заряд ещё активен. Новый остался у вас.'
+  crown-protected: '<#ffb277>Дождитесь конца защиты после появления.'
   disasters-title: '<#20252b>Катастрофы'
   disasters-name: '<#9fc6ff><bold>Катастрофы'
   disasters-lore:
@@ -955,6 +999,16 @@ arcade:
   started: '<#7bd88f>Режим <mode> начался.'
   hud: '<#f2f0e6><mode> <#8c8c8c>| <#e3b341><seconds> с <#8c8c8c>| Очки: <#7bd88f><score> <#8c8c8c>| Этап: <#92bed8><stage>/<total> <#8c8c8c>| Раунд: <#92bed8><round>'
   gungame-hud: <#f4c575>Оружие <stage>/<total> <#ffffff>· <seconds> с · <score> убийств
+  crown-hud: '<#ffe27a>Корона · <holder>  <#ffffff>Вы <score>/<target>  <#c7f5ff>Смена <swap>с  <#ffffff><seconds>с'
+  crown-unclaimed: 'свободна'
+  crown-taken: '<#e8dfd2>Теперь корона у <#ffe27a><player>'
+  crown-yours: '<#ffe27a>Корона у вас. <#ffffff>Теперь вы светитесь.'
+  crown-lost: '<#ffe27a>Корона свободна. <#ffffff>Выбейте любого соперника.'
+  crown-switch: '<#e8dfd2>Новое оружие у всех — <#86dcf1><weapon>'
+  crown-result: '<newline>  <#ffe27a>Победители · <#ffffff><winners><newline>  <#e8dfd2>Лучший счёт <#ffe27a><best> <#e8dfd2>· Ваш счёт <#ffffff><score><newline>'
+  crown-draw: '<#ffe27a>Ничья. <#ffffff>Никто не набрал очков.'
+  crown-win-title: '<#ffe27a>Вы победили'
+  crown-end-title: '<#ffe27a>Раунд окончен'
   disasters-hud: <#9fc6ff><hazard> <#ffffff>· <round>/<rounds> · <seconds> с · <score> оч.
   fishing-hud: <#74ded2>Экспедиция <#ffffff>· <seconds> с
   result: '<#ffb277>Победители: <#ffffff><winners>'
@@ -989,6 +1043,7 @@ arcade:
 
   zombies-briefing: <#ff9c82>Выдержите <waves> волн.<newline>  <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
   gungame-briefing: <#f4c575>Новое оружие за устранение. Последний — нож.<newline>  <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
+  crown-briefing: <#ffe27a>Первое устранение даёт корону. Владелец светится.<newline>  <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
   disasters-briefing: <#9fc6ff>На причал летят метеоры. <#ffffff>Выйдите из огненного круга.
   fishing-briefing: <#74ded2>Идите по настилу к буям. Возьмите удочку.
   zombies-solo-name: <#9bd48d>Играть одному
@@ -1004,6 +1059,9 @@ practice:
   gungame:
     action: 'Дуэль с ботом'
     roster: 'Один бот будет вашим противником в гонке оружия.'
+  crown:
+    action: 'Охота с ботом'
+    roster: 'За корону с вами поборется один бот.'
   disasters:
     action: 'Тест с соперником'
     roster: 'Бот рядом с вами попытается пережить катастрофы.'
@@ -1368,6 +1426,7 @@ dialog:
   ttt-map: '<#e8dfd2>Карта · <#ffffff><selected_arena>'
   map: '<#e8dfd2>Карта · <#ffffff><arena>'
   gungame-overview: '<#f4c575>Каждое устранение даёт новое оружие. Победите ножом.'
+  crown-overview: '<#ffe27a>Держите корону <#e8dfd2>и набирайте по очку в секунду.<newline>Цель — <#ffe27a><target> очков<#e8dfd2> · Время матча <#ffffff><duration>'
   disasters-overview: '<#9fc6ff>Переживите <rounds> раундов шторма в Пиратской бухте.'
   zombies-overview: '<#ff9c82>Чините баррикады и отбейте <waves> волн зомби.'
   fishing-overview: '<#74ded2>Ловите между буями. На каждом острове свой босс.'
@@ -1420,6 +1479,19 @@ dialog:
   - ''
   - <#f4c575>Возрождение
   - <#e8dfd2>После устранения вы вернётесь с короткой защитой.
+  rules-crown-0:
+  - <#ffe27a>Как забрать корону
+  - <#e8dfd2>Пока корона свободна, выбейте любого соперника.
+  - <#e8dfd2>Владелец светится. Выбейте его, и корона ваша.
+  - <#e8dfd2>Он вышел или погиб сам? Корона снова свободна.
+  - <#e8dfd2>Корона даёт очко в секунду. Очки сохраняются.
+  - <#e8dfd2>Наберите <#ffe27a><target> очков<#e8dfd2>. Через <duration> побеждает лидер.
+  - ''
+  - <#ffe27a>У всех одинаковое оружие. Смена каждые <swap> с
+  - <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
+  - <#e8dfd2>ПКМ с <#ffb277>гранатой <#e8dfd2>— бросить, с <#c4abff>миной <#e8dfd2>— поставить.
+  - <#e8dfd2>Обе вернутся при смене оружия и возрождении.
+  - <#e8dfd2>Возрождение через <respawn> с · Защита на <protection> с
   rules-disasters-0:
   - <#9fc6ff>Цель
   - <#e8dfd2>Впереди <rounds> раундов. Каждый пережитый раунд даёт очко.

@@ -37,6 +37,12 @@ class ArcEventsCommand internal constructor(
 ) : TabExecutor {
     private val selectedAdminArenas = mutableMapOf<Pair<String, EventMode>, String>()
 
+    private val adminModes = EventMode.entries.map(EventMode::id) + "apocalypse"
+    private val modeNames = mapOf("modes" to Component.text(adminModes.chunked(4).joinToString(",\n  ") { it.joinToString() }))
+
+    private fun help(sender: CommandSender) = locale.render("command.help", sender)
+        .append(Component.newline()).append(locale.render("command.crown-help", sender))
+
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         val burst = args.getOrNull(0).equals("burst", true)
         val tune = args.getOrNull(0).equals("admin", true) && args.getOrNull(1).equals("gun", true)
@@ -47,12 +53,13 @@ class ArcEventsCommand internal constructor(
         }
         if (sender is Player && (campaigns?.command(sender, args.toList()) == true || apocalypse?.command(sender, args.toList()) == true)) return true
         if (args.isEmpty()) {
-            if (sender is Player) menu.openRoot(sender) else sender.sendEventMessage(locale.render("command.help", sender))
+            if (sender is Player) menu.openRoot(sender) else sender.sendEventMessage(help(sender))
             return true
         }
         when (args[0].lowercase()) {
             "menu" -> player(sender)?.let(menu::openRoot)
             "join" -> player(sender)?.let(service::joinQueue)
+            "crown" -> player(sender)?.let { menu.openRoot(it, EventsView.Arcade(EventMode.CROWN)) }
             "fishing" -> player(sender)?.let { sendStartResult(it, StartMessageAudience.PLAYER, mode = EventMode.FISHING) }
             "zombies" -> player(sender)?.let { player ->
                 when {
@@ -82,7 +89,7 @@ class ArcEventsCommand internal constructor(
             "admin" -> admin(sender, args.drop(1))
             "qa" -> qa(sender, args.drop(1))
             "debug" -> debug(sender, args.drop(1))
-            "help" -> sender.sendEventMessage(locale.render("command.help", sender))
+            "help" -> sender.sendEventMessage(help(sender))
             else -> sender.sendEventMessage(locale.render("command.unknown", sender, mapOf("input" to Component.text(args[0].take(32)))))
         }
         return true
@@ -99,7 +106,7 @@ class ArcEventsCommand internal constructor(
         val options = when (args.size) {
             1 -> buildList {
                 if (sender is Player) {
-                    addAll(listOf("menu", "join", "fishing", "zombies", "apocalypse", "leave", "spawn", "status", "shop", "roster", "report", "start", "burst"))
+                    addAll(listOf("menu", "join", "crown", "fishing", "zombies", "apocalypse", "leave", "spawn", "status", "shop", "roster", "report", "start", "burst"))
                     if (sender.hasPermission("arcevents.teamchat")) add("team")
                 }
                 add("help")
@@ -141,8 +148,7 @@ class ArcEventsCommand internal constructor(
         if (args.size == 3 && root in setOf("qa", "admin") && action == "player") return servicePlayerNames()
         if (root == "admin") {
             if (action == "zombies") return zombiesPracticeCompletions(sender, args, admin = true)
-            if (args.size == 3 && action == "menu" && sender is Player) return EventMode.entries.map(EventMode::id) + "apocalypse"
-            if (args.size == 3 && action == "solo" && sender is Player) return EventMode.entries.map(EventMode::id) + "apocalypse"
+            if (args.size == 3 && (action == "menu" || action == "solo") && sender is Player) return adminModes
             if (args.size == 3 && action == "gun" && sender is Player) return listOf("default")
             if (args.size == 3 && action == "guide") return plugin.server.onlinePlayers.map { it.name }
             if (args.size == 3 && action == "start") return EventMode.entries.map(EventMode::id)
@@ -225,8 +231,8 @@ class ArcEventsCommand internal constructor(
         if (!sender.hasPermission("arcevents.admin")) return reply(locale.render("command.no-permission", sender))
         val action = args.firstOrNull()?.lowercase()
         if (action == null || action == "menu" || args.size == 1 && (action == "apocalypse" || parseMode(action) != null)) {
-            if (sender !is Player) return reply(locale.render("command.help", sender))
-            if (action == "menu" && args.size > 2) return reply(locale.render("command.admin-mode-usage", sender))
+            if (sender !is Player) return reply(help(sender))
+            if (action == "menu" && args.size > 2) return reply(locale.render("command.admin-mode-choice", sender, modeNames))
             val selection = if (action == "menu") args.getOrNull(1)?.lowercase() else action
             openAdminPanel(sender, selection, reply)
             return
@@ -282,12 +288,12 @@ class ArcEventsCommand internal constructor(
                 val id = args.getOrNull(1)
                 val mode = parseMode(id)
                 when {
-                    args.size != 2 -> sender.sendEventMessage(locale.render("admin.solo-usage", sender))
+                    args.size != 2 -> sender.sendEventMessage(locale.render("admin.practice-choice", sender, modeNames))
                     id.equals("apocalypse", true) -> if (apocalypse != null) apocalypse.enter(tester)
                         else sender.sendEventMessage(locale.render("apocalypse.unavailable", sender))
                     mode != null -> sendStartResult(tester, StartMessageAudience.PLAYER, mode = mode,
                         operation = service.startSoloTest(tester, mode))
-                    else -> sender.sendEventMessage(locale.render("admin.solo-usage", sender))
+                    else -> sender.sendEventMessage(locale.render("admin.practice-choice", sender, modeNames))
                 }
             }
             "start" -> {
@@ -305,7 +311,7 @@ class ArcEventsCommand internal constructor(
             "stop" -> reply(locale.render(stopMessage(service.stopByAdmin()), sender))
             "reload" -> sendReload(sender, reply)
             "recover" -> reply(locale.render("admin.recovery-started", sender, mapOf("players" to locale.text(service.retryRecovery()))))
-            else -> sender.sendEventMessage(locale.render("command.help", sender))
+            else -> sender.sendEventMessage(help(sender))
         }
     }
 
@@ -313,7 +319,7 @@ class ArcEventsCommand internal constructor(
         val id = player.uniqueId
         val expedition = selection == "apocalypse" || selection == null && apocalypse?.isPlaying(id) == true
         val mode = if (selection != null) parseMode(selection) else service.currentMode()?.takeIf { service.isParticipant(id) }
-        if (!expedition && mode == null) return reply(locale.render("command.admin-mode-usage", player))
+        if (!expedition && mode == null) return reply(locale.render("command.admin-mode-choice", player, modeNames))
         menu.dialogRuntime.beginFlow(player)
         if (expedition) menu.openApocalypseAdmin(player) else menu.openModeAdmin(player, requireNotNull(mode))
     }
@@ -579,6 +585,7 @@ class ArcEventsCommand internal constructor(
         "main" -> EventsView.Main
         "event" -> EventsView.Ttt
         "gungame" -> EventsView.Arcade(EventMode.GUN_GAME)
+        "crown" -> EventsView.Arcade(EventMode.CROWN)
         "disasters" -> EventsView.Arcade(EventMode.DISASTERS)
         "fishing" -> EventsView.Arcade(EventMode.FISHING)
         "zombies" -> EventsView.Arcade(EventMode.ZOMBIES)
@@ -688,7 +695,7 @@ class ArcEventsCommand internal constructor(
             "traitor_blade", "traitor_radar", "traitor_smoke",
             "detective_scanner", "detective_medkit", "detective_armor",
         )
-        internal val DEBUG_VIEWS = listOf("main", "event", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
+        internal val DEBUG_VIEWS = listOf("main", "event", "crown", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
         internal fun validOptionalInteger(raw: String?): Boolean = raw == null || raw.toIntOrNull() != null
     }
 }

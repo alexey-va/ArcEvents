@@ -96,6 +96,25 @@ class FirearmAmmoHudTest : StringSpec({
         shouldThrow<IllegalArgumentException> { FirearmAmmoHudState(0, 48, zoom = Float.NaN) }
     }
 
+    "reload progress stays on the control row without changing the displayed ammunition or card width" {
+        for (language in listOf("ru", "en")) for (creative in listOf(false, true)) {
+            val local = ammoHudLocale(language)
+            val state = FirearmAmmoHudState(7, 64, 2304, creative, reloading = true, burstSize = 64)
+            val widths = (0..10).map { step ->
+                val text = firearmAmmoHudText(state.copy(reloadProgress = step / 10.0), local)
+                val lines = plainAmmoHud(text).lines()
+                lines.size shouldBe if (creative) 3 else 4
+                lines.last().endsWith("■".repeat(10) + "  ×64") shouldBe true
+                if (!creative) lines[1] shouldBe "|".repeat(64)
+                text.children().filter { it.color() == TextColor.color(0xFFD080) }
+                    .sumOf { plainAmmoHud(it).count { glyph -> glyph == '■' } } shouldBe step
+                eventActionHudBounds(text).pixelWidth
+            }
+            (widths.distinct().single() <= 200) shouldBe true
+            plainAmmoHud(firearmAmmoHudText(state, local)).contains("■") shouldBe false
+        }
+    }
+
     "shots reuse one owner-only native passenger without movement teleports or unchanged metadata" {
         val f = AmmoHudFixture()
         f.hud.use { hud ->
@@ -296,7 +315,7 @@ class FirearmAmmoHudTest : StringSpec({
             "full48" to FirearmAmmoHudState(48, 48, 144),
             "low48" to FirearmAmmoHudState(8, 48, 144),
             "empty48" to FirearmAmmoHudState(0, 48, 144),
-            "reload48" to FirearmAmmoHudState(7, 48, 144, reloading = true),
+            "reload48" to FirearmAmmoHudState(7, 48, 144, reloading = true, reloadProgress = .6),
             "creative" to FirearmAmmoHudState(0, 48, 0, creative = true),
             "max64" to FirearmAmmoHudState(64, 64, 2304),
             "aim48" to FirearmAmmoHudState(48, 48, 144, zoom = 1.35f),

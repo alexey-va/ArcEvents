@@ -165,7 +165,7 @@ class TttScopes internal constructor(
         val cues: List<FirearmReloadAnimation.Cue>,
     ) {
         var elapsed = 0
-        var nextCue = 0
+        var lastFrame = -1
         var task: ScheduledTask? = null
     }
     private class Scope(
@@ -201,6 +201,9 @@ class TttScopes internal constructor(
     fun zoom(playerId: UUID): Float? = active[playerId]?.frame?.zoom
     fun isAiming(playerId: UUID): Boolean = active[playerId]?.let { it.aiming && it.frame.zoom != null } == true
     fun isReloading(playerId: UUID): Boolean = active[playerId]?.reload != null
+    internal fun reloadProgress(playerId: UUID): Double? = active[playerId]?.reload?.let {
+        it.elapsed.toDouble() / it.durationTicks
+    }
     fun isPreview(playerId: UUID): Boolean = active[playerId]?.preview == true
     fun hasViewmodel(playerId: UUID): Boolean = active[playerId]?.frame?.model != null
     fun projectedZoom(playerId: UUID): Float? {
@@ -262,7 +265,9 @@ class TttScopes internal constructor(
         try {
             if (!validReload(scope, reload)) { clear(scope.playerId); return }
             if (reload.elapsed >= reload.durationTicks) { finishReloadPresentation(scope, reload); return }
-            val next = Frame(if (scope.target.nativeItemId == null) FirearmReloadAnimation.model(scope.target.firearm, reload.elapsed, reload.durationTicks) else null, null, reloading = true)
+            val frame = FirearmReloadAnimation.frame(reload.elapsed, reload.durationTicks)
+            val model = if (scope.target.nativeItemId == null) FirearmReloadAnimation.model(scope.target.firearm, frame) else null
+            val next = Frame(model, null, reloading = true)
             if (scope.frame != next) {
                 scope.frame = next
                 val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
@@ -276,11 +281,11 @@ class TttScopes internal constructor(
             if (reload.sounds && reload.elapsed == 0 && reload.durationTicks > 1) {
                 scope.player.playSound(scope.player.location, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .22f, 1.25f)
             }
-            val progress = if (reload.durationTicks == 1) 1.0 else reload.elapsed.toDouble() / (reload.durationTicks - 1)
-            while (reload.nextCue < reload.cues.size && reload.cues[reload.nextCue].progress <= progress) {
-                val cue = reload.cues[reload.nextCue++]
-                if (reload.sounds) scope.player.playSound(scope.player.location, cue.sound, SoundCategory.PLAYERS, .45f, cue.pitch)
+            // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
+            if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
+                scope.player.playSound(scope.player.location, cue.sound, SoundCategory.PLAYERS, .45f, cue.pitch)
             }
+            reload.lastFrame = frame
             var task: ScheduledTask? = null
             val accepted = schedule(1L) {
                 task?.let(scheduled::remove)

@@ -7,6 +7,7 @@ import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Sound
 import org.bukkit.attribute.Attribute
+import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.player.PlayerFishEvent
@@ -47,7 +48,8 @@ class ArcadeSession(
     private val clock: () -> Long,
     private val hud: TttHud,
     private val work: EventWork? = null,
-    private val practiceOpponentLocation: (UUID) -> Location? = { null },
+    private val practiceOpponent: (UUID) -> LivingEntity? = { null },
+    private val crownHit: (Player, UUID, Double) -> Boolean = { _, _, _ -> false },
 ) {
     val runtime = ArcadeMatchRuntime(clock)
     val current: ArcadeMatch? get() = runtime.current
@@ -60,6 +62,8 @@ class ArcadeSession(
     private var hazardVictim: UUID? = null
     private var fishing: FishingAdventure? = null
     private var zombies: ZombiesAdventure? = null
+    private var crown: CrownRound? = null
+    private var gadgets: CrownGadgets? = null
     internal var zombiesPracticeDifficulty: ZombiesDifficulty? = null
         private set
     internal var builderZombiesArea: BuilderZombiesArea? = null
@@ -158,7 +162,7 @@ class ArcadeSession(
         val match = runtime.beginCountdown()
         online().forEach { player ->
             val title = when (match.mode) {
-                EventMode.GUN_GAME -> locale.render("opening.gungame-title", player)
+                EventMode.GUN_GAME, EventMode.CROWN -> locale.render("opening.${match.mode.id}-title", player)
                 EventMode.DISASTERS -> locale.render("opening.disasters-title", player, mapOf("hazard" to hazardName(player)))
                 EventMode.FISHING -> locale.render("opening.fishing-title", player)
                 EventMode.ZOMBIES -> locale.render("zombies.wave-title", player, mapOf("wave" to locale.text(1), "total" to locale.text(zombiesRules().waves)))
@@ -196,6 +200,11 @@ class ArcadeSession(
                 MatchPhase.ACTIVE -> {
                     val roster = online()
                     val arena = requireNotNull(arenaPool.active())
+                    if (match.mode == EventMode.CROWN) {
+                        val actor = { id: UUID -> plugin.server.getPlayer(id) ?: practiceOpponent(id) }
+                        crown = CrownRound(match, locale, { settings().ui.sounds }, actor)
+                        gadgets = CrownGadgets(match.matchId, { current }, actor, packetDisplays, { settings().ui }, crownHit, clock)
+                    }
                     check(builderZombiesArea?.readyFor(arena.spawns) != false) { "The builder practice floor changed during the countdown" }
                     roster.forEachIndexed { slot, player ->
                         resetPlayer(player)
@@ -249,12 +258,17 @@ class ArcadeSession(
             }
         }
         if (match.phase == MatchPhase.ACTIVE) {
-            if (match.mode == EventMode.GUN_GAME) {
+            if (match.mode.isRespawningPvp) {
+                crown?.tick(match, now, online()) { player ->
+                    clearWeaponState(player.uniqueId)
+                    giveLoadout(player)
+                }
                 match.participants.values.filter { it.status == ParticipantStatus.DEAD && (it.respawnAtMs ?: Long.MAX_VALUE) <= now }
                     .forEach { state ->
-                        if (practiceRoster?.bots?.any { it.playerId == state.playerId } == true) runtime.respawn(state.playerId)
-                        else plugin.server.getPlayer(state.playerId)?.takeIf(Player::isOnline)?.let { player ->
-                            runtime.respawn(state.playerId)
+                        val bot = practiceRoster?.bots?.any { it.playerId == state.playerId } == true
+                        val player = if (bot) null else plugin.server.getPlayer(state.playerId)?.takeIf(Player::isOnline) ?: return@forEach
+                        if (runtime.respawn(state.playerId).phase == MatchPhase.RESOLVING) { showResult(); return }
+                        if (player != null) {
                             resetPlayer(player)
                             spawn(player)
                             giveLoadout(player)
@@ -287,7 +301,10 @@ class ArcadeSession(
         closeFishing()
         clearWeaponState(player.uniqueId)
         removeHud(player)
-        runtime.disconnect(player.uniqueId)
+        gadgets?.remove(player.uniqueId)
+        val after = runtime.disconnect(player.uniqueId)
+        crown?.syncHolder(after, online())
+        if (after.phase == MatchPhase.RESOLVING) showResult()
         if (practiceRoster?.ownerId == player.uniqueId && current?.phase in setOf(MatchPhase.ACTIVE, MatchPhase.PREPARING, MatchPhase.COUNTDOWN)) {
             runtime.cancel(MatchEndReason.ADMIN)
         }
@@ -309,6 +326,16 @@ class ArcadeSession(
         zombies?.disconnect(player, restored = true)
     }
 
+    // The host refreshes the HUD once per second. A player action can fall between that tick and the deadline.
+    fun crownFinished(): Boolean {
+        val match = current ?: return false
+        if (match.mode != EventMode.CROWN) return false
+        if (match.phase != MatchPhase.ACTIVE) return true
+        if (runtime.tick().phase != MatchPhase.RESOLVING) return false
+        showResult()
+        return true
+    }
+
     fun shouldCancelDamage(victimId: UUID, attackerId: UUID?, projectile: Boolean, projectileMatchId: UUID?): Boolean {
         val match = current ?: return false
         if (projectileMatchId != null && projectileMatchId != match.matchId) return true
@@ -318,6 +345,7 @@ class ArcadeSession(
         if (match.phase != MatchPhase.ACTIVE || victim?.status != ParticipantStatus.ALIVE) return true
         if (projectile && projectileMatchId != match.matchId) return true
         if (attackerId != null && attacker?.status != ParticipantStatus.ALIVE) return true
+        if (crownFinished()) return true
         if (match.mode == EventMode.FISHING) return attackerId != null || hazardVictim != victimId
         if (match.mode == EventMode.ZOMBIES) return attackerId != null || hazardVictim != victimId
         if (match.mode == EventMode.DISASTERS) return !match.disasterActive || (attackerId != null) || hazardVictim != victimId
@@ -328,7 +356,8 @@ class ArcadeSession(
 
     fun recordAttack(victim: UUID, attacker: UUID?, firearmId: FirearmId?) {
         val match = current ?: return
-        if (match.mode == EventMode.GUN_GAME && firearmId != null && attacker != null && isAlive(attacker) && isAlive(victim)) {
+        if ((match.mode == EventMode.CROWN || match.mode == EventMode.GUN_GAME && firearmId != null) &&
+            attacker != null && isAlive(attacker) && isAlive(victim)) {
             recentAttacks.record(match.matchId, victim, attacker, firearmId)
         }
     }
@@ -337,25 +366,28 @@ class ArcadeSession(
         val before = current ?: return
         if (before.phase != MatchPhase.ACTIVE || !isAlive(player.uniqueId)) return
         val recent = recentAttacks.consume(before.matchId, player.uniqueId)
-        val killer = killerId ?: recent?.attackerId
+        val killer = killerId ?: recent?.attackerId?.takeUnless { before.mode == EventMode.CROWN }
         val firearmId = recent?.takeIf { !knifeKill && it.attackerId == killer }?.firearmId
-        val botKnife = practiceRoster?.bots?.any { it.playerId == killer } == true && before.participants[killer]?.stage == GunGameProgression.knifeStage
-        val after = runtime.eliminate(player.uniqueId, killer, knifeKill || botKnife, firearmId)
-        if (after == before) return
+        val botKnife = before.mode == EventMode.GUN_GAME && practiceRoster?.bots?.any { it.playerId == killer } == true &&
+            before.participants[killer]?.stage == GunGameProgression.knifeStage
+        val gadget = before.mode == EventMode.CROWN && recent != null && recent.attackerId == killer && recent.firearmId == null
+        val after = runtime.eliminate(player.uniqueId, killer, knifeKill || botKnife, firearmId, crownGadget = gadget)
+        if (after.participants[player.uniqueId]?.status != ParticipantStatus.DEAD) {
+            if (after.phase == MatchPhase.RESOLVING) showResult()
+            return
+        }
         if (before.mode == EventMode.ZOMBIES) {
             zombies?.down(player)
             return
         }
+        gadgets?.remove(player.uniqueId)
         clearWeaponState(player.uniqueId)
         player.gameMode = GameMode.SPECTATOR
         player.inventory.clear()
         player.inventory.setItemInOffHand(null)
-        val seconds = if (after.mode == EventMode.GUN_GAME) after.rules.respawnSeconds else ceil((hazardAt - clock()).coerceAtLeast(0) / 1000.0).toInt()
+        val seconds = if (after.mode.isRespawningPvp) after.rules.respawnSeconds else ceil((hazardAt - clock()).coerceAtLeast(0) / 1000.0).toInt()
         if (after.mode != EventMode.FISHING) player.sendEventMessage(locale.render("arcade.eliminated", player, mapOf("seconds" to locale.text(seconds))))
-        if (killer != null && before.participants[killer]?.stage != after.participants[killer]?.stage) {
-            plugin.server.getPlayer(killer)?.let { clearWeaponState(killer); giveLoadout(it) }
-        }
-        if (after.phase == MatchPhase.RESOLVING) showResult()
+        onElimination(before, after, killer)
     }
 
     fun useKnife(attacker: Player, victim: Player): Boolean {
@@ -370,12 +402,48 @@ class ArcadeSession(
 
     internal fun eliminatePracticeFighter(victim: UUID, killer: UUID, firearm: FirearmId?) {
         val before = current ?: return
-        if (before.mode != EventMode.GUN_GAME || before.phase != MatchPhase.ACTIVE || practiceRoster?.bots?.none { it.playerId == victim } != false) return
-        val after = runtime.eliminate(victim, killer, knifeKill = firearm == null, firearmId = firearm)
-        if (before.participants[killer]?.stage != after.participants[killer]?.stage) {
-            plugin.server.getPlayer(killer)?.let { clearWeaponState(killer); giveLoadout(it) }
+        if (!before.mode.isRespawningPvp || before.phase != MatchPhase.ACTIVE || practiceRoster?.bots?.none { it.playerId == victim } != false) return
+        val after = runtime.eliminate(victim, killer, knifeKill = before.mode == EventMode.GUN_GAME && firearm == null,
+            firearmId = firearm, crownGadget = before.mode == EventMode.CROWN && firearm == null)
+        onElimination(before, after, killer)
+    }
+
+    private fun onElimination(before: ArcadeMatch, after: ArcadeMatch, killer: UUID?) {
+        val old = killer?.let(before.participants::get)
+        val scored = killer?.let(after.participants::get)
+        if (old != null && scored != null && scored.kills > old.kills) {
+            plugin.server.getPlayer(scored.playerId)?.let { player ->
+                if (old.stage != scored.stage) { clearWeaponState(scored.playerId); giveLoadout(player) }
+                if (settings().ui.sounds) player.playSound(player.location, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, .7f, 1.75f)
+            }
         }
+        crown?.syncHolder(after, online())
         if (after.phase == MatchPhase.RESOLVING) showResult()
+    }
+
+    fun useCrownGadget(player: Player, kind: EventItemKind): Boolean {
+        val match = current ?: return false
+        val held = player.inventory.itemInMainHand
+        if (match.mode != EventMode.CROWN || match.phase != MatchPhase.ACTIVE || !isAlive(player.uniqueId) ||
+            held.amount != 1 || items.kind(held) != kind || !items.belongsTo(held, match.matchId.toString())) return false
+        if (crownFinished()) return false
+        if ((participant(player.uniqueId)?.protectedUntilMs ?: 0L) > clock()) {
+            player.sendEventActionBar(locale.render("arcade.crown-protected", player))
+            return false
+        }
+        val effects = gadgets ?: return false
+        if (!effects.use(player, kind)) {
+            val hint = when {
+                effects.inUse(player.uniqueId, kind) -> "arcade.crown-busy"
+                kind == EventItemKind.CROWN_MINE -> "arcade.crown-mine-floor"
+                else -> return false
+            }
+            player.sendEventActionBar(locale.render(hint, player))
+            return false
+        }
+        player.inventory.setItemInMainHand(org.bukkit.inventory.ItemStack.empty())
+        player.inventory.heldItemSlot = 0
+        return true
     }
 
     fun sendChat(player: Player, message: Component) {
@@ -402,29 +470,40 @@ class ArcadeSession(
             player.sendEventMessage(requireNotNull(zombies).hud(player))
             return
         }
+        if (match.mode == EventMode.CROWN && match.phase == MatchPhase.ACTIVE) {
+            player.sendEventMessage(requireNotNull(crown).hud(match, player, clock(), secondsRemaining()))
+            return
+        }
         player.sendEventMessage(locale.render("arcade.status", player, mapOf(
             "mode" to modeName(player), "phase" to locale.render("phase.${match.phase.name.lowercase()}", player),
             "seconds" to locale.text(secondsRemaining()), "score" to locale.text(participant(player.uniqueId)?.let { if (match.mode == EventMode.GUN_GAME) it.kills else it.score } ?: 0),
         )))
     }
 
+    internal fun pvpFirearm(id: UUID): FirearmId? = if (current?.mode == EventMode.CROWN)
+        requireNotNull(crown).weapon else GunGameProgression.firearmAt(requireNotNull(participant(id)).stage)
+
     private fun giveLoadout(player: Player) {
         val match = requireNotNull(current)
-        val state = match.participants.getValue(player.uniqueId)
         player.inventory.clear()
         player.inventory.setItemInOffHand(null)
-        if (match.mode != EventMode.GUN_GAME) return
-        val firearm = GunGameProgression.firearmAt(state.stage)
+        if (!match.mode.isRespawningPvp) return
+        val firearm = pvpFirearm(player.uniqueId)
         if (firearm == null) player.inventory.setItem(0, items.arcadeKnife(player, match.matchId.toString()))
         else {
             player.inventory.setItem(0, firearms.firearmItem(firearm, player, match.matchId.toString()))
-            for (slot in 1..4) player.inventory.setItem(slot, firearms.ammunition(player, match.matchId.toString(), 64))
+            if (match.mode == EventMode.CROWN) {
+                player.inventory.setItem(1, items.crownGrenade(player, match.matchId.toString()))
+                player.inventory.setItem(2, items.crownMine(player, match.matchId.toString()))
+            }
+            val reserve = if (match.mode == EventMode.CROWN) 9..12 else 1..4
+            for (slot in reserve) player.inventory.setItem(slot, firearms.ammunition(player, match.matchId.toString(), 64))
         }
         player.inventory.heldItemSlot = 0
     }
 
     private fun spawn(player: Player, arena: ArenaSettings = requireNotNull(arenaPool.active()), initial: EventLocation? = null) {
-        if (current?.mode != EventMode.GUN_GAME) { teleport(player, arena.playerSpawn); return }
+        if (current?.mode?.isRespawningPvp != true) { teleport(player, arena.playerSpawn); return }
         val world = requireNotNull(plugin.server.getWorld(arena.world))
         val distributedSpawns = arena.spawns.size > 1
         fun safe(point: EventLocation): Boolean {
@@ -437,7 +516,7 @@ class ArcadeSession(
         }
         val points = if (distributedSpawns) arena.spawns else arena.lootSpawns + arena.spawns
         val humans = online().filter { it.uniqueId != player.uniqueId && isAlive(it.uniqueId) }.map(Player::getLocation)
-        val bots = practiceRoster?.bots.orEmpty().filter { isAlive(it.playerId) }.mapNotNull { practiceOpponentLocation(it.playerId) }
+        val bots = practiceRoster?.bots.orEmpty().filter { isAlive(it.playerId) }.mapNotNull { practiceOpponent(it.playerId)?.location }
         val opponents = (humans + bots).filter { it.world === world }
         val solo = distributedSpawns && humans.isEmpty() && bots.isNotEmpty()
         val chosen = points.asSequence().filter(::safe).maxByOrNull { point ->
@@ -548,6 +627,7 @@ class ArcadeSession(
         val match = current ?: return
         if (resultShown || match.phase != MatchPhase.RESOLVING) return
         resultShown = true
+        closeCrown()
         val completedWaves = zombies?.director?.completedWaves ?: 0
         closeFishing()
         closeZombies()
@@ -557,6 +637,11 @@ class ArcadeSession(
         val winners = match.winners.mapNotNull { match.participants[it]?.playerName }.sorted().joinToString(", ")
         online().forEach { player ->
             clearWeaponState(player.uniqueId)
+            if (match.mode == EventMode.CROWN) {
+                removeHud(player)
+                requireNotNull(crown).result(match, player, winners)
+                return@forEach
+            }
             val result = if (match.mode == EventMode.FISHING) locale.render(
                 if (player.uniqueId in match.winners) "fishing.result-success" else if (match.endReason == MatchEndReason.TIMEOUT) "fishing.result-timeout" else "fishing.result-defeat", player,
             ) else if (match.mode == EventMode.ZOMBIES) locale.render(
@@ -581,6 +666,8 @@ class ArcadeSession(
         val match = current ?: return
         if (match.phase !in setOf(MatchPhase.RESOLVING, MatchPhase.CANCELLED)) return
         runtime.beginRestoring()
+        closeCrown()
+        crown = null
         closeFishing()
         closeZombies()
         closePracticeCompanions()
@@ -620,6 +707,7 @@ class ArcadeSession(
                 "score" to locale.text(if (match.mode == EventMode.GUN_GAME) state.kills else state.score), "stage" to locale.text(state.stage + 1),
                 "total" to locale.text(GunGameProgression.knifeStage + 1), "round" to locale.text((match.disasterRound + 1).coerceAtMost(match.rules.disasterRounds)), "rounds" to locale.text(match.rules.disasterRounds))
             val text = if (match.phase == MatchPhase.COUNTDOWN) locale.render("arcade.countdown", player, values)
+                else if (match.mode == EventMode.CROWN) requireNotNull(crown).hud(match, player, clock(), secondsRemaining())
                 else if (match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE) zombies?.hud(player)
                 ?: locale.render("arcade.zombies-hud", player, values)
                 else if (match.mode == EventMode.FISHING && match.phase == MatchPhase.ACTIVE && !settings().ui.scoreboard) fishing?.hud()
@@ -634,8 +722,12 @@ class ArcadeSession(
                         if (match.disasterActive) match.rules.disasterSeconds else match.rules.intermissionSeconds
                     } else match.rules.roundSeconds
                 }
-                bar.name(text).progress(if (match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE)
-                    zombies?.progress() ?: 0f else (secondsRemaining().toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f))
+                bar.name(text).progress(when {
+                    match.mode == EventMode.CROWN && match.phase == MatchPhase.ACTIVE ->
+                        (match.crownHolder?.let { match.participants.getValue(it).score } ?: 0).toFloat() / CrownHunt.TARGET
+                    match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE -> zombies?.progress() ?: 0f
+                    else -> (secondsRemaining().toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+                })
                 if (match.mode == EventMode.DISASTERS && match.phase == MatchPhase.ACTIVE) bar.color(when (DisasterHazard.forRound(match.disasterRound)) {
                     DisasterHazard.METEORS -> BossBar.Color.RED
                     DisasterHazard.LIGHTNING -> BossBar.Color.BLUE
@@ -644,7 +736,7 @@ class ArcadeSession(
                 if (match.mode == EventMode.ZOMBIES) bar.color(if (zombies?.director?.phase == ZombiesPhase.WAVE) BossBar.Color.RED else BossBar.Color.YELLOW)
             } else {
                 removeHud(player)
-                if (match.phase == MatchPhase.COUNTDOWN) player.sendEventActionBar(text)
+                if (match.phase == MatchPhase.COUNTDOWN || match.mode == EventMode.CROWN) player.sendEventActionBar(text)
             }
         }
     }
@@ -679,6 +771,12 @@ class ArcadeSession(
         if (match.mode != EventMode.FISHING || match.phase != MatchPhase.ACTIVE || !isAlive(player.uniqueId)) return null
         return fishing?.takeIf { it.belongsTo(player) }
     }
+    private fun closeCrown() {
+        crown?.clearHighlight()
+        gadgets?.close()
+        gadgets = null
+    }
+
     private fun closePracticeCompanions() {
         val companions = practiceCompanions
         practiceCompanions = null

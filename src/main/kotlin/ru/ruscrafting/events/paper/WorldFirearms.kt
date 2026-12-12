@@ -102,14 +102,16 @@ class WorldFirearms(
         val state = state(held) ?: return null
         if (!eligible(player)) return null
         val spec = baseSpec(held)
+        val reloading = player.uniqueId in reloads || scopes.isReloading(player.uniqueId)
         return FirearmAmmoHudState(
             loaded = state.loaded,
             capacity = spec.magazineSize,
             reserve = reserve(player.inventory.storageContents),
             creative = player.gameMode == GameMode.CREATIVE,
-            reloading = player.uniqueId in reloads || scopes.isReloading(player.uniqueId),
+            reloading = reloading,
             zoom = scopes.projectedZoom(player.uniqueId) ?: 1f,
             burstSize = firearms.selectedBurst(held, spec),
+            reloadProgress = if (reloading) scopes.reloadProgress(player.uniqueId) else null,
         )
     }
 

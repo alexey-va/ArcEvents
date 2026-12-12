@@ -32,6 +32,19 @@ sources:
       - arcade.gungame-lore
       - arcade.gungame-guide
       - arcade.gungame-guide-name
+      - arcade.crown-title
+      - arcade.crown-name
+      - arcade.crown-lore
+      - arcade.crown-guide
+      - arcade.crown-guide-name
+      - arcade.crown-hud
+      - arcade.crown-result
+      - arcade.crown-grenade-name
+      - arcade.crown-grenade-lore
+      - arcade.crown-mine-name
+      - arcade.crown-mine-lore
+      - opening.crown-title
+      - opening.crown
       - arcade.disasters-title
       - arcade.disasters-name
       - arcade.disasters-lore
@@ -112,6 +125,12 @@ placeholders:
   action: Тест с ботами
   roster: Боты заполнят свободные роли в раунде.
   score: '8'
+  holder: 'LongPlayerName16 · 53'
+  swap: '20'
+  maximum: '12'
+  duration: '4:00'
+  respawn: '3'
+  protection: '2'
   stage: '9'
   total: '13'
   round: '4'
@@ -131,6 +150,14 @@ surfaces:
       bossbar: events:arcade.gungame-hud
       bossbar-color: yellow
       bossbar-progress: 0.5
+    - id: crown-opening
+      title: events:opening.crown-title
+      subtitle: events:opening.crown
+    - id: crown-hud
+      bossbar: events:arcade.crown-hud
+      bossbar-color: yellow
+      bossbar-progress: 0.75
+      placeholders: {score: '34', target: '60', seconds: '180'}
     - id: disasters-hud
       bossbar: events:arcade.disasters-hud
       bossbar-color: yellow
@@ -152,6 +179,10 @@ surfaces:
     - id: map-spawn-return-cancelled
       actionbar: events:match.spawn-return-cancelled
 
+  items:
+    - {id: crown-grenade, material: FIREWORK_STAR, name: events:arcade.crown-grenade-name, lore: events:arcade.crown-grenade-lore}
+    - {id: crown-mine, material: AMETHYST_CLUSTER, name: events:arcade.crown-mine-name, lore: events:arcade.crown-mine-lore}
+
   inventories:
     - id: event-catalog-player
       title: events:menu.main.title
@@ -161,6 +192,7 @@ surfaces:
       items:
         - {slot: 4, material: SPYGLASS, name: events:menu.main.ttt-name, lore: events:menu.main.ttt-lore}
         - {slot: 2, material: IRON_SWORD, name: events:arcade.gungame-name, lore: events:arcade.gungame-lore}
+        - {slot: 24, material: GOLDEN_HELMET, name: events:arcade.crown-name, lore: events:arcade.crown-lore}
         - {slot: 6, material: LIGHTNING_ROD, name: events:arcade.disasters-name, lore: events:arcade.disasters-lore}
         - {slot: 13, material: FISHING_ROD, name: events:arcade.fishing-name, lore: events:arcade.fishing-lore}
         - {slot: 15, material: ZOMBIE_HEAD, name: events:arcade.zombies-name, lore: events:arcade.zombies-lore}
@@ -304,6 +336,14 @@ surfaces:
         - {slot: 31, material: KNOWLEDGE_BOOK, name: events:arcade.gungame-guide-name, lore: events:arcade.gungame-guide}
         - *event_back
 
+    - id: crown-active
+      extends: gun-game-active
+      title: events:arcade.crown-title
+      placeholders: {queue_state: '<#7bd88f>в матче', selected_arena: Deadwood, minimum: '2', target: '60'}
+      items:
+        - {slot: 13, material: GOLDEN_HELMET, name: events:arcade.crown-name, lore: events:arcade.crown-guide}
+        - {slot: 31, material: KNOWLEDGE_BOOK, name: events:arcade.crown-guide-name, lore: events:arcade.crown-guide}
+
     - id: disasters-active
       title: events:arcade.disasters-title
       rows: 5
@@ -370,6 +410,9 @@ surfaces:
       text: events:nameplate.lines
 
   chat-blocks:
+    - id: crown-result
+      text: events:arcade.crown-result
+      placeholders: {winners: 'LongPlayerName16, AnotherPlayer123', best: '44', score: '27'}
     - id: disasters-admin-commands
       text: events:menu.event.admin-commands
       placeholders: {event: Катастрофы, mode: disasters}

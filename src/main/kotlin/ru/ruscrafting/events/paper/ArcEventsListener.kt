@@ -57,6 +57,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.server.BroadcastMessageEvent
 import org.bukkit.inventory.EquipmentSlot
 import ru.arc.core.Tasks
+import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.MatchPhase
 import java.util.UUID
 
@@ -74,6 +75,7 @@ interface ArcEventsGameplayBoundary {
     fun damageMultiplier(attackerId: UUID?): Double
     fun recordDamage(victim: Player, attacker: Player?, finalDamage: Double, lethal: Boolean)
     fun matchIdentity(): UUID? = null
+    fun currentMode(): EventMode? = null
     fun phase(): MatchPhase?
     fun isAlive(playerId: UUID): Boolean
     fun useTraitorBlade(attacker: Player, victim: Player): Boolean
@@ -241,6 +243,11 @@ class ArcEventsListener(
         service.recordDamage(victim, attacker, damage.coerceAtMost(health), lethal)
         if (lethal) {
             event.isCancelled = true
+            // Transfer the crown on the accepted hit. Even one deferred tick can decide a 60s hold.
+            if (service.currentMode() == EventMode.CROWN) {
+                service.eliminate(victim, attackerId)
+                return
+            }
             if (!pendingEliminations.add(victim.uniqueId)) return
             val matchId = service.matchIdentity()
             Tasks.scheduler.runLater(1L) {
@@ -357,6 +364,7 @@ class ArcEventsListener(
                     }
                 } else menu.open(player, EventsView.Shop)
             }
+            EventItemKind.CROWN_GRENADE, EventItemKind.CROWN_MINE,
             EventItemKind.TRAITOR_RADAR, EventItemKind.TRAITOR_SMOKE, EventItemKind.DETECTIVE_MEDKIT -> {
                 event.isCancelled = true
                 if (event.hand == EquipmentSlot.HAND && event.action in setOf(Action.RIGHT_CLICK_AIR, Action.RIGHT_CLICK_BLOCK)) {

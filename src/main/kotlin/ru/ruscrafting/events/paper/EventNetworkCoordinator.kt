@@ -1302,7 +1302,7 @@ class EventNetworkCoordinator(
                 matchId = matchId?.toString(),
                 queueSize = queueSize,
                 capacity = if (current.nodeMode == NodeMode.HOST) maxOf(
-                    current.ttt.maximumPlayers, current.arcade.gunGame.maximumPlayers, current.arcade.disasters.maximumPlayers,
+                    current.ttt.maximumPlayers, current.arcade.run { maxOf(gunGame.maximumPlayers, crown.maximumPlayers, disasters.maximumPlayers) },
                 ) else 0,
                 heartbeatAtMs = clock(),
                 arenaIds = if (current.nodeMode == NodeMode.HOST) {

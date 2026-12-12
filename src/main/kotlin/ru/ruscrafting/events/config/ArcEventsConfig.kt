@@ -264,11 +264,13 @@ data class DebugSettings(
 data class ArcadeSettings(
     val gunGame: ArcadeRules,
     val disasters: ArcadeRules,
+    val crown: ArcadeRules,
     val fishing: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 1, countdownSeconds = 3, roundSeconds = 1800),
     val zombies: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 4, countdownSeconds = 3, roundSeconds = 1800),
 ) {
     fun rules(mode: EventMode): ArcadeRules = when (mode) {
         EventMode.GUN_GAME -> gunGame
+        EventMode.CROWN -> crown
         EventMode.DISASTERS -> disasters
         EventMode.FISHING -> fishing
         EventMode.ZOMBIES -> zombies
@@ -277,7 +279,12 @@ data class ArcadeSettings(
 }
 
 class ArcEventsConfig(private val config: Config) {
-    val arcade: ArcadeSettings get() = ArcadeSettings(arcadeRules("gungame", 12), arcadeRules("disasters", 16), arcadeRules("fishing", 1), arcadeRules("zombies", 4))
+    val arcade: ArcadeSettings get() = ArcadeSettings(
+        gunGame = arcadeRules("gungame", 12), disasters = arcadeRules("disasters", 16),
+        crown = arcadeRules("crown", 12, minimum = 2, seconds = 240),
+        fishing = arcadeRules("fishing", 1, minimum = 1, seconds = 1800),
+        zombies = arcadeRules("zombies", 4, minimum = 1, seconds = 1800),
+    )
     val zombies: ru.ruscrafting.events.domain.ZombiesRules get() = ru.ruscrafting.events.domain.ZombiesRules(
         waves = config.int("arcade.zombies.waves", 10),
         intermissionSeconds = config.int("arcade.zombies.intermission-seconds", 15),
@@ -305,13 +312,13 @@ class ArcEventsConfig(private val config: Config) {
         dynamiteDamage = config.double("arcade.fishing.dynamite-damage", 45.0),
     )
 
-    private fun arcadeRules(id: String, maximum: Int): ArcadeRules {
+    private fun arcadeRules(id: String, maximum: Int, minimum: Int = 3, seconds: Int = 360): ArcadeRules {
         val path = "arcade.$id"
         return ArcadeRules(
-            minimumPlayers = config.int("$path.minimum-players", if (id in setOf("fishing", "zombies")) 1 else 3),
+            minimumPlayers = config.int("$path.minimum-players", minimum),
             maximumPlayers = config.int("$path.maximum-players", maximum),
             countdownSeconds = config.int("$path.countdown-seconds", if (id in setOf("fishing", "zombies")) 3 else 5),
-            roundSeconds = config.int("$path.round-seconds", if (id in setOf("fishing", "zombies")) 1800 else 360),
+            roundSeconds = config.int("$path.round-seconds", seconds),
             postRoundSeconds = config.int("$path.post-round-seconds", 8),
             respawnSeconds = config.int("$path.respawn-seconds", 3),
             spawnProtectionSeconds = config.int("$path.spawn-protection-seconds", 2),

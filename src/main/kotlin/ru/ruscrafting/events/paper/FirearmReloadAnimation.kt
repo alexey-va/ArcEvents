@@ -2,22 +2,31 @@ package ru.ruscrafting.events.paper
 
 import org.bukkit.Sound
 import ru.ruscrafting.events.domain.FirearmId
+import kotlin.math.roundToInt
 
 /** Visual sampling only. The reload owner remains authoritative for time, ammunition and cancellation. */
 internal object FirearmReloadAnimation {
     const val FRAME_COUNT = 40
-    val modelKeys = FirearmId.entries.flatMap { id -> (0 until FRAME_COUNT).map { model(id, it, FRAME_COUNT) } }.toSet()
+    val modelKeys = FirearmId.entries.flatMap { id -> (0 until FRAME_COUNT).map { model(id, it) } }.toSet()
 
     fun frame(elapsedTicks: Int, durationTicks: Int): Int {
         require(durationTicks > 0)
-        return if (durationTicks == 1) FRAME_COUNT - 1
-        else (elapsedTicks.coerceIn(0, durationTicks - 1).toLong() * (FRAME_COUNT - 1) / (durationTicks - 1)).toInt()
+        if (durationTicks == 1) return FRAME_COUNT - 1
+        val last = durationTicks - 1
+        val tick = elapsedTicks.coerceIn(0, last)
+        // Keep the large hand sweeps on consecutive samples. Retime the quieter middle of the pose.
+        val edge = minOf(6, last / 4)
+        if (tick <= edge) return tick
+        if (tick >= last - edge) return FRAME_COUNT - 1 - (last - tick)
+        return edge + ((tick - edge).toDouble() * (FRAME_COUNT - 1 - 2 * edge) / (last - 2 * edge)).roundToInt()
     }
 
-    fun model(id: FirearmId, elapsedTicks: Int, durationTicks: Int): String =
-        "arc:event_sights/${id.name.lowercase()}_reload_${frame(elapsedTicks, durationTicks).toString().padStart(2, '0')}"
+    fun model(id: FirearmId, frame: Int): String =
+        "arc:event_sights/${id.name.lowercase()}_reload_${frame.toString().padStart(2, '0')}"
 
-    data class Cue(val progress: Double, val sound: Sound, val pitch: Float)
+    class Cue(progress: Double, val sound: Sound, val pitch: Float) {
+        val frame = (progress * (FRAME_COUNT - 1)).roundToInt()
+    }
 
     private fun mechanical(at: Double, pitch: Float = 1f) = Cue(at, Sound.ITEM_CROSSBOW_LOADING_MIDDLE, pitch)
     private fun close(at: Double, pitch: Float = 1f) = Cue(at, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, pitch)

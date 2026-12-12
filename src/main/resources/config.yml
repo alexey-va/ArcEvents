@@ -144,6 +144,7 @@ ui:
   menu-items:
     main-ttt-spyglass: {material: SPYGLASS}
     main-gungame-iron-sword: {material: IRON_SWORD}
+    arcade-crown-golden-helmet: {material: GOLDEN_HELMET}
     main-disasters-lightning-rod: {material: LIGHTNING_ROD}
     main-fishing-fishing-rod: {material: FISHING_ROD}
     main-stats-writable-book: {material: WRITABLE_BOOK}
@@ -213,6 +214,7 @@ ui:
       elements:
         ttt: {slot: 4}
         gungame: {slot: 2}
+        crown: {slot: 24}
         disasters: {slot: 6}
         fishing: {slot: 13}
         zombies: {slot: 15}
@@ -398,6 +400,14 @@ arcade:
     post-round-seconds: 8
     respawn-seconds: 3
     protection-seconds: 2
+  crown:
+    minimum-players: 2
+    maximum-players: 12
+    countdown-seconds: 5
+    round-seconds: 240
+    post-round-seconds: 8
+    respawn-seconds: 3
+    spawn-protection-seconds: 2
   disasters:
     minimum-players: 3
     maximum-players: 16

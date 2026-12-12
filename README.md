@@ -3,9 +3,18 @@
 ArcEvents is the network event engine for RusCrafting. Its arcade modes are:
 
 - **TTT**: hidden traitors, detectives, evidence, role shops and living/spectator chat.
-- **GunGame** (`gungame`): each elimination advances through the twelve existing
-  firearms; a final knife hit wins. Players respawn after three seconds with
+- **GunGame** (`gungame`): each elimination advances through nine firearms.
+  A final knife hit wins. Players respawn after three seconds with
   two seconds of protection. The six-minute limit ranks progress, then kills.
+- **Crown Hunt** (`crown`) opens from `/events crown`. Two to twelve players
+  share a rotating loadout. The first elimination claims the crown. The holder
+  glows and earns one point per second of possession across all their turns.
+  Eliminate the holder to take it. A departure or environmental death frees it.
+  At 60 points the holder wins. After four minutes the highest positive score
+  wins, including ties. No points means a draw. Everyone receives a new shared
+  weapon every 20 seconds. Each switch or respawn also grants a comet grenade
+  and a crystal mine. Right-click either item to use it. Only one of each can
+  be active at a time. These effects are local to the match and leave terrain intact.
 - **Disasters** (`disasters`): six survival waves alternate meteors, lightning
   and low fog. Survivors earn one point per wave; everyone returns for the next
   wave. The dedicated Pirate Cove arena provides shelter and high ground.
@@ -106,10 +115,10 @@ backend and inventory according to the host's player-state policy. The last
 departure releases the public match slot.
 
 Administrators can open a mode card and select the solo test, or run
-`/arcevents admin solo <ttt|gungame|disasters|fishing|zombies|apocalypse>`.
-For the five match modes this reserves one human on the event host without
-recruiting public queue members or recording public match statistics. TTT and
-Gun Game have practice opponents, Disasters has a rival, Fishing has a fellow
+`/arcevents admin solo <ttt|gungame|crown|disasters|fishing|zombies|apocalypse>`.
+For the six match modes this reserves one human on the event host without
+recruiting public queue members or recording public match statistics. TTT,
+Gun Game and Crown Hunt have practice opponents, Disasters has a rival, Fishing has a fellow
 angler, and Zombies uses its usual waves. Apocalypse opens the shared persistent
 world with the player's normal expedition save. Private matches journal the
 human participant's host inventory under `data/practice-recovery` on either
@@ -213,7 +222,7 @@ Cancelled arrivals remain protected and retry restoration before returning home.
 Configured enabled arena bounds remain protected between rounds.
 See [the 2026-09-22 review](docs/review-20260922.md) for coverage and remaining limits.
 
-The Parkour host offers **Riot in Prison** for TTT and **Deadwood** for Gun Game.
+The Parkour host offers **Riot in Prison** for TTT and **Deadwood** for Gun Game and Crown Hunt.
 Both come from Overcast Community's map collection. The plugin ships reviewed,
 block-only adaptations with the source revision, authors and CC BY-SA 4.0 attribution.
 The four existing combat arenas remain available: Inferno, Mirage, Nuke and TTT Minecraft B5.
@@ -259,12 +268,12 @@ relays together before offering the arcade modes to a mixed-version network.
 
 - `/arcevents` — player hub.
 - `/arcevents join`, `/arcevents leave`, `/arcevents status`, `/arcevents shop`.
-- `/arcevents start [ttt|gungame|disasters]` — start the common queue as its creator.
+- `/arcevents start [ttt|gungame|crown|disasters]` — start the common queue as its creator.
 - `/arcevents team <message>` — private traitor/detective team chat in a match.
-- Use Shift+F inside an event and choose **Admin panel** to open that mode's controls. In Apocalypse, the button is in the field journal. `/arcevents admin <ttt|gungame|disasters|fishing|zombies|apocalypse>` also opens a specific panel. These controls require `arcevents.admin`.
+- Use Shift+F inside an event and choose **Admin panel** to open that mode's controls. In Apocalypse, the button is in the field journal. `/arcevents admin <ttt|gungame|crown|disasters|fishing|zombies|apocalypse>` also opens a specific panel. These controls require `arcevents.admin`.
 - In an active Apocalypse expedition, **Grant equipment** gives the administrator a pistol, ammunition or a vaccine in that expedition's inventory. **Reset shared world** previews rotation of the common world before it can be scheduled.
 - Eligible city household, office and garage containers have one 25% chance to add an unloaded Five-seveN and 24 rounds to their source loot. The bonus shares the existing once-only stock claim and does not restock previously opened containers. [Loot balance assessment](docs/economy/apocalypse-chest-supplies-20261122.json)
-- `/arcevents admin status|player|network|arenas|recovery` provides read-only diagnostics. `arena <id|auto>`, `start [ttt|gungame|disasters] [id]`, `stop`, `reload`, and `recover` operate the map pool, queue, round, config, and escrow recovery.
+- `/arcevents admin status|player|network|arenas|recovery` provides read-only diagnostics. `arena <id|auto>`, `start [ttt|gungame|crown|disasters] [id]`, `stop`, `reload`, and `recover` operate the map pool, queue, round, config, and escrow recovery.
 - `/arcevents reload` — direct `arcevents.admin` shortcut. Locale text, menu/HUD
   presentation, nameplates, loot displays, smoke, active item visuals and safe
   world-distance limits update without stopping a live round. Match rules and
@@ -280,7 +289,7 @@ relays together before offering the arcade modes to a mixed-version network.
   `ARCEVENTS_QA` prefix.
 - `/arcevents debug help|status|player|network|arenas|recovery|bodies` — lab snapshots.
 - `/arcevents debug start` reserves the real distributed queue; `bootstrap
-  [ttt|gungame|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
+  [ttt|gungame|crown|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
   `advance`, `end <innocents|traitors>`, `timer <seconds>`, and `cleanup` drive
   round lifecycle cases.
 - `/arcevents debug credit|role|health|kill|revive` changes one participant;
@@ -438,7 +447,11 @@ Returning to Survival or Adventure restores the unchanged magazine rules.
 In Creative, F may play a cosmetic reload; LMB interrupts it immediately and
 fires without spending ammunition. It does not impose a reload requirement.
 
-ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. TTT and GunGame keep their existing twelve-stage catalog. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
+ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
+
+Accepted hits briefly show a white marker, or an orange marker for a critical
+hit with a bonus. The world rocket leaves a two-colour trail and a short burst
+at impact. Cosmetic effects preserve the damage and flight rules.
 
 **Weapon controls.** Hold a gun in the main hand. LMB fires, RMB toggles aim and F reloads. Shift+F opens the settings for this item. Select **Main menu** to open the server menu while still holding the gun. Pick a number from one to the magazine capacity or select the whole magazine. Press LMB once to begin a selected burst and again to stop. Changing slots, reloading or leaving also stops the burst. Each round consumes ammunition when it fires. The HUD shows the selected length as ×N. Choosing the default restores the weapon's catalog behaviour, including a single discharge for shotguns.
 
@@ -467,11 +480,10 @@ default item model; portable vanilla fallback and explicit custom item models
 are retained. Publish these pack assets before activating 0.5.38. This change
 does not suppress the separate crossbow whack branch or camera recoil.
 
-Each firearm has its own reload sequence. Articulated native item models move
-the appropriate magazine, cylinder, barrel hinge, bolt or feed lid in both
-first-person and third-person hand contexts; 40 pose samples are resampled to
-the existing authoritative reload duration. First-person geometry and motion
-are preserved. Third-person models use the original vendor grip transforms
+The twelve animated models use 40 native poses each. The presentation follows
+the existing reload timer and preserves the entrance and return motion on short
+reloads. The ammunition display shows a ten-step progress bar, including on
+packed variants without their own frame set. Third-person models use the original vendor grip transforms
 and optics, with a native two-handed hold for observers rather than custom
 skeletal hand animation. The owner receives the same model frames in F5 while
 keeping the ordinary native arm pose.

@@ -124,7 +124,7 @@ internal class ArcEventsAdminDialog(
                 if (mode.usesSharedArenas && (selected != "auto" || service.selectableArenaIds(mode).isNotEmpty()))
                     add(link("arena") { arenas(mode) })
                 when (mode) {
-                    EventMode.TTT, EventMode.GUN_GAME, EventMode.ZOMBIES, EventMode.FISHING -> addAll(firearmControls())
+                    EventMode.TTT, EventMode.GUN_GAME, EventMode.CROWN, EventMode.ZOMBIES, EventMode.FISHING -> addAll(firearmControls())
                     EventMode.DISASTERS -> Unit
                 }
                 if (mode == EventMode.TTT && host) add(link("points") { points() })
