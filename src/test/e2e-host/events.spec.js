@@ -238,7 +238,10 @@ test('Gun Game confirms only a hit and plays positional shots beyond 30 blocks',
     assert.ok(farShot.volume > 0);
     assert.ok(Math.abs(farShot.x / 8 - player.bot.entity.position.x) <= 2, 'Distant shot stopped being positional at the muzzle');
     assert.ok(nearShot.volume > 0);
+    assert.equal(nearShot.entityId, player.bot.entity.id, 'The shot must follow its owner');
     await pause(700);
+    assert.equal(nearSounds.sounds.filter(isShot).length, 1, 'The shooter heard a duplicate positional shot');
+    assert.equal(farSounds.sounds.filter(isShot).length, 1, 'The observer heard a duplicate shot');
     assert.equal(markers.size, 0, 'A miss displayed the hit marker');
     assert.ok(!nearSounds.sounds.some(isHitCue), 'A miss sounded like a confirmed hit');
 

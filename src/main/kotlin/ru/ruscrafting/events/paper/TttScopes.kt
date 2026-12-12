@@ -279,11 +279,11 @@ class TttScopes internal constructor(
                 sendObserverEquipment(scope, held)
             }
             if (reload.sounds && reload.elapsed == 0 && reload.durationTicks > 1) {
-                scope.player.playSound(scope.player.location, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .22f, 1.25f)
+                scope.player.playSound(scope.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
             }
             // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
             if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
-                scope.player.playSound(scope.player.location, cue.sound, SoundCategory.PLAYERS, .25f, cue.pitch)
+                scope.player.playSound(scope.player, cue.sound, SoundCategory.PLAYERS, 1f, cue.pitch)
             }
             reload.lastFrame = frame
             var task: ScheduledTask? = null

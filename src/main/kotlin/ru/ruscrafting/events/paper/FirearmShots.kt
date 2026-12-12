@@ -264,12 +264,11 @@ class FirearmShots(
             } catch (failure: Exception) { fail(impact.shot, "impact", failure) }
         }
         repeat(previousSweeps) {
-            val frame = rocketSweeps.removeFirstOrNull() ?: return@repeat
-            val (shot, sweep) = frame
+            val (shot, sweep) = rocketSweeps.removeFirstOrNull() ?: return@repeat
             cosmetic(shot, "rocket-animation") {
-                if (rocketParticles < MAX_ROCKET_PARTICLES_PER_TICK && particles() && authorized(shot) &&
-                    sweep.advance(shot.shooter) { claimRocketParticles(1) }
-                ) rocketSweeps += frame
+                if (rocketParticles < MAX_ROCKET_PARTICLES_PER_TICK && particles() && authorized(shot)) {
+                    sweep.emitTrail(shot.shooter) { claimRocketParticles(1) }
+                }
             }
         }
         recoverRecoil()
@@ -584,10 +583,15 @@ class FirearmShots(
             val rapidRepeat = shot.nextReportTick > 0 && tick == shot.nextReportTick
             shot.nextReportTick = tick + 2
             val pitch = if (rapidRepeat) shot.profile.pitch * Random.nextDouble(.97, 1.03).toFloat() else shot.profile.pitch
-            // Paper broadcasts within 16 * volume. Pack clips use attenuation_distance=16;
-            // 1.21.11 clamps source gain before applying the player's volume slider.
+            // Only the shooter should carry the sound away from the muzzle. Other clients may
+            // be within earshot but too far away to track the entity.
             val volume = if (shot.eventFeedback) shot.profile.muzzle.eventSoundRange / 16f else shot.profile.volume
-            shot.world.playSound(location, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
+            shot.shooter.playSound(shot.shooter, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
+            val range = 16.0 * volume
+            for (listener in shot.world.players) {
+                if (listener == shot.shooter || listener.location.distanceSquared(location) >= range * range) continue
+                listener.playSound(location, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
+            }
         }
     }
 
@@ -628,6 +632,9 @@ class FirearmShots(
             ?: direction.clone().multiply(-1.0)
         val point = contact.clone().add(normal.clone().multiply(if (blockData != null) .075 else .025)).toLocation(shot.world)
         if (particles()) {
+            if (shot.spec.projectile == FirearmProjectile.ROCKET) {
+                RocketSweep.impact(shot.shooter, point, normal) { claimRocketParticles(1) }
+            }
             // A shallow patch of material chips stays on the exposed face, even on a grazing hit.
             if (blockData != null) shot.world.spawnParticle(Particle.BLOCK, point, 6,
                 .06 - .05 * abs(normal.x), .06 - .05 * abs(normal.y), .06 - .05 * abs(normal.z), .10, blockData)

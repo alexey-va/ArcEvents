@@ -59,9 +59,9 @@ export function observeSounds(player) {
   const { bot } = player;
   const sounds = [];
   const capture = (packet) => {
-    const { sound, volume, pitch, x, y, z } = packet;
+    const { sound, volume, pitch, x, y, z, entityId } = packet;
     const name = sound?.data?.soundName ?? bot.registry.sounds?.[sound?.soundId]?.name;
-    if (name || Number.isInteger(sound?.soundId)) sounds.push({ name: name ?? '', id: sound?.soundId, volume, pitch, x, y, z });
+    if (name || Number.isInteger(sound?.soundId)) sounds.push({ name: name ?? '', id: sound?.soundId, volume, pitch, x, y, z, entityId });
   };
   bot._client.on('sound_effect', capture);
   bot._client.on('entity_sound_effect', capture);

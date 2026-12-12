@@ -35,7 +35,6 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.GameMode
-import org.bukkit.Location
 import org.bukkit.Sound
 import org.bukkit.SoundCategory
 import org.bukkit.entity.Player
@@ -96,32 +95,30 @@ class TttScopesTest : StringSpec({
         FirearmId.entries.flatMap(FirearmReloadAnimation::cues).none { it.sound in unwanted } shouldBe true
         ScopeFixture().use { f ->
             f.real = gunPacketItem()
-            every { f.player.location } returns Location(f.player.world, 0.0, 64.0, 0.0)
-            val accents = mutableListOf<String>()
-            every { f.player.playSound(any<Location>(), any<Sound>(), SoundCategory.PLAYERS, any<Float>(), any<Float>()) } answers {
-                accents += f.models().last().takeLast(2)
+            val accents = mutableListOf<Pair<String, Float>>()
+            every { f.player.playSound(f.player, any<Sound>(), SoundCategory.PLAYERS, any<Float>(), any<Float>()) } answers {
+                accents += f.models().last().takeLast(2) to arg<Float>(3)
             }
             f.scopes.animateReload(f.player, f.target, 28, sounds = true) { true }
             f.tick(28)
-            accents shouldBe listOf("00", "10", "26", "33")
+            accents shouldBe listOf("00" to .7f, "10" to 1f, "26" to 1f, "33" to 1f)
             accents.clear()
             f.scopes.animateReload(f.player, f.target, 1, sounds = true) { true }
             f.tick(1)
-            accents shouldBe listOf("39")
+            accents shouldBe listOf("39" to 1f)
             f.pendingTimers() shouldBe 0
         }
     }
 
-    "an accepted reload plays one quiet handling cue with its first frame" {
+    "an accepted reload plays one private handling cue attached to the player on its first frame" {
         ScopeFixture().use { f ->
             f.real = gunPacketItem()
-            every { f.player.location } returns Location(f.player.world, 0.0, 64.0, 0.0)
-            every { f.player.playSound(any<Location>(), any<Sound>(), any<SoundCategory>(), any<Float>(), any<Float>()) } returns Unit
+            every { f.player.playSound(f.player, any<Sound>(), any<SoundCategory>(), any<Float>(), any<Float>()) } returns Unit
             f.scopes.animateReload(f.player, f.target, 42, sounds = true) { true }
             f.models().single() shouldBe "arc:event_sights/vss_vintorez_reload_00"
             f.tick(4)
             verify(exactly = 1) {
-                f.player.playSound(any<Location>(), Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .22f, 1.25f)
+                f.player.playSound(f.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
             }
         }
     }

@@ -339,8 +339,9 @@ runtime maps those contracts to stable custom-model-data IDs from the
 defaults remain dependency-free vanilla items.
 
 All firearms fire with LMB, RMB toggles the raised aiming pose, and F reloads.
-With the `original` sound preset, every firearm uses its recorded muzzle clip from the resource pack, positioned
-at the same muzzle as the bullet. VSS retains `arc:weapon_vss_fire`; the other
+With the `original` sound preset, every firearm uses its recorded muzzle clip from the resource pack.
+The shooter's copy follows the player in motion. Other players hear one positional
+copy at the muzzle, even beyond entity tracking range. VSS retains `arc:weapon_vss_fire`; the other
 weapons use `arc:weapon_<firearm_id>_fire` with the lowercase catalog ID.
 The first round of each burst plays its normal clip. Within that burst, the
 clip can repeat every two ticks at most. Repeats two ticks apart vary in pitch
@@ -442,7 +443,7 @@ pellet cone. A brass tracer follows each displayed path. Short warm streaks
 fade along the parts of the path the round has already crossed. A G36 round
 aimed at a target 38 blocks away takes two flight ticks. Chips appear on the
 struck face. On bare solid blocks a small impact mark stays for 12 seconds.
-Each real muzzle plays the selected recording. Minecraft 1.21.9+
+Minecraft 1.21.9+
 relative rotation packets hold the kick through the muzzle beat and return
 the full added offset on release, preserving independent mouse movement.
 Older clients omit camera recoil. Native armour and hurt immunity remain.
@@ -470,8 +471,9 @@ fires without spending ammunition. It does not impose a reload requirement.
 ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
 
 Accepted hits briefly show a white marker, or an orange marker for a critical
-hit with a bonus. The world rocket trails flame and smoke. On impact the fire
-spreads across the exposed face and fades. Damage and flight rules stay unchanged.
+hit with a bonus. The world rocket trails flame and smoke. On impact, native
+explosion particles bloom on the exposed surface alongside fire and smoke.
+The effect leaves blocks intact.
 
 **Weapon controls.** Hold a gun in the main hand. LMB fires, RMB toggles aim and F reloads. Shift+F opens the settings for this item. Select **Main menu** to open the server menu while still holding the gun. Pick a number from one to the magazine capacity or select the whole magazine. Press LMB once to begin a selected burst and again to stop. Changing slots, reloading or leaving also stops the burst. Each round consumes ammunition when it fires. The HUD shows the selected length as ×N. Choosing the default restores the weapon's catalog behaviour, including a single discharge for shotguns.
 
@@ -507,7 +509,7 @@ packed variants without their own frame set. Third-person models use the origina
 and optics, with a native two-handed hold for observers rather than custom
 skeletal hand animation. The owner receives the same model frames in F5 while
 keeping the ordinary native arm pose.
-Quiet handling and button clicks follow those beats for the reloading player.
+Handling sounds and clicks follow the reloading player and are audible only to them.
 The event or ordinary-world owner controls inventory, ammunition and reload
 acceptance. Cancelling or replacing the held
 gun invalidates its presentation, and completion restores the current item.
