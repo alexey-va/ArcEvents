@@ -25,8 +25,7 @@ internal class RocketSweep(
         val world = start.world
         val anchor = contact?.toLocation(world) ?: start
         if (!world.isChunkLoaded(anchor.blockX shr 4, anchor.blockZ shr 4)) return
-        val viewers = world.getNearbyPlayers(anchor, 64.0).toList()
-        if (viewers.isEmpty()) return
+        val viewers = viewers(anchor, shooter)
         val eye = shooter.eyeLocation.toVector()
         fun emit(at: Vector, particle: Particle, exhaust: Double = 0.0) {
             if (at.distanceSquared(eye) < .64 || !claim()) return
@@ -61,11 +60,14 @@ internal class RocketSweep(
     }
 
     companion object {
+        // The rocket can travel 100 blocks. Keep its owner in the audience beyond the local radius.
+        private fun viewers(at: Location, shooter: Player) =
+            at.world.getNearbyPlayers(at, 64.0).toMutableList().apply { if (shooter !in this) add(shooter) }
+
         fun impact(shooter: Player, point: Location, normal: Vector, claim: () -> Boolean) {
             val world = point.world
             if (!world.isChunkLoaded(point.blockX shr 4, point.blockZ shr 4)) return
-            val viewers = world.getNearbyPlayers(point, 64.0).toList()
-            if (viewers.isEmpty()) return
+            val viewers = viewers(point, shooter)
             fun emit(at: Vector, particle: Particle, speed: Double = 0.0) {
                 if (claim()) world.spawnParticle(particle, viewers, shooter, at.x, at.y, at.z,
                     1, 0.0, 0.0, 0.0, speed, null, true)

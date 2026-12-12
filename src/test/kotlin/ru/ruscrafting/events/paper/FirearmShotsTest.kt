@@ -70,13 +70,13 @@ class FirearmShotsTest : StringSpec({
     }
 
     "the packed rocket leaves its wake and detonates once on the exposed wall or ground face" {
-        for (face in listOf(BlockFace.NORTH, BlockFace.UP)) withShotFixture { f ->
+        for ((face, z) in listOf(BlockFace.NORTH to 19.0, BlockFace.UP to 14.0, BlockFace.NORTH to 80.0)) withShotFixture { f ->
             f.enableVisuals()
             every { Bukkit.createBlockData(Material.SHROOMLIGHT) } returns mockk(relaxed = true)
             every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
             val wall = mockk<Block>(relaxed = true)
             val ground = face == BlockFace.UP
-            val hit = if (ground) Vector(0.0, 61.4, 14.0) else Vector(0.0, f.eye.y, 19.0)
+            val hit = Vector(0.0, if (ground) 61.4 else f.eye.y, z)
             f.eye.direction = hit.clone().subtract(f.eye.toVector())
             f.aimHit = RayTraceResult(hit, wall, face)
             f.ray = { origin, direction, length ->
@@ -85,7 +85,9 @@ class FirearmShotsTest : StringSpec({
             }
             data class Spark(val tick: Int, val type: Particle, val at: Vector, val count: Int, val offsets: Vector, val speed: Double)
             val sparks = mutableListOf<Spark>()
-            every { f.world.getNearbyPlayers(any<Location>(), 64.0) } returns listOf(f.player)
+            every { f.world.getNearbyPlayers(any<Location>(), 64.0) } answers {
+                if (firstArg<Location>().distance(f.eye) <= 64.0) listOf(f.player) else emptyList()
+            }
             every { f.world.spawnParticle(any<Particle>(), listOf(f.player), f.player, any<Double>(), any<Double>(), any<Double>(),
                 any<Int>(), any<Double>(), any<Double>(), any<Double>(), any<Double>(), anyNullable<Any>(), true) } answers {
                 sparks += Spark(f.tick, firstArg(), Vector(arg<Double>(3), arg<Double>(4), arg<Double>(5)), arg(6),
@@ -128,8 +130,12 @@ class FirearmShotsTest : StringSpec({
                     "launch" to f.particleBirths.map { listOf(it.particle, it.at.toVector(), it.count, it.offsets, it.extra) },
                     "core" to f.frames.map { listOf(it.position.toVector(), it.transform.scale.x, it.transform.scale.z) },
                     "ticks" to f.rays.map { it.tick }, "removal" to f.removals.single())
-                val path = Path.of(output)
-                Files.writeString(if (ground) path.resolveSibling("rocket-ground.json") else path, GsonBuilder().create().toJson(export))
+                val path = when {
+                    ground -> Path.of(output).resolveSibling("rocket-ground.json")
+                    z > 64 -> Path.of(output).resolveSibling("rocket-distant.json")
+                    else -> Path.of(output)
+                }
+                Files.writeString(path, GsonBuilder().create().toJson(export))
             }
         }
     }
