@@ -42,7 +42,7 @@ class ArcEventsCommandTest : StringSpec({
         verify(exactly = 1) { service.selectableArenaIds(EventMode.DISASTERS) }
     }
 
-    "events crown opens the mode without joining and is suggested only to players" {
+    "crown and both Breach shortcuts open the chosen card without joining and are suggested only to players" {
         val player = mockk<Player>(relaxed = true) { every { hasPermission("arcevents.play") } returns true }
         val console = mockk<CommandSender>(relaxed = true) { every { hasPermission("arcevents.play") } returns true }
         val menu = mockk<ArcEventsMenu>(relaxed = true)
@@ -52,7 +52,35 @@ class ArcEventsCommandTest : StringSpec({
         scoped.onTabComplete(console, command, "events", arrayOf("Cr")) shouldBe emptyList()
         scoped.onCommand(player, command, "events", arrayOf("crown")) shouldBe true
         verify(exactly = 1) { menu.openRoot(player, EventsView.Arcade(EventMode.CROWN)) }
+        for (alias in listOf("breach", "cs")) {
+            scoped.onTabComplete(player, command, "events", arrayOf(alias.uppercase())) shouldBe listOf(alias)
+            scoped.onTabComplete(console, command, "events", arrayOf(alias)) shouldBe emptyList()
+            scoped.onCommand(player, command, "events", arrayOf(alias.uppercase())) shouldBe true
+        }
+        verify(exactly = 2) { menu.openRoot(player, EventsView.Arcade(EventMode.BREACH)) }
         verify(exactly = 0) { service.joinQueue(player, any()) }
+    }
+
+    "Breach practice is admin-only and the map completion uses the mode's own pool" {
+        val player = mockk<Player>(relaxed = true) {
+            every { hasPermission("arcevents.play") } returns true
+            every { isOnline } returns true
+        }
+        val practice = mockk<ArcEventsService> {
+            every { selectableArenaIds(EventMode.BREACH) } returns listOf("deadwood")
+            every { startSoloTest(player, EventMode.BREACH) } returns CompletableFuture.completedFuture(ReservationStartResult.STARTED)
+        }
+        val locale = mockk<ArcEventsLocale> { every { render("command.no-permission", player) } returns Component.text("denied") }
+        val scoped = ArcEventsCommand(plugin, practice, mockk(), mockk(), locale, { settings },
+            { CompletableFuture.completedFuture(Result.success(Unit)) })
+        val args = arrayOf("admin", "solo", "breach")
+        scoped.onCommand(player, command, "events", args) shouldBe true
+        verify(exactly = 0) { practice.startSoloTest(any(), any()) }
+        every { player.hasPermission("arcevents.admin") } returns true
+        scoped.onTabComplete(player, command, "events", arrayOf("admin", "start", "breach", "")) shouldBe listOf("auto", "deadwood")
+        scoped.onCommand(player, command, "events", args) shouldBe true
+        scheduler.executeImmediate()
+        verify(exactly = 1) { practice.startSoloTest(player, EventMode.BREACH) }
     }
 
     "nested staff completion is permission gated and ordinary start only offers fishing" {
@@ -66,9 +94,9 @@ class ArcEventsCommandTest : StringSpec({
         executor.onTabComplete(player, command, "arcevents", arrayOf("start", "")) shouldBe listOf("fishing")
         every { player.hasPermission("arcevents.admin") } returns true
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "solo", "")) shouldBe
-            listOf("apocalypse", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
+            listOf("apocalypse", "breach", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "menu", "")) shouldBe
-            listOf("apocalypse", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
+            listOf("apocalypse", "breach", "crown", "disasters", "fishing", "gungame", "ttt", "zombies")
         executor.onTabComplete(player, command, "arcevents", arrayOf("admin", "apoc")) shouldBe
             listOf("apocalypse", "apocalypse-reset", "apocalypse-reset-plan")
         executor.onTabComplete(player, command, "arcevents", arrayOf("start", "G")) shouldBe listOf("gungame")

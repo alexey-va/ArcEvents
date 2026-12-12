@@ -15,6 +15,19 @@ ArcEvents is the network event engine for RusCrafting. Its arcade modes are:
   weapon every 20 seconds. Each switch or respawn also grants a comet grenade
   and a crystal mine. Right-click either item to use it. Only one of each can
   be active at a time. These effects are local to the match and leave terrain intact.
+- **Breach** (`breach`) opens from `/events cs` or `/events breach`. Two to ten
+  players form Amber and Azure on Deadwood. Pick a kit with slots 1–3 during
+  the five-second countdown. Your choice carries over to the next round.
+  Each player has one life per round. Friendly fire is disabled, and chat
+  separates the teams and their spectators. Sides swap after every round.
+  The first team to win three rounds takes the match.
+
+  Attackers have 90 seconds to clear the defenders or crouch inside A or B
+  for three uninterrupted seconds. After activation, defenders have 25 seconds
+  to crouch at that beacon for four uninterrupted seconds. Defenders win by
+  disabling the beacon or by running out the initial clock. Eliminating the
+  attackers only wins before activation. Leaving the circle or releasing
+  crouch resets progress. All markers are private to the match.
 - **Disasters** (`disasters`): six survival waves alternate meteors, lightning
   and low fog. Survivors earn one point per wave; everyone returns for the next
   wave. The dedicated Pirate Cove arena provides shelter and high ground.
@@ -115,10 +128,10 @@ backend and inventory according to the host's player-state policy. The last
 departure releases the public match slot.
 
 Administrators can open a mode card and select the solo test, or run
-`/arcevents admin solo <ttt|gungame|crown|disasters|fishing|zombies|apocalypse>`.
-For the six match modes this reserves one human on the event host without
+`/arcevents admin solo <ttt|gungame|crown|breach|disasters|fishing|zombies|apocalypse>`.
+For the seven match modes this reserves one human on the event host without
 recruiting public queue members or recording public match statistics. TTT,
-Gun Game and Crown Hunt have practice opponents, Disasters has a rival, Fishing has a fellow
+Gun Game, Crown Hunt and Breach have practice opponents, Disasters has a rival, Fishing has a fellow
 angler, and Zombies uses its usual waves. Apocalypse opens the shared persistent
 world with the player's normal expedition save. Private matches journal the
 human participant's host inventory under `data/practice-recovery` on either
@@ -222,12 +235,16 @@ Cancelled arrivals remain protected and retry restoration before returning home.
 Configured enabled arena bounds remain protected between rounds.
 See [the 2026-09-22 review](docs/review-20260922.md) for coverage and remaining limits.
 
-The Parkour host offers **Riot in Prison** for TTT and **Deadwood** for Gun Game and Crown Hunt.
+The Parkour host offers **Riot in Prison** for TTT and **Deadwood** for Gun Game, Crown Hunt and Breach.
 Both come from Overcast Community's map collection. The plugin ships reviewed,
 block-only adaptations with the source revision, authors and CC BY-SA 4.0 attribution.
 The four existing combat arenas remain available: Inferno, Mirage, Nuke and TTT Minecraft B5.
 Explicit arena choices and automatic rotation use the ready maps for the selected mode.
-Older hosts without the new maps continue to use their configured pool.
+Breach requires the Deadwood v1 layout for its formations and beacon sites.
+The other combat modes can use the configured pool on older hosts.
+
+When adding a mode, update and verify all relay nodes before activating the
+host. Older readers reject a heartbeat containing an unknown mode identifier.
 
 The host leases one arena when it accepts a reservation and releases it after
 player restoration. Imported worlds require ownership markers and matching
@@ -268,12 +285,12 @@ relays together before offering the arcade modes to a mixed-version network.
 
 - `/arcevents` — player hub.
 - `/arcevents join`, `/arcevents leave`, `/arcevents status`, `/arcevents shop`.
-- `/arcevents start [ttt|gungame|crown|disasters]` — start the common queue as its creator.
+- `/arcevents start [ttt|gungame|crown|breach|disasters]` — start the common queue as its creator.
 - `/arcevents team <message>` — private traitor/detective team chat in a match.
-- Use Shift+F inside an event and choose **Admin panel** to open that mode's controls. In Apocalypse, the button is in the field journal. `/arcevents admin <ttt|gungame|crown|disasters|fishing|zombies|apocalypse>` also opens a specific panel. These controls require `arcevents.admin`.
+- Use Shift+F inside an event and choose **Admin panel** to open that mode's controls. In Apocalypse, the button is in the field journal. `/arcevents admin <ttt|gungame|crown|breach|disasters|fishing|zombies|apocalypse>` also opens a specific panel. These controls require `arcevents.admin`.
 - In an active Apocalypse expedition, **Grant equipment** gives the administrator a pistol, ammunition or a vaccine in that expedition's inventory. **Reset shared world** previews rotation of the common world before it can be scheduled.
 - Eligible city household, office and garage containers have one 25% chance to add an unloaded Five-seveN and 24 rounds to their source loot. The bonus shares the existing once-only stock claim and does not restock previously opened containers. [Loot balance assessment](docs/economy/apocalypse-chest-supplies-20261122.json)
-- `/arcevents admin status|player|network|arenas|recovery` provides read-only diagnostics. `arena <id|auto>`, `start [ttt|gungame|crown|disasters] [id]`, `stop`, `reload`, and `recover` operate the map pool, queue, round, config, and escrow recovery.
+- `/arcevents admin status|player|network|arenas|recovery` provides read-only diagnostics. `arena <id|auto>`, `start [ttt|gungame|crown|breach|disasters] [id]`, `stop`, `reload`, and `recover` operate the map pool, queue, round, config, and escrow recovery.
 - `/arcevents reload` — direct `arcevents.admin` shortcut. Locale text, menu/HUD
   presentation, nameplates, loot displays, smoke, active item visuals and safe
   world-distance limits update without stopping a live round. Match rules and
@@ -289,7 +306,7 @@ relays together before offering the arcade modes to a mixed-version network.
   `ARCEVENTS_QA` prefix.
 - `/arcevents debug help|status|player|network|arenas|recovery|bodies` — lab snapshots.
 - `/arcevents debug start` reserves the real distributed queue; `bootstrap
-  [ttt|gungame|crown|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
+  [ttt|gungame|crown|breach|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
   `advance`, `end <innocents|traitors>`, `timer <seconds>`, and `cleanup` drive
   round lifecycle cases.
 - `/arcevents debug credit|role|health|kill|revive` changes one participant;

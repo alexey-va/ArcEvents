@@ -79,6 +79,7 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             }
             mainButtons.getValue("action_arcade_gungame_name") shouldContain "›"
             mainButtons.getValue("action_arcade_crown_name") shouldContain "Охота за короной ›"
+            mainButtons.getValue("action_arcade_breach_name") shouldBe "Прорыв ›"
             mainButtons.getValue("action_arcade_disasters_name") shouldContain "›"
             mainButtons.getValue("action_arcade_fishing_name") shouldContain "›"
             PlainTextComponentSerializer.plainText().serialize(displayed.last().buttons.first().label) shouldContain "Начать одному"
@@ -106,6 +107,29 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             displayed[1].buttons.single { it.id.value == "rules_crown" }.onClick.handle(click)
             displayed.last().id shouldBe "events.rules.crown.0"
             plain.serialize(displayed.last().body.single().text) shouldContain "60 очков"
+            val breach = EventsView.Arcade(EventMode.BREACH)
+            displayed.first().buttons.single { it.id.value == "action_arcade_breach_name" }.onClick.handle(click)
+            clicks.removeLast() shouldBe (EventsView.Main to layouts.slot(EventsView.Main, "breach"))
+            displayed[1].buttons.single { it.id.value == "rules_breach" }.onClick.handle(click)
+            displayed.last().id shouldBe "events.rules.breach.0"
+            val rules = plain.serialize(displayed.last().body.single().text)
+            listOf("3 побед", "90 с", "2–10", "3 с", "25 с", "4 с").forEach { rules shouldContain it }
+            displayed.last().buttons.single { it.id.value == "next" }.onClick.handle(click)
+            displayed.last().id shouldBe "events.rules.breach.1"
+            val controls = plain.serialize(displayed.last().body.single().text)
+            listOf("5 с", "1 G36", "2 Вепрь-12", "3 M1 Garand", "FN Five-seveN").forEach { controls shouldContain it }
+            displayed.last().buttons.single { it.id.value == "previous" }.onClick.handle(click)
+            displayed.last().id shouldBe "events.rules.breach.0"
+            val join = layouts.slot(breach, "center")
+            val start = layouts.slot(breach, "right")
+            menu.openArcade(player, breach.mode, EventEntryStatus(null), false, false, Component.text("Deadwood"), join, start, {}) shouldBe true
+            displayed.last().buttons.map { it.id.value } shouldBe listOf("action_arcade_join_name", "rules_breach")
+            displayed.last().buttons.first().onClick.handle(click)
+            clicks.removeLast() shouldBe (breach to join)
+            menu.openArcade(player, breach.mode, EventEntryStatus(waiting), true, false, Component.text("Deadwood"), join, start, {}, queueSize = 2) shouldBe true
+            displayed.last().buttons.map { it.id.value } shouldBe listOf("action_arcade_start_name", "action_arcade_leave_name", "rules_breach")
+            displayed.last().buttons.first().onClick.handle(click)
+            clicks.removeLast() shouldBe (breach to start)
             val route = EventEntryStatus(reserved, busy)
             menu.openFishing(player, route, {}, checkEntry = { checks++ }) shouldBe true
             displayed.last().buttons.map { it.id.value } shouldBe listOf("action_menu_event_check_route_name", "rules_fishing")

@@ -18,6 +18,7 @@ import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.network.QueueState
 import ru.ruscrafting.events.domain.EventMode
+import ru.ruscrafting.events.domain.FirearmId
 
 internal const val MIN_DIALOG_PROTOCOL = 771 // Minecraft Java 1.21.6
 internal const val TTT_DIALOG_ID = "events.ttt"
@@ -68,6 +69,7 @@ internal enum class CatalogMode(val match: EventMode?, val skin: PanelSkin) {
     TTT(EventMode.TTT, PanelSkin.PLUM),
     GUN_GAME(EventMode.GUN_GAME, PanelSkin.COCOA),
     CROWN(EventMode.CROWN, PanelSkin.ORNATE),
+    BREACH(EventMode.BREACH, PanelSkin.NAVY),
     DISASTERS(EventMode.DISASTERS, PanelSkin.NAVY),
     FISHING(EventMode.FISHING, PanelSkin.EVERGREEN),
     ZOMBIES(EventMode.ZOMBIES, PanelSkin.ORNATE),
@@ -89,6 +91,7 @@ private val NATIVE_DESTINATIONS = mapOf(
     "menu.main.ttt-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.gungame-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.crown-name" to NativeButtonRole.ACTIVITY_DESTINATION,
+    "arcade.breach-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.disasters-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.fishing-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.zombies-name" to NativeButtonRole.ACTIVITY_DESTINATION,
@@ -116,6 +119,20 @@ private val INVENTORY_ACTION_FOOTER = Regex("^\\s*\\[\\s*▶\\s*]\\s*(?:Нажм
 
 internal fun dialogFrontendSupported(enabled: Boolean, protocolVersion: Int, view: EventsView): Boolean =
     enabled && protocolVersion >= MIN_DIALOG_PROTOCOL && view in ArcEventsMenu.nativeDialogViews
+
+/** Both the native guide and its inventory counterpart follow the actual hotbar order. */
+internal fun ArcEventsLocale.guideValues(player: Player, mode: EventMode): Map<String, Component> {
+    val rules = ruleValues(mode)
+    if (mode != EventMode.BREACH) return rules
+    fun kit(id: FirearmId) = render("weapon.kind.firearm-${id.name.lowercase()}", player)
+    val choices = BreachRound.KITS.mapIndexed { index, id ->
+        Component.text("${index + 1} ", CYAN_COLOR).append(kit(id))
+    }
+    return rules + mapOf(
+        "kits" to Component.join(JoinConfiguration.separator(Component.text("  ·  ", BODY_COLOR)), choices),
+        "secondary" to kit(BreachRound.SECONDARY),
+    )
+}
 
 @Suppress("UnstableApiUsage")
 internal class ArcEventsDialogMenu(
@@ -202,6 +219,7 @@ internal class ArcEventsDialogMenu(
             add(entry("gungame", "arcade.gungame",
                 mapOf("queue" to locale.text(state.queueSize), "minimum" to locale.text(settings().arcade.rules(EventMode.GUN_GAME).minimumPlayers))))
             add(entry("crown", "arcade.crown"))
+            add(entry("breach", "arcade.breach", locale.ruleValues(EventMode.BREACH)))
             add(entry("disasters", "arcade.disasters",
                 mapOf("queue" to locale.text(state.queueSize), "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers))))
             add(entry("fishing", "arcade.fishing"))
@@ -415,11 +433,11 @@ internal class ArcEventsDialogMenu(
     internal fun openRules(player: Player, mode: EventMode, page: Int = 0) = openRules(player, CatalogMode.of(mode), page)
 
     private fun openRules(player: Player, mode: CatalogMode, page: Int = 0) {
-        val lastPage = if (mode == CatalogMode.TTT || mode == CatalogMode.ZOMBIES) 1 else 0
+        val lastPage = if (mode == CatalogMode.TTT || mode == CatalogMode.ZOMBIES || mode == CatalogMode.BREACH) 1 else 0
         val safePage = page.coerceIn(0, lastPage)
         val name = locale.render(mode.nameKey, player)
         val model = screen(player, "dialog.rules-title", listOf(panel(player,
-            listOf("dialog.rules-${mode.id}-$safePage"), mode.match?.let(locale::ruleValues).orEmpty(), mode.skin)), buildList {
+            listOf("dialog.rules-${mode.id}-$safePage"), mode.match?.let { locale.guideValues(player, it) }.orEmpty(), mode.skin)), buildList {
             if (safePage > 0) add(PaperDialogButton(PaperDialogActionId.of("previous"),
                 nativeText(locale.render("dialog.rules-previous", player)), width = 220,
                 onClick = PaperDialogClickHandler { openRules(it.player, mode, safePage - 1) }))

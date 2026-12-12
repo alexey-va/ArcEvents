@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import ru.arc.network.BackendServerId
 import ru.arc.paper.network.BungeeConnectPayload
+import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ParticipantStatus
 import ru.ruscrafting.events.domain.TttMatch
@@ -113,6 +114,7 @@ class OperatorContractTest : StringSpec({
         dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Statistics) shouldBe true
         dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Help) shouldBe true
         dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Fishing) shouldBe true
+        dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Arcade(EventMode.BREACH)) shouldBe true
         dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Shop) shouldBe false
         dialogFrontendSupported(true, MIN_DIALOG_PROTOCOL, EventsView.Roster) shouldBe false
     }
@@ -134,7 +136,7 @@ class OperatorContractTest : StringSpec({
             "item", "kill", "revive", "discover", "dna", "call", "loot", "menu", "cleanup",
         )) shouldBe true
         ArcEventsCommand.DEBUG_ITEMS.size shouldBe 6
-        ArcEventsCommand.DEBUG_VIEWS shouldBe listOf("main", "event", "crown", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
+        ArcEventsCommand.DEBUG_VIEWS shouldBe listOf("main", "event", "crown", "breach", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
         ArcEventsCommand.validOptionalInteger(null) shouldBe true
         ArcEventsCommand.validOptionalInteger("0") shouldBe true
         ArcEventsCommand.validOptionalInteger("full") shouldBe false

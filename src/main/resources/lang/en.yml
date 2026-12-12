@@ -1,6 +1,7 @@
 prefix: '<white></white>'
 command:
   crown-help: '<#e8dfd2>   Crown Hunt <#92bed8>/events crown'
+  breach-help: '<#e8dfd2>   Breach <#92bed8>/events breach <#e8dfd2>or <#92bed8>/events cs'
   admin-mode-choice: '<prefix> <#e8dfd2>In an event, press Shift+F and choose Admin panel.<newline>  <#92bed8>/events admin <#e8dfd2>mode<newline>  <modes>'
   player-only: '<prefix> <#c42323>This command is only available to players.'
   no-permission: '<prefix> <#c42323>You do not have access to this action.'
@@ -441,6 +442,8 @@ opening:
   gungame: '<#f2f0e6>Get a kill to switch weapons'
   crown-title: '<#ffe27a>Crown Hunt'
   crown: '<#f2f0e6>Eliminate a rival to claim the crown'
+  breach-title: '<#70cfff>Breach'
+  breach: '<#f2f0e6>Pick a kit in slot <#ffbf60>1–3'
   disasters-title: '<#9fc6ff><bold><hazard>'
   fishing-title: '<#74ded2><bold>First catch'
   fishing: '<#f2f0e6>Cast between the buoys'
@@ -934,6 +937,30 @@ arcade:
   - ''
   - <#e8dfd2>Right-click to throw the <#ffb277>grenade <#e8dfd2>or place the <#c4abff>mine<#e8dfd2>.
   - <#e8dfd2>Both return on every weapon swap and respawn.
+  breach-title: '<#20252b>Breach'
+  breach-name: '<#70cfff><bold>Breach'
+  breach-lore:
+  - ''
+  - '<#e8dfd2>Fight for a beacon at one of two sites, <#ffffff>A or B<#e8dfd2>.'
+  - '<#e8dfd2>Two teams · <#ffffff><minimum>–<maximum> players <#e8dfd2>· First to <#ffbf60><target> wins'
+  breach-guide-name: '<#70cfff><bold>Breach rules'
+  breach-guide:
+  - ''
+  - '<#ffffff><selected_arena> <#e8dfd2>· <minimum>–<maximum> players · <duration>s per round'
+  - '<#e8dfd2>First to <#ffbf60><target> wins<#e8dfd2>. Switch sides every round.'
+  - '<#e8dfd2>One life per round. Friendly fire is off.'
+  - ''
+  - '<#70cfff>Attack <#e8dfd2>· Crouch at <#ffffff>A or B <#e8dfd2>for <#ffbf60><activate>s <#e8dfd2>to activate a beacon.'
+  - '<#e8dfd2>You win the round if it stays on for <#ffbf60><window>s<#e8dfd2>.'
+  - '<#e8dfd2>It stays on even if all attackers are out.'
+  - '<#70cfff>Defense <#e8dfd2>· Keep both beacons off until time runs out.'
+  - '<#e8dfd2>Crouch at the active beacon for <#ffbf60><disable>s <#e8dfd2>to disable it.'
+  - '<#e8dfd2>Before activation, you can win by taking out all rivals.'
+  - ''
+  - '<#e8dfd2>Pick a slot in the <#ffbf60><prepare>s <#e8dfd2>countdown and stay on it.'
+  - '<kits>'
+  - '<#e8dfd2>Your choice carries over. Sidearm · <secondary>'
+  - '<#e8dfd2>LMB — fire · RMB — aim · F — reload'
   crown-grenade-name: '<#ffb277><bold>Comet Grenade'
   crown-grenade-lore:
   - ''
@@ -1009,6 +1036,26 @@ arcade:
   crown-draw: '<#ffe27a>Draw. <#ffffff>Nobody scored.'
   crown-win-title: '<#ffe27a>You won'
   crown-end-title: '<#ffe27a>Round over'
+  breach-amber: '<#ffbf60>Amber'
+  breach-azure: '<#70cfff>Azure'
+  breach-attack: '<#ffffff>Attack'
+  breach-defense: '<#ffffff>Defense'
+  breach-ready: '<#e8dfd2>Pick slot <#ffffff>1–3 <#e8dfd2>before the round · <weapon>'
+  breach-hud: '<#ffffff>Round <round>  <#ffbf60><amber><#ffffff>–<#70cfff><azure>  <side>  <#e8dfd2>Alive <#ffffff><alive> vs <enemies>  <#ffdb84><site> <#ffffff><seconds>s'
+  breach-role: '<#e8dfd2>Team <team> <#e8dfd2>· <side>'
+  breach-attack-guide: '<#e8dfd2>Crouch at <#ffffff>A or B <#e8dfd2>to activate a beacon.'
+  breach-defense-guide: '<#e8dfd2>Guard <#ffffff>A and B<#e8dfd2>. Crouch at the active beacon.'
+  breach-start: '<#70cfff>Round started'
+  breach-armed: '<#ffdb84>Beacon <site> active <#ffffff>· <window>s remaining'
+  breach-activate-hint: '<#ffdb84>Beacon <site> <#ffffff>· Crouch for <activate>s to activate'
+  breach-disable-hint: '<#ffdb84>Beacon <site> <#ffffff>· Crouch for <disable>s to disable'
+  breach-activating: '<#ffdb84>Activating beacon <site> <#ffffff>· <percent>%'
+  breach-disabling: '<#ffdb84>Disabling beacon <site> <#ffffff>· <percent>%'
+  breach-out: '<#e8dfd2>You’re out. You’ll return next round.'
+  breach-win-round: '<team> <#ffffff>+1'
+  breach-win-title: '<#9bd48d>Victory'
+  breach-lose-title: '<#ff9c82>Defeat'
+  breach-result: '<newline>  <team> <#e8dfd2>won the match<newline>  <#ffbf60>Amber <amber> <#ffffff>– <#70cfff><azure> Azure<newline>'
   disasters-hud: <#9fc6ff><hazard> <#ffffff>· <round>/<rounds> · <seconds>s · <score> pts
   fishing-hud: <#74ded2>Expedition <#ffffff>· <seconds>s
   result: '<#ffb277>Winners: <#ffffff><winners>'
@@ -1044,6 +1091,7 @@ arcade:
   zombies-briefing: <#ff9c82>Survive <waves> waves.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
   gungame-briefing: <#f4c575>Each elimination advances your weapon. Finish with the knife.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
   crown-briefing: <#ffe27a>First elimination wins the crown. The holder glows.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
+  breach-briefing: '<#70cfff>Crouch at a beacon to activate or disable it.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload'
   disasters-briefing: <#9fc6ff>Meteors are falling on the wharf. <#ffffff>Step outside the ring of fire.
   fishing-briefing: <#74ded2>Follow the planks to the buoys and take out your rod.
   zombies-solo-name: <#9bd48d>Play solo
@@ -1062,6 +1110,9 @@ practice:
   crown:
     action: 'Hunt with a bot'
     roster: 'Compete against one bot for the crown.'
+  breach:
+    action: 'Play against a bot'
+    roster: 'Face one bot and switch sides every round.'
   disasters:
     action: 'Test with a rival'
     roster: 'A bot tries to survive the disasters alongside you.'
@@ -1427,6 +1478,7 @@ dialog:
   map: '<#e8dfd2>Map · <#ffffff><arena>'
   gungame-overview: '<#f4c575>Get a new weapon with each kill. Win with the knife.'
   crown-overview: '<#ffe27a>Hold the crown <#e8dfd2>to earn a point each second.<newline>First to <#ffe27a><target> points <#e8dfd2>wins · Time limit <#ffffff><duration>'
+  breach-overview: '<#70cfff>Attackers <#e8dfd2>light a beacon at <#ffffff>A or B<#e8dfd2>. <#70cfff>Defenders <#e8dfd2>disable it.<newline>First to <#ffbf60><target> wins <#e8dfd2>· <#ffffff><duration>s <#e8dfd2>per round · One life'
   disasters-overview: '<#9fc6ff>Weather <rounds> rounds at Pirate Cove. Earn a point for every round you survive.'
   zombies-overview: '<#ff9c82>Repair the barricades and fend off <waves> waves of zombies.'
   fishing-overview: '<#74ded2>Cast between the buoys. Each island has a boss.'
@@ -1492,6 +1544,31 @@ dialog:
   - <#e8dfd2>Right-click to throw the <#ffb277>grenade <#e8dfd2>or place the <#c4abff>mine<#e8dfd2>.
   - <#e8dfd2>Both return on every weapon swap and respawn.
   - <#e8dfd2>Respawn in <respawn>s · Protected for <protection>s
+  rules-breach-0:
+  - '<#ffbf60>First to <target> wins <#e8dfd2>· <#ffffff><duration>s <#e8dfd2>per round · <minimum>–<maximum> players'
+  - '<#ffbf60>Amber <#e8dfd2>and <#70cfff>Azure <#e8dfd2>switch sides every round.'
+  - '<#e8dfd2>One life per round. Friendly fire is off.'
+  - ''
+  - '<#70cfff>Attack <#e8dfd2>· Crouch at <#ffffff>A or B <#e8dfd2>for <#ffbf60><activate>s <#e8dfd2>to activate a beacon.'
+  - '<#e8dfd2>You win the round if it stays on for <#ffbf60><window>s<#e8dfd2>.'
+  - '<#e8dfd2>The beacon stays on even if all attackers are out.'
+  - ''
+  - '<#70cfff>Defense <#e8dfd2>· Keep both beacons off until time runs out.'
+  - '<#e8dfd2>Crouch at the active beacon for <#ffbf60><disable>s <#e8dfd2>to disable it.'
+  - ''
+  - '<#e8dfd2>Before activation, taking out all opponents also wins.'
+  rules-breach-1:
+  - '<#70cfff>Choose a kit <#e8dfd2>· <#ffbf60><prepare>s <#e8dfd2>countdown'
+  - ''
+  - '<#e8dfd2>Select hotbar slot <#ffffff>1–3<#e8dfd2>.'
+  - '<#e8dfd2>Keep it selected until the round starts.'
+  - '<kits>'
+  - '<#e8dfd2>Slot <#ffffff>1 <#e8dfd2>is the default. Your choice carries over.'
+  - '<#e8dfd2>Everyone also gets an <secondary><#e8dfd2> as a sidearm.'
+  - ''
+  - '<#ffffff>LMB <#e8dfd2>— fire · <#ffffff>RMB <#e8dfd2>— aim · <#ffffff>F <#e8dfd2>— reload'
+  - '<#e8dfd2>Spot teammates by their helmet and jacket color.'
+  - '<#ffffff>Shift+F <#e8dfd2>opens the mode menu.'
   rules-disasters-0:
   - <#9fc6ff>Goal
   - <#e8dfd2>Earn one point for each of the <rounds> rounds you survive.

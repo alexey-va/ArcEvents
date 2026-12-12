@@ -63,6 +63,8 @@ class ArcadeSession(
     private var fishing: FishingAdventure? = null
     private var zombies: ZombiesAdventure? = null
     private var crown: CrownRound? = null
+    private var breach: BreachRound? = null
+    private var breachFrames: ScheduledTask? = null
     private var gadgets: CrownGadgets? = null
     internal var zombiesPracticeDifficulty: ZombiesDifficulty? = null
         private set
@@ -106,7 +108,10 @@ class ArcadeSession(
             player.inventory.clear()
             player.inventory.armorContents = arrayOfNulls(4)
             player.inventory.setItemInOffHand(null)
-            teleport(player, arena.spawnFor(slot, players.size))
+            val point = if (preparing.mode == EventMode.BREACH)
+                BreachRound.spawn(requireNotNull(plugin.server.getWorld(arena.world)), preparing, player.uniqueId)
+            else arena.spawnFor(slot, players.size)
+            teleport(player, point)
             if (preservePlayerState) player.saveData()
         }
         val mutatePlayers: () -> CompletableFuture<Unit> = {
@@ -122,6 +127,10 @@ class ArcadeSession(
             }
         }
         val operation = runCatching {
+            if (mode == EventMode.BREACH) {
+                check(settings().canHostBreach)
+                BreachArena.checkLayout(arena, requireNotNull(plugin.server.getWorld(arena.world)))
+            }
             if (preservePlayerState) escrow.commitThenMutateStagesAsync(matchId, players,
                 entries.associate { UUID.fromString(it.playerId) to it.originServer }, clock(), ::stillPreparing,
             ) { mutatePlayers() }.thenApply { Unit } else mutatePlayers()
@@ -157,22 +166,86 @@ class ArcadeSession(
         runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
     } else work.onMain(action)
 
-    fun confirmRoster() {
-        if (current?.phase != MatchPhase.PREPARING) return
+    fun confirmRoster(): Boolean {
+        if (current?.phase != MatchPhase.PREPARING) return false
         val match = runtime.beginCountdown()
+        if (match.mode == EventMode.BREACH) {
+            return runCatching { startBreach(match) }.onFailure { failure ->
+                plugin.logger.log(Level.SEVERE, "ArcEvents could not open Breach ${match.matchId}", failure)
+                cancel(MatchEndReason.SHUTDOWN)
+            }.isSuccess
+        }
         online().forEach { player ->
             val title = when (match.mode) {
                 EventMode.GUN_GAME, EventMode.CROWN -> locale.render("opening.${match.mode.id}-title", player)
                 EventMode.DISASTERS -> locale.render("opening.disasters-title", player, mapOf("hazard" to hazardName(player)))
                 EventMode.FISHING -> locale.render("opening.fishing-title", player)
                 EventMode.ZOMBIES -> locale.render("zombies.wave-title", player, mapOf("wave" to locale.text(1), "total" to locale.text(zombiesRules().waves)))
-                EventMode.TTT -> error("TTT owns its role reveal")
+                EventMode.TTT, EventMode.BREACH -> error("This mode owns its introduction")
             }
             val objective = if (match.mode == EventMode.DISASTERS) "arcade.hazard-${hazardId()}-guide" else "opening.${match.mode.id}"
             player.showEventOpening(title, locale.render(objective, player))
         }
         updateHud(match)
+        return true
     }
+
+    private fun startBreach(match: ArcadeMatch) {
+        val arena = requireNotNull(arenaPool.active())
+        val world = requireNotNull(plugin.server.getWorld(arena.world))
+        val round = BreachRound(world, locale, items, firearms, BreachMarkers(packetDisplays, world))
+        breach = round
+        var config = settings()
+        var ui = config.ui
+        fun frame() {
+            val before = current ?: return
+            if (breach !== round || before.matchId != match.matchId ||
+                before.phase != MatchPhase.ACTIVE && before.phase != MatchPhase.COUNTDOWN) return
+            val viewers = online()
+            val bot = practiceRoster?.bots?.singleOrNull()?.playerId?.let { id ->
+                practiceOpponent(id)?.let { id to it }
+            }
+            val after = runtime.tick(round.holds(before, viewers, bot))
+            if (after.phase == MatchPhase.RESOLVING) {
+                showResult()
+                return
+            }
+            val latest = settings()
+            if (latest !== config) {
+                config = latest
+                ui = latest.ui
+            }
+            val changed = round.sync(after, viewers, clock(), ui) { player, point ->
+                clearWeaponState(player.uniqueId)
+                resetPlayer(player)
+                teleport(player, point)
+            }
+            if (changed) updateHud(after)
+        }
+        frame()
+        // The ordinary arcade tick is once a second. Observe an interrupted hold on the very next game tick.
+        breachFrames = Tasks.scheduler.runTimer(1L, 1L) {
+            runCatching { frame() }.onFailure { failure ->
+                plugin.logger.log(Level.SEVERE, "ArcEvents could not update Breach ${match.matchId}", failure)
+                if (breach === round) cancel(MatchEndReason.SHUTDOWN)
+            }
+        }
+    }
+
+    fun choosingKit(id: UUID): Boolean = current?.let { match ->
+        match.breach?.stage == BreachStage.READY &&
+            (match.phase == MatchPhase.PREPARING || match.phase == MatchPhase.COUNTDOWN || match.phase == MatchPhase.ACTIVE) &&
+            isParticipant(id)
+    } == true
+
+    fun interruptBreachHold(id: UUID, destination: Location?) {
+        val hold = current?.breach?.holds?.get(id) ?: return
+        if (destination == null || breach?.siteAt(destination) != hold.site) runtime.interruptBreachHold(id)
+    }
+
+    fun breachPaused(): Boolean = current?.let { match ->
+        match.breach != null && (match.breach.stage == BreachStage.READY || clock() >= (match.deadlineMs ?: 0L))
+    } == true
 
     fun participant(id: UUID): ArcadePlayer? = current?.participants?.get(id)
     fun isParticipant(id: UUID) = participant(id)?.status?.let { it != ParticipantStatus.RESTORED } == true
@@ -192,6 +265,10 @@ class ArcadeSession(
             return
         }
         if (before.phase == MatchPhase.PREPARING) return
+        if (before.mode == EventMode.BREACH) {
+            updateHud(before)
+            return
+        }
         val now = clock()
         val match = runtime.tick()
         if (match.phase == MatchPhase.RESOLVING) { showResult(); return }
@@ -346,6 +423,7 @@ class ArcadeSession(
         if (projectile && projectileMatchId != match.matchId) return true
         if (attackerId != null && attacker?.status != ParticipantStatus.ALIVE) return true
         if (crownFinished()) return true
+        if (match.mode == EventMode.BREACH) return !match.canBreachDamage(attackerId, victimId, clock())
         if (match.mode == EventMode.FISHING) return attackerId != null || hazardVictim != victimId
         if (match.mode == EventMode.ZOMBIES) return attackerId != null || hazardVictim != victimId
         if (match.mode == EventMode.DISASTERS) return !match.disasterActive || (attackerId != null) || hazardVictim != victimId
@@ -385,6 +463,11 @@ class ArcadeSession(
         player.gameMode = GameMode.SPECTATOR
         player.inventory.clear()
         player.inventory.setItemInOffHand(null)
+        if (after.mode == EventMode.BREACH) {
+            if (after.phase == MatchPhase.ACTIVE) player.sendEventMessage(locale.render("arcade.breach-out", player))
+            onElimination(before, after, killer)
+            return
+        }
         val seconds = if (after.mode.isRespawningPvp) after.rules.respawnSeconds else ceil((hazardAt - clock()).coerceAtLeast(0) / 1000.0).toInt()
         if (after.mode != EventMode.FISHING) player.sendEventMessage(locale.render("arcade.eliminated", player, mapOf("seconds" to locale.text(seconds))))
         onElimination(before, after, killer)
@@ -402,7 +485,7 @@ class ArcadeSession(
 
     internal fun eliminatePracticeFighter(victim: UUID, killer: UUID, firearm: FirearmId?) {
         val before = current ?: return
-        if (!before.mode.isRespawningPvp || before.phase != MatchPhase.ACTIVE || practiceRoster?.bots?.none { it.playerId == victim } != false) return
+        if (!before.mode.isArcadePvp || before.phase != MatchPhase.ACTIVE || practiceRoster?.bots?.none { it.playerId == victim } != false) return
         val after = runtime.eliminate(victim, killer, knifeKill = before.mode == EventMode.GUN_GAME && firearm == null,
             firearmId = firearm, crownGadget = before.mode == EventMode.CROWN && firearm == null)
         onElimination(before, after, killer)
@@ -451,7 +534,11 @@ class ArcadeSession(
         if (sender.status in setOf(ParticipantStatus.DISCONNECTED, ParticipantStatus.RESTORED)) return
         val cooperative = current?.mode == EventMode.ZOMBIES
         val living = cooperative || sender.status in setOf(ParticipantStatus.ALIVE, ParticipantStatus.RESERVED)
-        online().filter { cooperative || (participant(it.uniqueId)?.status in setOf(ParticipantStatus.ALIVE, ParticipantStatus.RESERVED)) == living }
+        val teams = current?.breach
+        online().filter {
+            (teams == null || teams.team(player.uniqueId) == teams.team(it.uniqueId)) &&
+                (cooperative || (participant(it.uniqueId)?.status in setOf(ParticipantStatus.ALIVE, ParticipantStatus.RESERVED)) == living)
+        }
             .forEach { viewer -> viewer.sendEventMessage(locale.render(if (living) "chat.match-message" else "chat.spectator-message", viewer,
                 mapOf("range" to locale.render("chat.range.global", viewer), "player" to Component.text(player.name), "message" to message))) }
     }
@@ -470,6 +557,10 @@ class ArcadeSession(
             player.sendEventMessage(requireNotNull(zombies).hud(player))
             return
         }
+        if (match.mode == EventMode.BREACH && (match.phase == MatchPhase.ACTIVE || match.phase == MatchPhase.COUNTDOWN)) {
+            player.sendEventMessage(requireNotNull(breach).hud(match, player, secondsRemaining()))
+            return
+        }
         if (match.mode == EventMode.CROWN && match.phase == MatchPhase.ACTIVE) {
             player.sendEventMessage(requireNotNull(crown).hud(match, player, clock(), secondsRemaining()))
             return
@@ -480,8 +571,11 @@ class ArcadeSession(
         )))
     }
 
-    internal fun pvpFirearm(id: UUID): FirearmId? = if (current?.mode == EventMode.CROWN)
-        requireNotNull(crown).weapon else GunGameProgression.firearmAt(requireNotNull(participant(id)).stage)
+    internal fun pvpFirearm(id: UUID): FirearmId? = when (current?.mode) {
+        EventMode.CROWN -> requireNotNull(crown).weapon
+        EventMode.BREACH -> BreachRound.KITS.first()
+        else -> GunGameProgression.firearmAt(requireNotNull(participant(id)).stage)
+    }
 
     private fun giveLoadout(player: Player) {
         val match = requireNotNull(current)
@@ -628,6 +722,8 @@ class ArcadeSession(
         if (resultShown || match.phase != MatchPhase.RESOLVING) return
         resultShown = true
         closeCrown()
+        val finishedBreach = breach
+        closeBreach()
         val completedWaves = zombies?.director?.completedWaves ?: 0
         closeFishing()
         closeZombies()
@@ -637,6 +733,11 @@ class ArcadeSession(
         val winners = match.winners.mapNotNull { match.participants[it]?.playerName }.sorted().joinToString(", ")
         online().forEach { player ->
             clearWeaponState(player.uniqueId)
+            if (finishedBreach != null) {
+                removeHud(player)
+                finishedBreach.result(match, player)
+                return@forEach
+            }
             if (match.mode == EventMode.CROWN) {
                 removeHud(player)
                 requireNotNull(crown).result(match, player, winners)
@@ -666,6 +767,7 @@ class ArcadeSession(
         val match = current ?: return
         if (match.phase !in setOf(MatchPhase.RESOLVING, MatchPhase.CANCELLED)) return
         runtime.beginRestoring()
+        closeBreach()
         closeCrown()
         crown = null
         closeFishing()
@@ -706,7 +808,8 @@ class ArcadeSession(
             val values = mapOf("mode" to modeName(player), "seconds" to locale.text(secondsRemaining()),
                 "score" to locale.text(if (match.mode == EventMode.GUN_GAME) state.kills else state.score), "stage" to locale.text(state.stage + 1),
                 "total" to locale.text(GunGameProgression.knifeStage + 1), "round" to locale.text((match.disasterRound + 1).coerceAtMost(match.rules.disasterRounds)), "rounds" to locale.text(match.rules.disasterRounds))
-            val text = if (match.phase == MatchPhase.COUNTDOWN) locale.render("arcade.countdown", player, values)
+            val text = if (match.mode == EventMode.BREACH) requireNotNull(breach).hud(match, player, secondsRemaining())
+                else if (match.phase == MatchPhase.COUNTDOWN) locale.render("arcade.countdown", player, values)
                 else if (match.mode == EventMode.CROWN) requireNotNull(crown).hud(match, player, clock(), secondsRemaining())
                 else if (match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE) zombies?.hud(player)
                 ?: locale.render("arcade.zombies-hud", player, values)
@@ -716,8 +819,9 @@ class ArcadeSession(
                 else locale.render("arcade.${match.mode.id}-hud", player, values)
             if (settings().ui.bossBar) {
                 val bar = bars.getOrPut(player.uniqueId) { BossBar.bossBar(text, 1f, if (match.mode == EventMode.FISHING) BossBar.Color.BLUE else BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS).also(player::showBossBar) }
-                val duration = when (match.phase) {
-                    MatchPhase.COUNTDOWN -> match.rules.countdownSeconds
+                val duration = when {
+                    match.breach?.stage == BreachStage.ARMED -> BreachState.ARMED_SECONDS
+                    match.phase == MatchPhase.COUNTDOWN || match.breach?.stage == BreachStage.READY -> match.rules.countdownSeconds
                     else -> if (match.mode == EventMode.DISASTERS) {
                         if (match.disasterActive) match.rules.disasterSeconds else match.rules.intermissionSeconds
                     } else match.rules.roundSeconds
@@ -728,6 +832,11 @@ class ArcadeSession(
                     match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE -> zombies?.progress() ?: 0f
                     else -> (secondsRemaining().toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
                 })
+                if (match.breach != null) bar.color(when {
+                    match.breach.stage == BreachStage.ARMED -> BossBar.Color.RED
+                    match.breach.team(player.uniqueId) == BreachTeam.AZURE -> BossBar.Color.BLUE
+                    else -> BossBar.Color.YELLOW
+                })
                 if (match.mode == EventMode.DISASTERS && match.phase == MatchPhase.ACTIVE) bar.color(when (DisasterHazard.forRound(match.disasterRound)) {
                     DisasterHazard.METEORS -> BossBar.Color.RED
                     DisasterHazard.LIGHTNING -> BossBar.Color.BLUE
@@ -736,7 +845,9 @@ class ArcadeSession(
                 if (match.mode == EventMode.ZOMBIES) bar.color(if (zombies?.director?.phase == ZombiesPhase.WAVE) BossBar.Color.RED else BossBar.Color.YELLOW)
             } else {
                 removeHud(player)
-                if (match.phase == MatchPhase.COUNTDOWN || match.mode == EventMode.CROWN) player.sendEventActionBar(text)
+                if (match.mode == EventMode.BREACH) {
+                    player.sendEventActionBar(requireNotNull(breach).hint(match, player, clock()) ?: text)
+                } else if (match.phase == MatchPhase.COUNTDOWN || match.mode == EventMode.CROWN) player.sendEventActionBar(text)
             }
         }
     }
@@ -771,6 +882,14 @@ class ArcadeSession(
         if (match.mode != EventMode.FISHING || match.phase != MatchPhase.ACTIVE || !isAlive(player.uniqueId)) return null
         return fishing?.takeIf { it.belongsTo(player) }
     }
+    private fun closeBreach() {
+        breachFrames?.cancel()
+        breachFrames = null
+        val round = breach
+        breach = null
+        round?.close()
+    }
+
     private fun closeCrown() {
         crown?.clearHighlight()
         gadgets?.close()

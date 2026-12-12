@@ -422,6 +422,24 @@ class ArcEventsConfigTest : StringSpec({
         }
     }
 
+    "Breach requires a kit countdown and at most five players per side" {
+        val root = Files.createTempDirectory("arcevents-breach-settings-")
+        try {
+            val rules = ArcEventsConfig.load(root).arcade.breach
+            rules.minimumPlayers shouldBe 2
+            rules.maximumPlayers shouldBe 10
+            rules.roundSeconds shouldBe 90
+            val config = root.resolve("config.yml")
+            val original = Files.readString(config)
+            val prefix = original.substringBefore("  breach:\n")
+            val suffix = original.removePrefix(prefix)
+            for ((from, to) in listOf("maximum-players: 10" to "maximum-players: 11", "countdown-seconds: 5" to "countdown-seconds: 0")) {
+                Files.writeString(config, prefix + suffix.replaceFirst(from, to))
+                shouldThrow<IllegalArgumentException> { ArcEventsConfig.inspect(root) }
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "nameplate config rejects unsafe renderer values" {
         val root = Files.createTempDirectory("arcevents-nameplate-")
         try {
@@ -497,6 +515,7 @@ class ArcEventsConfigTest : StringSpec({
             "zombies",
         )
         config.defaultArenaId shouldBe "inferno"
+        config.canHostBreach shouldBe true
         config.arenas.all { it.operational(config.ttt.maximumPlayers) } shouldBe true
         val classicMaps = config.arenas.filter { it.id in setOf("inferno", "mirage", "nuke", "ttt-minecraft-b5") }
         classicMaps.all { it.spawns.size == 1 && it.lootSpawns.size >= 32 && it.weaponCount == 30 } shouldBe true

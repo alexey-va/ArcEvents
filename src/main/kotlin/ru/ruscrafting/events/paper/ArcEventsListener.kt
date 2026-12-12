@@ -76,6 +76,8 @@ interface ArcEventsGameplayBoundary {
     fun recordDamage(victim: Player, attacker: Player?, finalDamage: Double, lethal: Boolean)
     fun matchIdentity(): UUID? = null
     fun currentMode(): EventMode? = null
+    fun choosingKit(playerId: UUID): Boolean = false
+    fun interruptBreachHold(playerId: UUID, destination: Location? = null) {}
     fun phase(): MatchPhase?
     fun isAlive(playerId: UUID): Boolean
     fun useTraitorBlade(attacker: Player, victim: Player): Boolean
@@ -189,8 +191,11 @@ class ArcEventsListener(
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    fun onZombiesSneak(event: PlayerToggleSneakEvent) {
-        if (!event.isSneaking) service.zombiesAdventure(event.player)?.stopRescuing(event.player.uniqueId)
+    fun onSneak(event: PlayerToggleSneakEvent) {
+        if (event.isSneaking) return
+        // Release and press can both arrive before the following objective tick.
+        service.zombiesAdventure(event.player)?.stopRescuing(event.player.uniqueId)
+            ?: service.interruptBreachHold(event.player.uniqueId)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -243,8 +248,8 @@ class ArcEventsListener(
         service.recordDamage(victim, attacker, damage.coerceAtMost(health), lethal)
         if (lethal) {
             event.isCancelled = true
-            // Transfer the crown on the accepted hit. Even one deferred tick can decide a 60s hold.
-            if (service.currentMode() == EventMode.CROWN) {
+            // Settle the hit before a timer can award a crown point or a beacon victory.
+            if (service.currentMode() == EventMode.CROWN || service.currentMode() == EventMode.BREACH) {
                 service.eliminate(victim, attackerId)
                 return
             }
@@ -602,6 +607,10 @@ class ArcEventsListener(
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onMove(event: PlayerMoveEvent) {
         if (event is PlayerTeleportEvent) return
+        if (service.choosingKit(event.player.uniqueId) && event.hasChangedPosition()) {
+            event.setTo(event.from.clone().apply { yaw = event.to.yaw; pitch = event.to.pitch })
+            return
+        }
         if (service.handleZombiesMove(event)) return
         if (event.from.x != event.to.x || event.from.y != event.to.y || event.from.z != event.to.z) {
             service.cancelMapSpawnReturn(event.player.uniqueId)
@@ -610,6 +619,16 @@ class ArcEventsListener(
         if (!service.isParticipant(event.player.uniqueId) || service.phase() !in CONTROLLED_PHASES) return
         if (!service.withinArena(event.to)) event.isCancelled = true
     }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onBreachMove(event: PlayerMoveEvent) {
+        if (service.currentMode() == EventMode.BREACH && event.hasChangedPosition()) {
+            service.interruptBreachHold(event.player.uniqueId, event.to)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onBreachTeleport(event: PlayerTeleportEvent) = onBreachMove(event)
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onTeleport(event: PlayerTeleportEvent) {
@@ -645,7 +664,8 @@ class ArcEventsListener(
     }
 
     private fun Player.bypassesEventProtection(): Boolean = hasPermission(ADMIN_BYPASS_PERMISSION) &&
-        !service.isFishingParticipant(uniqueId) && !service.isZombiesParticipant(uniqueId) && !service.isPracticeParticipant(uniqueId)
+        !service.isFishingParticipant(uniqueId) && !service.isZombiesParticipant(uniqueId) && !service.isPracticeParticipant(uniqueId) &&
+        !(service.currentMode() == EventMode.BREACH && service.isParticipant(uniqueId))
 
     companion object {
         internal const val ADMIN_BYPASS_PERMISSION = "arcevents.admin"

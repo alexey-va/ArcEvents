@@ -15,6 +15,10 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import ru.ruscrafting.events.config.ArenaSettings
 import ru.ruscrafting.events.config.EventLocation
+import ru.ruscrafting.events.domain.BreachSide
+import ru.ruscrafting.events.domain.BreachSite
+import ru.ruscrafting.events.domain.BreachStage
+import ru.ruscrafting.events.domain.BreachState
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.PracticeRoster
 import ru.ruscrafting.events.domain.QueuedPlayer
@@ -22,7 +26,7 @@ import java.util.UUID
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Physical opponents for a single private TTT or Gun Game roster. Only the tester sees them. */
+/** Physical opponents for a private practice roster. Only the tester sees them. */
 internal class PracticeFighters(
     private val plugin: Plugin,
     val roster: PracticeRoster,
@@ -30,6 +34,7 @@ internal class PracticeFighters(
     private val arena: ArenaSettings,
     private val firearms: TttFirearms,
     private val clock: () -> Long,
+    private val breach: (() -> BreachState?)? = null,
 ) : AutoCloseable {
     private class Fighter(val mob: Pillager, var nextAttack: Long, var weapon: FirearmId?, var attacker: UUID? = null,
         var investigationUntil: Long = 0)
@@ -37,6 +42,7 @@ internal class PracticeFighters(
     private val world = requireNotNull(plugin.server.getWorld(arena.world))
     private var step = 0
     private var lastMeleeAt = Long.MIN_VALUE
+    private var breachRound: Int? = null
 
     private val authoredSpawns = arena.spawns.map { Location(world, it.x, it.y, it.z, it.yaw, it.pitch) }
     private val waypoints = nearbyWaypoints(practiceOrigin()).ifEmpty { authoredSpawns }
@@ -81,19 +87,49 @@ internal class PracticeFighters(
 
     fun tick(alive: (UUID) -> Boolean, weapon: (UUID) -> FirearmId?, enemy: (UUID, UUID, UUID?) -> Boolean,
         attack: (UUID, UUID, FirearmId?) -> Unit) {
+        val breachState = breach?.invoke()
+        if (breach != null) {
+            val newRound = breachRound != null && breachRound != breachState?.round
+            breachRound = breachState?.round
+            if (breachState == null || breachState.stage == BreachStage.READY || newRound) {
+                close()
+                return
+            }
+        }
         step++
         val now = clock()
         val origin by lazy(::practiceOrigin)
         val reachable by lazy { reachablePracticeSpawnCells(origin, ::safeSpawn) }
         for ((index, bot) in roster.bots.withIndex()) {
             if (!alive(bot.playerId)) { remove(bot.playerId); continue }
+            val side = breachState?.side(bot.playerId)
+            if (breachState != null && side == null) { remove(bot.playerId); continue }
             val selected = weapon(bot.playerId)
-            val fighter = fighters[bot.playerId] ?: spawn(bot, index, selected, now, origin, reachable) ?: continue
+            val fighter = fighters[bot.playerId] ?: run {
+                val point = if (breachState == null) practiceSpawnPoint(index, origin, reachable)
+                    else BreachArena.spawn(world, side == BreachSide.ATTACK, index = 0).takeIf(::safeSpawn)
+                point?.let { spawn(bot, index, selected, now, it) }
+            } ?: continue
             if (!fighter.mob.isValid || !contains(fighter.mob.location)) {
                 remove(bot.playerId)
                 continue
             }
             if (fighter.weapon != selected) { fighter.weapon = selected; equip(fighter.mob, selected) }
+            val site = when {
+                breachState == null -> null
+                breachState.stage == BreachStage.LIVE && side == BreachSide.ATTACK -> {
+                    // The sides swap each round, so two rounds form one attack opportunity per team.
+                    if ((breachState.round - 1) / 2 % 2 == 0) BreachSite.A else BreachSite.B
+                }
+                breachState.stage == BreachStage.ARMED && side == BreachSide.DEFENSE -> breachState.site
+                else -> null
+            }
+            if (site != null) {
+                val pathfinder = fighter.mob.pathfinder
+                if (BreachArena.siteAt(fighter.mob.location) == site) pathfinder.stopPathfinding()
+                else pathfinder.moveTo(BreachArena.center(world, site), .92)
+                continue
+            }
             val targetId = (listOf(owner.uniqueId) + fighters.keys).asSequence()
                 .filter { it != bot.playerId && alive(it) && enemy(bot.playerId, it, fighter.attacker) }
                 .mapNotNull { id -> actor(id)?.takeIf { it.world === world && contains(it.location) }?.let { id to it } }
@@ -133,14 +169,7 @@ internal class PracticeFighters(
         return false
     }
 
-    private fun spawn(
-        bot: QueuedPlayer,
-        index: Int,
-        selected: FirearmId?,
-        now: Long,
-        origin: Location,
-        reachable: Set<PracticeSpawnCell>,
-    ): Fighter? {
+    private fun practiceSpawnPoint(index: Int, origin: Location, reachable: Set<PracticeSpawnCell>): Location? {
         if (reachable.isEmpty()) return null
         val occupied = fighters.values.map { it.mob.location }.filter { it.world === world } + origin
         fun available(at: Location): Boolean =
@@ -148,7 +177,10 @@ internal class PracticeFighters(
         val candidates = nearbyWaypoints(origin).filter(::available).ifEmpty { authoredSpawns.filter(::available) }
             .ifEmpty { reachable.map { it.location(world) }.filter(::available) }
         if (candidates.isEmpty()) return null
-        val point = candidates[(index * 3 + step / 2) % candidates.size]
+        return candidates[(index * 3 + step / 2) % candidates.size]
+    }
+
+    private fun spawn(bot: QueuedPlayer, index: Int, selected: FirearmId?, now: Long, point: Location): Fighter {
         val mob = world.spawn(point, Pillager::class.java) {
             it.isPersistent = false
             it.removeWhenFarAway = false
@@ -157,6 +189,7 @@ internal class PracticeFighters(
             it.isSilent = true
             it.isCollidable = false
             it.getAttribute(Attribute.MAX_HEALTH)?.baseValue = 20.0
+            if (breach != null) it.getAttribute(Attribute.FOLLOW_RANGE)?.baseValue = 64.0
             it.health = 20.0
             it.addScoreboardTag(TAG)
             it.setVisibleByDefault(false)

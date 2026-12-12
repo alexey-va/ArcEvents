@@ -601,6 +601,7 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
 
                 fixture.coordinator.hostAvailable(EventMode.TTT) shouldBe false
                 fixture.coordinator.hostAvailable(EventMode.GUN_GAME) shouldBe false
+                fixture.coordinator.hostAvailable(EventMode.BREACH) shouldBe false
                 fixture.coordinator.hostAvailable(EventMode.FISHING) shouldBe true
                 val player = fixture.addPlayer("UnavailableQueue")
                 fixture.await(fixture.coordinator.join(player)) shouldBe false
@@ -619,6 +620,8 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
                     fixture.coordinator.selectableArenaIds(EventMode.GUN_GAME) shouldBe listOf("deadwood", "inferno", "ttt-minecraft-b5")
                     fixture.coordinator.defaultArenaId(EventMode.TTT) shouldBe "riot-in-prison"
                     fixture.coordinator.defaultArenaId(EventMode.GUN_GAME) shouldBe "deadwood"
+                    fixture.coordinator.selectableArenaIds(EventMode.BREACH) shouldBe listOf("deadwood")
+                    fixture.coordinator.defaultArenaId(EventMode.BREACH) shouldBe "deadwood"
                 }
             }
             EventNetworkCoordinatorFixture(combatArenas = maps).use { fixture ->
@@ -662,9 +665,24 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
         }
     }
 
+    test("only the authored Deadwood map with usable kits can advertise Breach") {
+        failOnUnsupportedMockBukkitOperation {
+            for ((template, weapons) in listOf("" to true, "deadwood-v1" to false)) {
+                EventNetworkCoordinatorFixture(combatArenas = listOf("deadwood"), deadwoodTemplate = template,
+                    weaponsEnabled = weapons).use { fixture ->
+                    fixture.start()
+                    fixture.coordinator.defaultArenaId(EventMode.BREACH) shouldBe null
+                    fixture.coordinator.hostAvailable(EventMode.BREACH) shouldBe false
+                    fixture.heartbeat().supports(EventMode.BREACH) shouldBe false
+                    fixture.coordinator.defaultArenaId(EventMode.GUN_GAME) shouldBe "deadwood"
+                }
+            }
+        }
+    }
+
     test("host heartbeat and every mode reservation use their own player limits") {
         failOnUnsupportedMockBukkitOperation {
-            EventNetworkCoordinatorFixture().use { fixture ->
+            EventNetworkCoordinatorFixture(combatArenas = listOf("test", "deadwood")).use { fixture ->
                 fixture.start()
                 fixture.heartbeat().apply {
                     capacity shouldBe 16
@@ -673,7 +691,7 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
             }
 
             EventMode.entries.forEach { mode ->
-                EventNetworkCoordinatorFixture().use { fixture ->
+                EventNetworkCoordinatorFixture(combatArenas = listOf("test", "deadwood")).use { fixture ->
                     fixture.start()
                     val requester = if (mode == EventMode.FISHING) fixture.addPlayer("FishingOwner") else null
                     fixture.queueFourPlayers()
@@ -909,6 +927,8 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
 
 private class EventNetworkCoordinatorFixture(
     private val combatArenas: List<String> = listOf("test"),
+    deadwoodTemplate: String = "deadwood-v1",
+    weaponsEnabled: Boolean = true,
     private val relay: Boolean = false,
     private val advertisedModes: List<EventMode> = listOf(EventMode.FISHING),
     private val disposable: Boolean = false,
@@ -937,7 +957,20 @@ private class EventNetworkCoordinatorFixture(
         val configPath = dataRoot.resolve("config.yml")
         val baseConfig = if (relay) Files.readString(configPath).replace("server-id: parkour", "server-id: spawn")
             else Files.readString(configPath).replace("node-mode: RELAY", "node-mode: HOST")
-        Files.writeString(configPath, if (disposable) baseConfig.replace("mode: PRESERVE", "mode: DISPOSABLE") else baseConfig)
+        val layout = if (relay || "deadwood" !in combatArenas) "" else "\n" + """
+            arenas:
+              deadwood:
+                enabled: true
+                world: arcevents_test_deadwood
+                template: '$deadwoodTemplate'
+                lobby: '43.5,68,47.5'
+                spectator: '18.5,72,19.5'
+                minimum: '0,63,0'
+                maximum: '88,102,87'
+                spawns: ['43.5,68,47.5']
+        """.trimIndent() + "\n"
+        val configured = baseConfig.replace("weapons:\n  enabled: true", "weapons:\n  enabled: $weaponsEnabled") + layout
+        Files.writeString(configPath, if (disposable) configured.replace("mode: PRESERVE", "mode: DISPOSABLE") else configured)
         copyResource("lang/ru.yml")
         copyResource("lang/en.yml")
         settings = ArcEventsConfig.inspect(dataRoot)

@@ -212,7 +212,7 @@ class ZombiesAdventureTest : StringSpec({
             val listener = ArcEventsListener(service, mockk(), mockk())
             f.now = 2_000
             f.sneaking = false
-            listener.onZombiesSneak(PlayerToggleSneakEvent(f.player, false))
+            listener.onSneak(PlayerToggleSneakEvent(f.player, false))
             f.game.rescueHint(f.player) shouldBe null
             f.sneaking = true
             f.now = 3_000

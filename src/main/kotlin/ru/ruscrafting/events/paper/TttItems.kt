@@ -26,6 +26,7 @@ enum class EventItemKind {
     ARCADE_KNIFE,
     CROWN_GRENADE,
     CROWN_MINE,
+    BREACH_UNIFORM,
     GUIDE,
     SHOP,
     FIREARM,
@@ -143,6 +144,15 @@ class TttItems(
         Material.IRON_SWORD, EventItemKind.ARCADE_KNIFE, matchId,
         locale.render("arcade.knife-name", player), locale.lore("arcade.knife-lore", player),
     )
+
+    internal fun breachUniform(material: Material, matchId: String, team: Component, color: Color): ItemStack =
+        tagged(material, EventItemKind.BREACH_UNIFORM, matchId, team, emptyList()).also { piece ->
+            piece.editMeta(LeatherArmorMeta::class.java) {
+                it.setColor(color)
+                it.isUnbreakable = true
+                it.addItemFlags(ItemFlag.HIDE_DYE, ItemFlag.HIDE_UNBREAKABLE)
+            }
+        }
 
     fun crownGrenade(player: Player, matchId: String): ItemStack = tagged(
         Material.FIREWORK_STAR, EventItemKind.CROWN_GRENADE, matchId,

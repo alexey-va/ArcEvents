@@ -130,6 +130,26 @@ async function withPractice({ player, createPlayer }, mode, { world, participant
   }
 }
 
+test('The events cs shortcut opens both Breach guides without enrolling the player', async ({ player }) => {
+  const observed = observe(player);
+  try {
+    player.chat('/events cs');
+    const card = await nextScreen(observed, 0, 'rules_breach');
+    assert.ok(!button(card, practiceButton), 'The public card exposed admin practice');
+    const opened = observed.screens.length;
+    click(player, card, 'rules_breach');
+    const rules = await nextScreen(observed, opened, 'next');
+    assert.match(JSON.stringify(rules.body), /beacon/i);
+    const advanced = observed.screens.length;
+    click(player, rules, 'next');
+    await until(() => observed.screens.slice(advanced).some((screen) =>
+      JSON.stringify(screen.body).includes('G36') && JSON.stringify(screen.body).includes('Garand')),
+    'The Breach guide did not show the selectable kits');
+  } finally {
+    observed.stop();
+  }
+});
+
 test('Ordinary players cannot start admin practice or skip the public TTT minimum', async ({ player, createPlayer }) => {
   await ready('default');
   const admin = await createPlayer();
@@ -193,6 +213,20 @@ test('Admin solo Gun Game advances after a real shot against a moving rival and 
     player.chat('/arcevents leave');
   });
 });
+
+if (authored.deadwood) {
+  test('Admin solo Breach equips a team kit on Deadwood and restores the player without public stats', async (fixture) => {
+    await withPractice(fixture, 'breach', { ...combatArena('deadwood'), participants: 2 }, async (player) => {
+      await until(() => hasIssuedItem(player, 'five_seven') && hasIssuedItem(player, 'g36'),
+        'Breach did not switch from the kit selector to the round inventory');
+      const { bot } = player;
+      await until(() => bot.inventory.slots[5]?.name === 'leather_helmet' &&
+        bot.inventory.slots[6]?.name === 'leather_chestplate', 'The team uniform is missing');
+      await until(() => Object.values(bot.entities).some(fighter), 'The defending bot did not arrive');
+      player.chat('/arcevents leave');
+    });
+  });
+}
 
 test('Admin solo Disasters runs a real hazard round with a moving rival and skips public stats', async (fixture) => {
   await withPractice(fixture, 'disasters', { world: 'arcevents_disasters_coast', participants: 2 }, async (player) => {

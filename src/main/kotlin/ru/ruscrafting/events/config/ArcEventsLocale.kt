@@ -6,6 +6,7 @@ import org.bukkit.entity.Player
 import ru.arc.config.Config
 import ru.arc.text.ConfigLocaleCatalog
 import ru.arc.text.LocalizedMiniMessage
+import ru.ruscrafting.events.domain.BreachState
 import ru.ruscrafting.events.domain.CrownHunt
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmRarity
@@ -50,6 +51,14 @@ class ArcEventsLocale(
                 put("respawn", text(rules.respawnSeconds))
                 put("protection", text(rules.spawnProtectionSeconds))
             }
+            if (mode == EventMode.BREACH) {
+                put("target", text(BreachState.TARGET))
+                put("duration", text(rules.roundSeconds))
+                put("prepare", text(rules.countdownSeconds))
+                put("activate", text(BreachState.ACTIVATE_SECONDS))
+                put("window", text(BreachState.ARMED_SECONDS))
+                put("disable", text(BreachState.DISABLE_SECONDS))
+            }
         }
     }
 
@@ -79,7 +88,7 @@ class ArcEventsLocale(
     companion object {
         val REQUIRED_SCALARS = setOf(
             "prefix", "command.player-only", "command.no-permission", "command.help", "command.failed",
-            "command.admin-mode-choice", "command.crown-help",
+            "command.admin-mode-choice", "command.crown-help", "command.breach-help",
             "menu.admin.solo-test-name", "admin.practice-choice", "apocalypse.enter-name", "apocalypse.test-name",
             "dialog.apocalypse-overview", "dialog.apocalypse-facts", "practice.companion.angler", "practice.companion.runner",
             "fishing.card-bite", "fishing.card-release", "zombies.card-revive",
@@ -110,7 +119,7 @@ class ArcEventsLocale(
             "match.spawn-return-requested", "match.spawn-return-actionbar", "match.spawn-return-cancelled",
             "match.spawn-return-complete", "match.spawn-return-unavailable", "match.spawn-return-already",
             "opening.gungame-title", "opening.gungame", "opening.disasters-title", "opening.fishing-title", "opening.fishing",
-            "opening.crown-title", "opening.crown",
+            "opening.crown-title", "opening.crown", "opening.breach-title", "opening.breach",
             "opening.zombies", "opening.innocent", "opening.traitor", "opening.detective", "role.traitor-subtitle",
             "role.innocent-title", "role.traitor-title", "role.detective-title", "role.actionbar",
             "role.innocent-label", "role.traitor-label", "role.detective-label",
@@ -142,6 +151,12 @@ class ArcEventsLocale(
             "arcade.crown-hud", "arcade.crown-unclaimed", "arcade.crown-taken", "arcade.crown-yours", "arcade.crown-lost",
             "arcade.crown-switch", "arcade.crown-result", "arcade.crown-draw", "arcade.crown-win-title", "arcade.crown-end-title",
             "arcade.crown-grenade-name", "arcade.crown-mine-name", "arcade.crown-mine-floor", "arcade.crown-protected", "arcade.crown-busy",
+            "arcade.breach-title", "arcade.breach-name", "arcade.breach-guide-name", "arcade.breach-briefing", "dialog.breach-overview",
+            "arcade.breach-amber", "arcade.breach-azure", "arcade.breach-attack", "arcade.breach-defense",
+            "arcade.breach-ready", "arcade.breach-hud", "arcade.breach-role", "arcade.breach-attack-guide", "arcade.breach-defense-guide",
+            "arcade.breach-start", "arcade.breach-armed", "arcade.breach-activate-hint", "arcade.breach-disable-hint",
+            "arcade.breach-activating", "arcade.breach-disabling", "arcade.breach-out", "arcade.breach-win-round",
+            "arcade.breach-win-title", "arcade.breach-lose-title", "arcade.breach-result",
             "arcade.gungame-guide-name", "arcade.disasters-guide-name", "arcade.join-name", "arcade.leave-name",
             "arcade.start-name", "arcade.status-name", "arcade.unsupported-mode",
             "arcade.fishing-title", "arcade.fishing-name", "arcade.fishing-guide-name", "arcade.fishing-start-name",
@@ -219,6 +234,7 @@ class ArcEventsLocale(
             "menu.event-arenas.auto-lore", "menu.shop.credits-lore",
             "arcade.gungame-lore", "arcade.gungame-guide", "arcade.disasters-lore", "arcade.disasters-guide",
             "arcade.crown-lore", "arcade.crown-guide", "dialog.rules-crown-0",
+            "arcade.breach-lore", "arcade.breach-guide", "dialog.rules-breach-0", "dialog.rules-breach-1",
             "arcade.crown-grenade-lore", "arcade.crown-mine-lore",
             "arcade.fishing-lore", "arcade.fishing-guide", "arcade.fishing-start-lore", "arcade.fishing-unavailable-lore", "arcade.fishing-loading-lore",
             "arcade.zombies-solo-lore", "arcade.zombies-team-lore",

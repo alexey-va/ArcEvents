@@ -337,7 +337,7 @@ class ArcEventsMenu(
         val nativeDialogViews = setOf(EventsView.Main, EventsView.Help, EventsView.EventHelp, EventsView.Ttt,
             EventsView.Fishing, EventsView.Apocalypse, EventsView.Statistics, EventsView.Report,
             EventsView.Arcade(EventMode.ZOMBIES), EventsView.Arcade(EventMode.GUN_GAME),
-            EventsView.Arcade(EventMode.CROWN), EventsView.Arcade(EventMode.DISASTERS))
+            EventsView.Arcade(EventMode.CROWN), EventsView.Arcade(EventMode.BREACH), EventsView.Arcade(EventMode.DISASTERS))
 
         internal fun closeSurfaceForPresentation(
             player: Player,
@@ -362,6 +362,8 @@ class ArcEventsMenu(
             "minimum" to locale.text(settings().arcade.rules(EventMode.GUN_GAME).minimumPlayers),
         )))
         inventory.setItem(element(view, "crown"), item(Material.GOLDEN_HELMET, player, "arcade.crown-name", "arcade.crown-lore"))
+        inventory.setItem(element(view, "breach"), item(Material.BEACON, player, "arcade.breach-name", "arcade.breach-lore",
+            locale.ruleValues(EventMode.BREACH)))
         inventory.setItem(element(view, "disasters"), item(Material.LIGHTNING_ROD, player, "arcade.disasters-name", "arcade.disasters-lore", mapOf(
             "queue" to locale.text(state.queueSize),
             "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers),
@@ -380,6 +382,7 @@ class ArcEventsMenu(
             element(view, "ttt") -> open(player, EventsView.Ttt)
             element(view, "gungame") -> open(player, EventsView.Arcade(EventMode.GUN_GAME))
             element(view, "crown") -> open(player, EventsView.Arcade(EventMode.CROWN))
+            element(view, "breach") -> open(player, EventsView.Arcade(EventMode.BREACH))
             element(view, "disasters") -> open(player, EventsView.Arcade(EventMode.DISASTERS))
             element(view, "fishing") -> open(player, EventsView.Fishing)
             element(view, "zombies") -> open(player, EventsView.Arcade(EventMode.ZOMBIES))
@@ -441,7 +444,7 @@ class ArcEventsMenu(
                     return@runSync
                 }
                 if (feedback != null) player.sendEventMessage(locale.render(feedback, player))
-                val values = locale.ruleValues(mode) + mapOf(
+                val values = locale.guideValues(player, mode) + mapOf(
                     "queue" to locale.text(control?.queueSize ?: 0),
                     "mode" to locale.render("arcade.${mode.id}-name", player),
                     "selected_arena" to arena,
@@ -450,6 +453,7 @@ class ArcEventsMenu(
                 val icon = when (mode) {
                     EventMode.GUN_GAME -> Material.IRON_SWORD
                     EventMode.CROWN -> Material.GOLDEN_HELMET
+                    EventMode.BREACH -> Material.BEACON
                     else -> Material.LIGHTNING_ROD
                 }
                 inventory.setItem(element(view, "overview"), item(icon, player, "arcade.${mode.id}-name", "arcade.${mode.id}-guide", values))

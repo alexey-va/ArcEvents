@@ -771,6 +771,7 @@ class EventNetworkCoordinator(
 
     fun selectableArenaIds(mode: EventMode = EventMode.TTT): List<String> {
         val current = settings()
+        if (current.nodeMode == NodeMode.HOST && mode == EventMode.BREACH && !current.canHostBreach) return emptyList()
         val ids = if (current.nodeMode == NodeMode.HOST) readyArenaIds()
             else nodes.firstOrNull { it.serverId == current.hostServer && it.supports(mode) }?.arenaIds.orEmpty()
         return ids.filter(mode::acceptsArena)
@@ -1286,7 +1287,11 @@ class EventNetworkCoordinator(
     /** Constant-time in-memory gauge safe for runtime health sampling. */
     fun activeLeaseCount(): Int = nodePresence?.activeLeaseCount() ?: 0
 
-    private fun supportedModes(): List<String> = EventMode.entries.map(EventMode::id)
+    private fun supportedModes(): List<String> {
+        val current = settings()
+        return EventMode.entries.filter { it != EventMode.BREACH || current.nodeMode == NodeMode.RELAY || current.canHostBreach }
+            .map(EventMode::id)
+    }
 
     private fun heartbeat() {
         val current = settings()
@@ -1302,7 +1307,7 @@ class EventNetworkCoordinator(
                 matchId = matchId?.toString(),
                 queueSize = queueSize,
                 capacity = if (current.nodeMode == NodeMode.HOST) maxOf(
-                    current.ttt.maximumPlayers, current.arcade.run { maxOf(gunGame.maximumPlayers, crown.maximumPlayers, disasters.maximumPlayers) },
+                    current.ttt.maximumPlayers, current.arcade.run { maxOf(gunGame.maximumPlayers, crown.maximumPlayers, breach.maximumPlayers, disasters.maximumPlayers) },
                 ) else 0,
                 heartbeatAtMs = clock(),
                 arenaIds = if (current.nodeMode == NodeMode.HOST) {

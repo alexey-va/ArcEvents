@@ -121,7 +121,7 @@ class ArcEventsNativePreviewTest : StringSpec({
             fun save(id: String) {
                 val screen = requireNotNull(last)
                 val components = listOf(screen.title) + screen.body.map { it.text } + screen.buttons.flatMap { listOf(it.label, it.tooltip) }
-                components.map(plain::serialize).none { Regex("<(?:queue|waves|minimum|maximum|mode|minutes|rounds|availability|action|roster|arena|selected_arena|target|swap|duration|respawn|protection)>").containsMatchIn(it) } shouldBe true
+                components.map(plain::serialize).none { Regex("<(?:queue|waves|minimum|maximum|mode|minutes|rounds|availability|action|roster|arena|selected_arena|target|swap|duration|respawn|protection|activate|window|disable|prepare|kits|secondary)>").containsMatchIn(it) } shouldBe true
                 exports[id] = mapOf(
                     "title" to legacy.serialize(screen.title), "columns" to screen.columns,
                     "body" to screen.body.map { mapOf("text" to legacy.serialize(it.text), "width" to it.width) },
@@ -197,7 +197,7 @@ class ArcEventsNativePreviewTest : StringSpec({
                 last!!.buttons.any { it.id.value == "rules_fishing" } shouldBe true
                 menu.openFishing(player, EventEntryStatus(QueueState.RESERVED, ReservationStartResult.BUSY), {}); save("$language-fishing-transfer")
                 menu.openFishing(player, EventEntryStatus(null, ReservationStartResult.ARENA_UNAVAILABLE), {}); save("$language-fishing-unavailable")
-                for (mode in listOf(EventMode.ZOMBIES, EventMode.GUN_GAME, EventMode.CROWN, EventMode.DISASTERS)) {
+                for (mode in listOf(EventMode.ZOMBIES, EventMode.GUN_GAME, EventMode.CROWN, EventMode.BREACH, EventMode.DISASTERS)) {
                     menu.openArcade(player, mode, EventEntryStatus(null), false, false, primaryArena(mode), 22, 24, {}, queueSize = 1)
                     save("$language-${mode.id}")
                     last!!.buttons.any { it.id.value == "rules_${mode.id}" } shouldBe true
@@ -230,7 +230,7 @@ class ArcEventsNativePreviewTest : StringSpec({
                 menu.openReport(player, report, 1, 40, {}, {}); save("$language-results-last")
                 for (mode in EventMode.entries) {
                     menu.openRules(player, mode); save("$language-rules-${mode.id}")
-                    if (mode in setOf(EventMode.TTT, EventMode.ZOMBIES)) {
+                    if (mode in setOf(EventMode.TTT, EventMode.ZOMBIES, EventMode.BREACH)) {
                         menu.openRules(player, mode, 1); save("$language-rules-${mode.id}-controls")
                     }
                 }
@@ -248,7 +248,7 @@ class ArcEventsNativePreviewTest : StringSpec({
                     }
                     val name = when (mode) {
                         EventMode.TTT -> "Riot in Prison"
-                        EventMode.GUN_GAME, EventMode.CROWN -> "Deadwood"
+                        EventMode.GUN_GAME, EventMode.CROWN, EventMode.BREACH -> "Deadwood"
                         EventMode.DISASTERS -> "Pirate Cove"
                         EventMode.FISHING -> if (language == "ru") "Архипелаг пяти островов" else "Five Isles"
                         EventMode.ZOMBIES -> "Infection: Store"

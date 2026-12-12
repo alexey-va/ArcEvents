@@ -42,6 +42,7 @@ class ArcEventsCommand internal constructor(
 
     private fun help(sender: CommandSender) = locale.render("command.help", sender)
         .append(Component.newline()).append(locale.render("command.crown-help", sender))
+        .append(Component.newline()).append(locale.render("command.breach-help", sender))
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         val burst = args.getOrNull(0).equals("burst", true)
@@ -60,6 +61,7 @@ class ArcEventsCommand internal constructor(
             "menu" -> player(sender)?.let(menu::openRoot)
             "join" -> player(sender)?.let(service::joinQueue)
             "crown" -> player(sender)?.let { menu.openRoot(it, EventsView.Arcade(EventMode.CROWN)) }
+            "breach", "cs" -> player(sender)?.let { menu.openRoot(it, EventsView.Arcade(EventMode.BREACH)) }
             "fishing" -> player(sender)?.let { sendStartResult(it, StartMessageAudience.PLAYER, mode = EventMode.FISHING) }
             "zombies" -> player(sender)?.let { player ->
                 when {
@@ -106,7 +108,7 @@ class ArcEventsCommand internal constructor(
         val options = when (args.size) {
             1 -> buildList {
                 if (sender is Player) {
-                    addAll(listOf("menu", "join", "crown", "fishing", "zombies", "apocalypse", "leave", "spawn", "status", "shop", "roster", "report", "start", "burst"))
+                    addAll(listOf("menu", "join", "crown", "breach", "cs", "fishing", "zombies", "apocalypse", "leave", "spawn", "status", "shop", "roster", "report", "start", "burst"))
                     if (sender.hasPermission("arcevents.teamchat")) add("team")
                 }
                 add("help")
@@ -586,6 +588,7 @@ class ArcEventsCommand internal constructor(
         "event" -> EventsView.Ttt
         "gungame" -> EventsView.Arcade(EventMode.GUN_GAME)
         "crown" -> EventsView.Arcade(EventMode.CROWN)
+        "breach" -> EventsView.Arcade(EventMode.BREACH)
         "disasters" -> EventsView.Arcade(EventMode.DISASTERS)
         "fishing" -> EventsView.Arcade(EventMode.FISHING)
         "zombies" -> EventsView.Arcade(EventMode.ZOMBIES)
@@ -695,7 +698,7 @@ class ArcEventsCommand internal constructor(
             "traitor_blade", "traitor_radar", "traitor_smoke",
             "detective_scanner", "detective_medkit", "detective_armor",
         )
-        internal val DEBUG_VIEWS = listOf("main", "event", "crown", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
+        internal val DEBUG_VIEWS = listOf("main", "event", "crown", "breach", "zombies", "stats", "help", "arenas", "shop", "roster", "report")
         internal fun validOptionalInteger(raw: String?): Boolean = raw == null || raw.toIntOrNull() != null
     }
 }

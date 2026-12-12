@@ -7,6 +7,7 @@ import ru.arc.redis.RedisConnectionSettingsSnapshot
 import ru.arc.redis.RedisConfigBootstrap
 import ru.arc.redis.RedisModuleConfig
 import ru.ruscrafting.events.domain.ArcadeRules
+import ru.ruscrafting.events.domain.BreachState
 import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.FishingRules
 import ru.ruscrafting.events.domain.FishingOffer
@@ -265,12 +266,14 @@ data class ArcadeSettings(
     val gunGame: ArcadeRules,
     val disasters: ArcadeRules,
     val crown: ArcadeRules,
+    val breach: ArcadeRules,
     val fishing: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 1, countdownSeconds = 3, roundSeconds = 1800),
     val zombies: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 4, countdownSeconds = 3, roundSeconds = 1800),
 ) {
     fun rules(mode: EventMode): ArcadeRules = when (mode) {
         EventMode.GUN_GAME -> gunGame
         EventMode.CROWN -> crown
+        EventMode.BREACH -> breach
         EventMode.DISASTERS -> disasters
         EventMode.FISHING -> fishing
         EventMode.ZOMBIES -> zombies
@@ -282,6 +285,13 @@ class ArcEventsConfig(private val config: Config) {
     val arcade: ArcadeSettings get() = ArcadeSettings(
         gunGame = arcadeRules("gungame", 12), disasters = arcadeRules("disasters", 16),
         crown = arcadeRules("crown", 12, minimum = 2, seconds = 240),
+        breach = BreachState.DEFAULT_RULES.run {
+            arcadeRules("breach", maximumPlayers, minimumPlayers, roundSeconds).also {
+                require(it.maximumPlayers <= maximumPlayers && it.countdownSeconds > 0) {
+                    "Breach requires up to five spawn slots per team and time to choose a kit"
+                }
+            }
+        },
         fishing = arcadeRules("fishing", 1, minimum = 1, seconds = 1800),
         zombies = arcadeRules("zombies", 4, minimum = 1, seconds = 1800),
     )
@@ -511,6 +521,12 @@ class ArcEventsConfig(private val config: Config) {
                 scale = config.double("weapons.loot-effect.scale", 0.9),
             ),
         )
+
+    /** Calculated once per settings snapshot, before a host advertises the mode to remote queues. */
+    val canHostBreach: Boolean by lazy {
+        nodeMode == NodeMode.HOST && weapons.enabled &&
+            arenas.any { it.enabled && it.id == EventMode.BREACH.primaryArenaId && it.template == "deadwood-v1" }
+    }
 
     val arenas: List<ArenaSettings>
         get() = config.keys("arenas").sorted().map { id -> parseArena(id, "arenas.$id") }
