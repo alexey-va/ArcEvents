@@ -283,7 +283,7 @@ class TttScopes internal constructor(
             }
             // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
             if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
-                scope.player.playSound(scope.player.location, cue.sound, SoundCategory.PLAYERS, .45f, cue.pitch)
+                scope.player.playSound(scope.player.location, cue.sound, SoundCategory.PLAYERS, .25f, cue.pitch)
             }
             reload.lastFrame = frame
             var task: ScheduledTask? = null

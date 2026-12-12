@@ -69,7 +69,7 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
-    "the packed world rocket leaves a delayed two-colour wake and opens on the exposed wall face" {
+    "the packed rocket emits flame and evenly spaced smoke and burns out on the exposed wall face" {
         withShotFixture { f ->
             f.enableVisuals()
             every { Bukkit.createBlockData(Material.SHROOMLIGHT) } returns mockk(relaxed = true)
@@ -81,29 +81,41 @@ class FirearmShotsTest : StringSpec({
                 val distance = (hit.z - origin.z) / direction.z
                 if (distance in 0.0..length) RayTraceResult(hit, wall, BlockFace.NORTH) else null
             }
-            data class Spark(val tick: Int, val type: Particle, val at: Vector, val color: Int?, val fade: Int?, val size: Float?)
+            data class Spark(val tick: Int, val type: Particle, val at: Vector, val count: Int, val offsets: Vector, val speed: Double)
             val sparks = mutableListOf<Spark>()
             every { f.world.getNearbyPlayers(any<Location>(), 64.0) } returns listOf(f.player)
             every { f.world.spawnParticle(any<Particle>(), listOf(f.player), f.player, any<Double>(), any<Double>(), any<Double>(),
-                1, 0.0, 0.0, 0.0, 0.0, anyNullable<Particle.DustTransition>(), true) } answers {
-                val dust = arg<Particle.DustTransition?>(11)
-                sparks += Spark(f.tick, firstArg(), Vector(arg<Double>(3), arg<Double>(4), arg<Double>(5)),
-                    dust?.color?.asRGB(), dust?.toColor?.asRGB(), dust?.size)
+                any<Int>(), any<Double>(), any<Double>(), any<Double>(), any<Double>(), anyNullable<Any>(), true) } answers {
+                sparks += Spark(f.tick, firstArg(), Vector(arg<Double>(3), arg<Double>(4), arg<Double>(5)), arg(6),
+                    Vector(arg<Double>(7), arg<Double>(8), arg<Double>(9)), arg(10))
             }
             val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
             f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
-            f.particleBirths.count { it.particle == Particle.ELECTRIC_SPARK } shouldBe 3
+            f.particleBirths.map { it.particle }.toSet() shouldBe setOf(Particle.FLAME, Particle.SMALL_FLAME, Particle.SMOKE)
             f.until { f.scheduler.timerCount() == 0 }
             val contact = f.rays.last().tick
             f.removals.single() shouldBe contact + 2
             f.frames.last().position.toVector() shouldBe hit
             f.frames.last().transform.scale.x shouldBe .26f
-            sparks.first().tick shouldBe f.rays.first().tick + 1
-            sparks.filter { it.tick <= contact }.mapNotNull { it.color }.toSet() shouldBe setOf(0xFF8040, 0x72FFF3)
+            f.frames.last().transform.scale.z shouldBe .68f
+            (f.frames[1].transform.scale.z in 1.0f..1.6f) shouldBe true
+            f.frames.maxOf { it.transform.scale.z } shouldBe 2.8f
+            sparks.map { it.type }.toSet() shouldBe setOf(Particle.FLAME, Particle.SMALL_FLAME, Particle.SMOKE,
+                Particle.LARGE_SMOKE, Particle.WHITE_SMOKE)
+            sparks.all { it.count == 0 } shouldBe true
             sparks.all { it.at.z < hit.z && it.at.distanceSquared(f.eye.toVector()) >= .64 } shouldBe true
-            val bloom = sparks.filter { it.tick > contact && it.at.z > hit.z - 1.2 }.groupBy { it.tick }
+            val wake = sparks.filter { it.speed > 0.0 }
+            wake.map { it.tick }.distinct() shouldBe f.rays.map { it.tick + 1 }
+            wake.all { it.offsets.dot(f.rays.first().direction) < -.99 } shouldBe true
+            wake.groupBy { it.tick }.values.all { it.size <= 19 && it.any { s -> s.type == Particle.FLAME } } shouldBe true
+            val smoke = wake.filter { it.type == Particle.LARGE_SMOKE }
+            smoke.zipWithNext().forEach { (a, b) ->
+                b.at.clone().subtract(a.at).dot(f.rays.first().direction) shouldBe (.4 plusOrMinus .0001)
+            }
+            val bloom = sparks.filter { it.speed == 0.0 }.groupBy { it.tick }
             bloom.keys shouldBe (contact + 1..contact + 6).toSet()
-            bloom.getValue(contact + 1).any { it.color == 0xFFF9BD } shouldBe true
+            bloom.getValue(contact + 1).all { it.type == Particle.FLAME } shouldBe true
+            bloom.getValue(contact + 6).all { it.type == Particle.SMOKE } shouldBe true
             bloom.getValue(contact + 6).maxOf { it.at.distance(hit) } shouldBe (2.15 plusOrMinus .03)
             verify(exactly = 1) { Bukkit.createBlockData(Material.SHROOMLIGHT) }
             verify(exactly = 0) { f.world.spawnParticle(Particle.EXPLOSION, any<Location>(), 1) }
@@ -766,19 +778,47 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "rapid bursts space reports by two ticks without skipping a round or silencing the next trigger" {
+        for (interval in listOf(1, 2)) withShotFixture { f ->
+            f.soundsEnabled = true
+            val spec = TttFirearmCatalog.specs.getValue(FirearmId.RPL_20)
+            val releases = mutableListOf<Int>()
+            val reports = mutableListOf<Int>()
+            val pitches = mutableListOf<Float>()
+            every { f.world.playSound(any<Location>(), "arc:weapon_rpl_20_fire", SoundCategory.PLAYERS, 3.4f, any<Float>()) } answers {
+                reports += f.tick
+                pitches += arg<Float>(4)
+            }
+            repeat(2) {
+                val burst = FirearmBurst(4, interval, null) { releases += f.tick; true }
+                var finished = false
+                f.shots.fireBurst(f.player, spec, { false }, { true }, { false }, 1.0, burst,
+                    { finished = it }) { _, _, _ -> false } shouldBe true
+                f.until { finished }
+            }
+            releases.size shouldBe 8
+            reports shouldBe releases.chunked(4).flatMap { ticks ->
+                if (interval == 1) listOf(ticks[0], ticks[2]) else ticks
+            }
+            pitches.first() shouldBe .88f
+            pitches[pitches.size / 2] shouldBe .88f
+            pitches.all { it in 0.88f * .97f..0.88f * 1.03f } shouldBe true
+        }
+    }
+
     "event muzzle reports retain a single positional sample and an audible falloff beyond thirty blocks" {
         for ((id, range) in listOf(FirearmId.FIVE_SEVEN to 96, FirearmId.G36 to 128, FirearmId.HAND_CANNON to 144,
             FirearmId.FLINTLOCK to 112, FirearmId.VSS_VINTOREZ to 80)) withShotFixture { f ->
             f.eventFeedback = true
             f.soundsEnabled = true
-            val gun = TttFirearmCatalog.specs.getValue(id)
+            val gun = requireNotNull(firearmTriggerSpec(TttFirearmCatalog.specs.getValue(id), 1))
             val cue = FirearmSoundPreset.ORIGINAL.soundKey(id)
             val muzzle = f.eye.clone().add(firearmMuzzleOffset(id, f.eye.direction, f.eye.yaw,
                 aiming = false, leftHand = false))
             var finished = false
             f.fire(gun, afterFiring = { finished = it }) shouldBe true
             f.until { finished }
-            verify(exactly = firearmRoundPellets(gun).size) {
+            verify(exactly = 1) {
                 f.world.playSound(match<Location> { it.world === f.world && it.distanceSquared(muzzle) < 1e-8 },
                     cue, SoundCategory.PLAYERS, range / 16f, firearmFlightProfile(id).pitch)
             }
@@ -922,16 +962,16 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
-    "every firearm plays its own recorded sample once per muzzle through the players category" {
+    "every firearm starts with its own recorded sample through the players category" {
         for (spec in TttFirearmCatalog.specs.values) withShotFixture { f ->
             f.soundsEnabled = true
             var fired = false
-            f.fire(spec, afterFiring = { fired = it }) shouldBe true
+            f.fire(requireNotNull(firearmTriggerSpec(spec, 1)), afterFiring = { fired = it }) shouldBe true
             f.until { fired }
             val key = if (spec.id == FirearmId.VSS_VINTOREZ) "arc:weapon_vss_fire"
                 else "arc:weapon_${spec.id.name.lowercase()}_fire"
             val profile = firearmFlightProfile(spec.id)
-            verify(exactly = firearmRoundPellets(spec).size) {
+            verify(exactly = 1) {
                 f.world.playSound(any<Location>(), key, SoundCategory.PLAYERS, profile.volume, profile.pitch)
             }
             verify(exactly = 0) {
@@ -941,14 +981,14 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
-    "audition presets share their clip across guns and preserve muzzle position volume pitch and round count" {
+    "audition presets share their clip and preserve position and volume on audible rounds" {
         for ((preset, key) in listOf(
             FirearmSoundPreset.SHARP to "arc:weapon_preset_sharp_fire",
             FirearmSoundPreset.HEAVY to "arc:weapon_preset_heavy_fire",
             FirearmSoundPreset.ECHO to "arc:weapon_preset_echo_fire",
         )) {
             FirearmId.entries.forEach { preset.soundKey(it) shouldBe key }
-            for (id in listOf(FirearmId.VSS_VINTOREZ, FirearmId.G36, FirearmId.DOUBLE_BARREL)) withShotFixture { f ->
+            for (id in listOf(FirearmId.VSS_VINTOREZ, FirearmId.AEK_971, FirearmId.DOUBLE_BARREL)) withShotFixture { f ->
                 f.enableVisuals()
                 f.soundsEnabled = true
                 f.preset = preset
@@ -961,10 +1001,12 @@ class FirearmShotsTest : StringSpec({
                 f.fire(spec, afterFiring = { fired = it }) shouldBe true
                 f.until { fired }
                 val profile = firearmFlightProfile(id)
-                verify(exactly = spec.roundsPerShot) {
-                    f.world.playSound(any<Location>(), key, SoundCategory.PLAYERS, profile.volume, profile.pitch)
+                val reports = if (id == FirearmId.AEK_971) 2 else 1
+                verify(exactly = reports) {
+                    f.world.playSound(any<Location>(), key, SoundCategory.PLAYERS, profile.volume,
+                        match { it in profile.pitch * .97f..profile.pitch * 1.03f })
                 }
-                muzzles.size shouldBe spec.roundsPerShot
+                muzzles.size shouldBe reports
                 muzzles.forEach { sound ->
                     f.births.any { (_, bullet) -> sound.distanceSquared(bullet) < 1e-16 } shouldBe true
                 }
@@ -1002,19 +1044,19 @@ class FirearmShotsTest : StringSpec({
         withShotFixture { f ->
             f.soundsEnabled = true
             f.preset = FirearmSoundPreset.SHARP
-            val burst = TttFirearmCatalog.specs.getValue(FirearmId.G36)
+            val burst = TttFirearmCatalog.specs.getValue(FirearmId.AEK_971)
             var fired = false
             f.fire(burst, afterFiring = { fired = it }) shouldBe true
             f.preset = FirearmSoundPreset.HEAVY
             f.until { fired }
-            verify(exactly = 3) {
-                f.world.playSound(any<Location>(), "arc:weapon_preset_sharp_fire", SoundCategory.PLAYERS, 2.7f, .96f)
+            verify(exactly = 2) {
+                f.world.playSound(any<Location>(), "arc:weapon_preset_sharp_fire", SoundCategory.PLAYERS, 3f, any<Float>())
             }
             fired = false
             f.fire(burst, afterFiring = { fired = it }) shouldBe true
             f.until { fired }
-            verify(exactly = 3) {
-                f.world.playSound(any<Location>(), "arc:weapon_preset_heavy_fire", SoundCategory.PLAYERS, 2.7f, .96f)
+            verify(exactly = 2) {
+                f.world.playSound(any<Location>(), "arc:weapon_preset_heavy_fire", SoundCategory.PLAYERS, 3f, any<Float>())
             }
         }
     }

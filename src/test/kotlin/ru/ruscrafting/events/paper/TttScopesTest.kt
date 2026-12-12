@@ -92,6 +92,8 @@ class TttScopesTest : StringSpec({
     }
 
     "reload sound accents follow the displayed sample and never stack on a short timer" {
+        val unwanted = setOf(Sound.ITEM_CROSSBOW_LOADING_MIDDLE, Sound.ITEM_CROSSBOW_LOADING_END, Sound.BLOCK_IRON_TRAPDOOR_CLOSE)
+        FirearmId.entries.flatMap(FirearmReloadAnimation::cues).none { it.sound in unwanted } shouldBe true
         ScopeFixture().use { f ->
             f.real = gunPacketItem()
             every { f.player.location } returns Location(f.player.world, 0.0, 64.0, 0.0)

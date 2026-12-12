@@ -28,9 +28,9 @@ internal object FirearmReloadAnimation {
         val frame = (progress * (FRAME_COUNT - 1)).roundToInt()
     }
 
-    private fun mechanical(at: Double, pitch: Float = 1f) = Cue(at, Sound.ITEM_CROSSBOW_LOADING_MIDDLE, pitch)
-    private fun close(at: Double, pitch: Float = 1f) = Cue(at, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, pitch)
-    private fun slide(at: Double, pitch: Float = 1f) = Cue(at, Sound.ITEM_CROSSBOW_LOADING_END, pitch)
+    private fun mechanical(at: Double, pitch: Float = 1f) = Cue(at, Sound.ITEM_BUNDLE_INSERT, pitch)
+    private fun close(at: Double, pitch: Float = 1f) = Cue(at, Sound.BLOCK_STONE_BUTTON_CLICK_ON, pitch)
+    private fun slide(at: Double, pitch: Float = 1f) = Cue(at, Sound.ITEM_BUNDLE_REMOVE_ONE, pitch)
 
     fun cues(id: FirearmId): List<Cue> = when (id) {
         FirearmId.FLINTLOCK -> listOf(mechanical(.24, .75f), mechanical(.51, .65f), mechanical(.65, .8f), close(.86, 1.5f))

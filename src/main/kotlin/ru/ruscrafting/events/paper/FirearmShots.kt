@@ -81,6 +81,7 @@ class FirearmShots(
             FirearmProjectile.ROCKET -> base.copy(speed = 4.0)
         } }
         val visualFailures = mutableSetOf<String>()
+        var nextReportTick = 0L
         var failed = false
         var allRoundsLaunched = true
     }
@@ -506,9 +507,14 @@ class FirearmShots(
         display.teleportDuration = duration
         display.interpolationDuration = if (bullet.born == tick) 0 else duration
         display.teleport(position)
-        val length = min(travel, if (rocket) .68 else 2.1).toFloat()
         // Bound the apparent width when a nearby obstacle has pushed the barrel close to the eye.
         val nearWidth = .024 * position.distance(shot.shooter.eyeLocation) / (scopeZoom(shot.shooter.uniqueId) ?: 1f)
+        // Bridge the interpolated part of a rocket's wake, keeping its launch and contact compact.
+        val length = min(travel, when {
+            !rocket -> 2.1
+            contact -> .68
+            else -> min(2.8, nearWidth * 12)
+        }).toFloat()
         val width = minOf(if (rocket) .26f else .10f, length, nearWidth.toFloat())
         display.transformation = firearmBulletTransform(direction, length, width)
     }
@@ -573,11 +579,15 @@ class FirearmShots(
                 if (powder) .08 else .025, if (powder) .05 else .02, if (powder) .08 else .025,
                 if (powder) .035 else .012)
         }
-        if (sounds()) {
+        // Space overlapping clips within this trigger only. Every round still gets its own flash and recoil.
+        if (sounds() && tick >= shot.nextReportTick) {
+            val rapidRepeat = shot.nextReportTick > 0 && tick == shot.nextReportTick
+            shot.nextReportTick = tick + 2
+            val pitch = if (rapidRepeat) shot.profile.pitch * Random.nextDouble(.97, 1.03).toFloat() else shot.profile.pitch
             // Paper broadcasts within 16 * volume. Pack clips use attenuation_distance=16;
             // 1.21.11 clamps source gain before applying the player's volume slider.
             val volume = if (shot.eventFeedback) shot.profile.muzzle.eventSoundRange / 16f else shot.profile.volume
-            shot.world.playSound(location, shot.soundKey, SoundCategory.PLAYERS, volume, shot.profile.pitch)
+            shot.world.playSound(location, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
         }
     }
 
