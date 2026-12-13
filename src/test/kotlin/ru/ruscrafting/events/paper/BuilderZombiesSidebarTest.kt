@@ -51,7 +51,7 @@ class BuilderZombiesSidebarTest : StringSpec({
                 val start = rows(admin = true)
                 start.first() shouldBe "/events admin zombies"
                 start.filter { it.trimStart().startsWith("start ") }.map { it.substringBefore(" ·").trim() } shouldBe
-                    listOf("start easy", "start easy $name")
+                    listOf("start easy", "start easy $name", "start easy $name $name")
                 val modes = start.dropWhile { it != (if (russian) "Сложность" else "Difficulty") }.drop(1).take(4)
                 modes.map { it.trim().substringBefore(' ') } shouldBe listOf("easy", "hard", "hardcore", "insane")
                 start.takeLast(join.size) shouldBe join
@@ -60,7 +60,7 @@ class BuilderZombiesSidebarTest : StringSpec({
                 val running = rows(admin = true, playing = true)
                 running.first() shouldBe "/events admin zombies"
                 running.filter { it.startsWith("  ") }.map { it.trim().substringBefore(' ') } shouldBe
-                    listOf("status", "wave", "spawn", "airdrop", "grant", "gear", "stop")
+                    listOf("status", "wave", "spawn", "spawn", "airdrop", "grant", "gear", "stop")
                 running.takeLast(leave.size) shouldBe leave
                 frame.captured.hiddenNameEntries shouldBe emptySet()
             }

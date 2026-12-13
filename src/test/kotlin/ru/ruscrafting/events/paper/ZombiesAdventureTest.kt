@@ -1,6 +1,7 @@
 package ru.ruscrafting.events.paper
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -20,10 +21,12 @@ import org.bukkit.entity.Player
 import org.bukkit.entity.Zombie
 import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerToggleSneakEvent
+import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.Vector
 import org.bukkit.util.RayTraceResult
 import org.bukkit.FluidCollisionMode
 import org.mockbukkit.mockbukkit.block.BlockMock
+import org.mockbukkit.mockbukkit.entity.ZombieMock
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PacketBlockDisplay
@@ -117,6 +120,45 @@ class ZombiesAdventureTest : StringSpec({
             verify(exactly = 0) { f.world.entities }
             verify(exactly = 0) { unknown.remove() }
             verify(exactly = 1) { mob.remove() }
+        }
+    }
+
+    "builder pursuit, visible armor and death bursts follow the scheduled hardcore actors" {
+        withZombieController(builder = true) { f ->
+            f.startWave()
+            repeat(2) { f.game.tick() }
+            val (walker, runner, armored, _, bloater) = f.mobs
+            val origins = f.mobs.associateWith { it.location }
+            f.game.tickEffects()
+            fun step(mob: Zombie) = origins.getValue(mob).distance(mob.location)
+            (step(walker) > 0) shouldBe true
+            step(runner) shouldBe (step(walker) * 1.5 plusOrMinus 1e-8)
+            (step(bloater) > 0 && step(bloater) < step(walker)) shouldBe true
+            step(armored) shouldBe (step(walker) plusOrMinus 1e-8)
+
+            armored.equipment.helmet?.type shouldBe Material.IRON_HELMET
+            armored.equipment.chestplate?.type shouldBe Material.IRON_CHESTPLATE
+            verify(exactly = 1) { f.player.showEntity(any(), armored) }
+            for (mob in f.mobs - armored) {
+                mob.equipment.armorContents.none { it != null && !it.isEmpty } shouldBe true
+            }
+            fun hit(mob: Zombie, amount: Double) = f.game.hitByFirearm(f.player, mob,
+                FirearmHit(mob.location.toVector(), false), amount, f.match.toString())
+            hit(walker, 22.0) shouldBe true
+            f.game.ownsBuilderMob(walker) shouldBe false
+            // Both start with 22 HP. A 29-point hit leaves the armored zombie with 0.25 HP.
+            hit(armored, 29.0) shouldBe true
+            f.game.ownsBuilderMob(armored) shouldBe true
+            hit(armored, 1.0 / 3) shouldBe true
+            f.game.ownsBuilderMob(armored) shouldBe false
+
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
+            f.at = bloater.location.add(1.0, 0.0, 0.0)
+            f.hits shouldBe emptyList()
+            hit(bloater, 100.0) shouldBe true
+            hit(bloater, 100.0) shouldBe false
+            f.hits shouldBe listOf(f.player to 7.0)
+            f.blockWrites shouldBe 0
         }
     }
 
@@ -366,7 +408,7 @@ private fun withZombieController(
     }
 }
 
-private class ZombieControllerFixture(paper: MockBukkitTestRuntime, multiplayer: Boolean, private val builder: Boolean) {
+private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, multiplayer: Boolean, private val builder: Boolean) {
     private val plugin = paper.createSimplePlugin("ZombieControllerTest")
     val world = mockk<World>(relaxed = true)
     val player = mockk<Player>(relaxed = true)
@@ -379,6 +421,7 @@ private class ZombieControllerFixture(paper: MockBukkitTestRuntime, multiplayer:
     var failSlotOnce: Int? = null
     var sneaking = false
     var kills = 0
+    val hits = mutableListOf<Pair<Player, Double>>()
     val completed = mutableListOf<Boolean>()
     val mobs = mutableListOf<Zombie>()
     val signs = mutableListOf<PacketTextDisplay>()
@@ -467,7 +510,7 @@ private class ZombieControllerFixture(paper: MockBukkitTestRuntime, multiplayer:
         builderArea = if (builder) requireNotNull(BuilderZombiesArea.create(at)) else null
         val rules = if (builder) ZombiesRules.forDifficulty(ZombiesDifficulty.HARDCORE) else ZombiesRules()
         game = ZombiesAdventure(plugin, locale, items, firearms, rules, match, world, listOfNotNull(player, teammate),
-            active = { true }, isAlive = { true }, revivePlayer = {}, hurt = { _, _ -> }, killed = { kills++ },
+            active = { true }, isAlive = { true }, revivePlayer = {}, hurt = { target, amount -> hits += target to amount }, killed = { kills++ },
             complete = { completed += it }, clearWeaponState = {}, displays = displays, sounds = { false }, particles = { false },
             clock = { now }, builderArea = builderArea)
     }
@@ -476,6 +519,10 @@ private class ZombieControllerFixture(paper: MockBukkitTestRuntime, multiplayer:
         var point = start.clone()
         val mob = mockk<Zombie>(relaxed = true)
         every { mob.uniqueId } returns UUID.randomUUID()
+        if (builder) {
+            every { mob.equipment } returns requireNotNull(ZombieMock(paper.server, mob.uniqueId).equipment)
+            every { mob.getPotionEffect(PotionEffectType.SLOWNESS) } returns null
+        }
         every { mob.world } returns world
         every { mob.location } answers { point.clone() }
         every { mob.eyeLocation } answers { point.clone().add(0.0, 1.7, 0.0) }

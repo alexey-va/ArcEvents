@@ -97,6 +97,7 @@ enum class DebugMutationResult {
     MUTATIONS_DISABLED,
     WRONG_NODE,
     ARENA_UNAVAILABLE,
+    BUILDER_AREA_UNAVAILABLE,
     BUSY,
     INSUFFICIENT_PLAYERS,
     NO_MATCH,
@@ -192,9 +193,11 @@ class ArcEventsService(
     private var recoveryCatalogFailureLogged = false
     @Volatile
     private var started = false
+    internal val arenaLogin = ArenaLoginSpawn(plugin.server, settings)
 
     fun start() {
         check(!started)
+        arenaLogin.refresh()
         started = true
         plugin.server.onlinePlayers.forEach(::handleJoin)
         mainTickTask = Tasks.scheduler.runTimer(20L, 20L) { tick() }
@@ -844,6 +847,7 @@ class ArcEventsService(
 
     /** Reconciles every live consumer after the plugin atomically swaps its settings snapshot. */
     fun reconfigureRuntime() {
+        arenaLogin.refresh()
         scopes?.validate(::isScopeAuthorized)
         arenaPool.reconfigure()
         network.reconfigure()
@@ -2008,21 +2012,22 @@ class ArcEventsService(
     }
 
     internal fun startZombiesPractice(player: Player, difficulty: ZombiesDifficulty): CompletableFuture<DebugMutationResult> =
-        startZombiesPractice(player, difficulty, null)
+        startZombiesPractice(player, difficulty, emptyList())
 
-    internal fun startZombiesPractice(player: Player, difficulty: ZombiesDifficulty, guest: Player?): CompletableFuture<DebugMutationResult> {
+    internal fun startZombiesPractice(player: Player, difficulty: ZombiesDifficulty, guests: List<Player>): CompletableFuture<DebugMutationResult> {
         fun done(result: DebugMutationResult) = CompletableFuture.completedFuture(result)
         if (!player.hasPermission("arcevents.admin")) return done(DebugMutationResult.PRECONDITION_FAILED)
         val config = settings()
         if (config.nodeMode == NodeMode.HOST && !isBuilderZombiesWorld(player)) {
-            if (guest != null) return done(DebugMutationResult.WRONG_NODE)
+            if (guests.isNotEmpty()) return done(DebugMutationResult.WRONG_NODE)
             return startLocalArcadeAsync(listOf(player), null, EventMode.ZOMBIES, adminPracticeDifficulty = difficulty)
         }
         val world = config.builderZombiesWorld ?: return done(DebugMutationResult.WRONG_NODE)
-        if (player.world.name != world) return done(DebugMutationResult.ARENA_UNAVAILABLE)
-        if (guest?.uniqueId == player.uniqueId) return done(DebugMutationResult.INVALID_ARGUMENT)
-        if (guest != null && (guest.uniqueId !in builderReady || guest.world.name != world)) return done(DebugMutationResult.GUEST_NOT_READY)
-        val roster = listOfNotNull(player, guest)
+        if (player.world.name != world) return done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
+        val roster = listOf(player) + guests
+        if (roster.size > BuilderZombiesArea.MAX_PLAYERS || roster.distinctBy(Player::getUniqueId).size != roster.size)
+            return done(DebugMutationResult.INVALID_ARGUMENT)
+        if (guests.any { it.uniqueId !in builderReady || it.world.name != world }) return done(DebugMutationResult.GUEST_NOT_READY)
         // The local practice is outside the public route; do not admit a queued or reserved player.
         val routes = roster.map { network.queueEntry(it.uniqueId) }
         return CompletableFuture.allOf(*routes.toTypedArray()).thenCompose { onMain {
@@ -2030,9 +2035,14 @@ class ArcEventsService(
                     it.world.name != world || it.isInsideVehicle || it.isDead } || routes.any { it.join() != null }) {
                 return@onMain done(DebugMutationResult.PRECONDITION_FAILED)
             }
-            if (guest != null && guest.uniqueId !in builderReady) return@onMain done(DebugMutationResult.GUEST_NOT_READY)
-            val area = BuilderZombiesArea.create(player.location) ?: return@onMain done(DebugMutationResult.ARENA_UNAVAILABLE)
-            if (guest != null && !area.contains(guest.location)) return@onMain done(DebugMutationResult.GUEST_TOO_FAR)
+            if (guests.any { it.uniqueId !in builderReady }) return@onMain done(DebugMutationResult.GUEST_NOT_READY)
+            val location = player.location
+            val area = BuilderZombiesArea.create(location, roster.size) ?: run {
+                plugin.logger.warning("ArcEvents builder practice has no safe floor or clear approaches in $world at " +
+                    "${location.blockX} ${location.blockY} ${location.blockZ} for ${roster.size} players")
+                return@onMain done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
+            }
+            if (guests.any { !area.canEnter(it.location) }) return@onMain done(DebugMutationResult.GUEST_TOO_FAR)
             val preparation = startLocalArcadeAsync(roster, null, EventMode.ZOMBIES, adminPracticeDifficulty = difficulty, builderArea = area)
             if (arcade.builderZombiesArea === area) roster.forEach { builderReady.remove(it.uniqueId) }
             preparation
@@ -2173,7 +2183,7 @@ class ArcEventsService(
         val online = players.filter(Player::isOnline).distinctBy(Player::getUniqueId)
         val configuredRules = config.arcade.rules(mode)
         val rules = when {
-            builderArea != null -> configuredRules.copy(minimumPlayers = 1, maximumPlayers = 2)
+            builderArea != null -> configuredRules.copy(minimumPlayers = 1, maximumPlayers = BuilderZombiesArea.MAX_PLAYERS)
             adminPracticeDifficulty != null -> configuredRules.copy(minimumPlayers = 1)
             else -> configuredRules
         }
@@ -2188,7 +2198,7 @@ class ArcEventsService(
         val preferred = if (mode.usesSharedArenas) arenaId else mode.primaryArenaId
         val arena = if (builderArea != null) {
             val anchor = builderArea.anchor.eventLocation()
-            val spawns = builderArea.playerSpawns(online.size) ?: return done(DebugMutationResult.ARENA_UNAVAILABLE)
+            val spawns = builderArea.playerSpawns(online.size) ?: return done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
             arenaPool.reserveBuilderPractice(id, ArenaSettings("builder-zombies", true, anchor.world, "", anchor, anchor,
                 builderArea.bounds, spawns, emptyList()))
         } else arenaPool.reserve(id, preferred, mode)

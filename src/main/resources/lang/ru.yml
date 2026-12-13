@@ -682,16 +682,21 @@ admin:
   arena-unavailable: '<prefix> <#c42323>Арена не готова: проверьте мир и точки.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
-    <prefix> <#e6fff3>Тренировка «Зомби» <#8c8c8c>(/arcevents admin zombies)
-    <#92bed8>   start [сложность] <#8c8c8c>— одиночная тренировка
-    <#92bed8>   start [сложность] [ник] <#8c8c8c>— вдвоём в builder_flat
-    <#e8dfd2>   classic, easy, hard, hardcore, insane
-    <#e8dfd2>   Второй игрок вводит <#92bed8>/events zombies ready
-    <#92bed8>   status <#8c8c8c>— состояние тренировки
-    <#92bed8>   [wave N|spawn тип|airdrop] <#8c8c8c>— сценарии
-    <#92bed8>   grant [игрок] <#8c8c8c>— тестовые припасы
-    <#92bed8>   gear [игрок] [предмет] <#8c8c8c>— использование снаряжения
-    <#92bed8>   stop <#8c8c8c>— завершение тренировки
+    <prefix> <#e6fff3>Тренировка «Зомби» <#c8c3b8>· Spawn или Parkour
+      <#e8dfd2>Встаньте на ровную площадку в <#f4d87a>builder_flat<#e8dfd2>.
+      <#92bed8>/events admin zombies start easy [ник] [ник]
+      <#e8dfd2>Без ников — соло. Можно позвать двоих.
+      <#e8dfd2>Каждый напарник вводит <#92bed8>/events zombies ready
+      <#f4d87a>easy <#e8dfd2>· 15 волн обычных зомби
+      <#f4d87a>hard <#e8dfd2>· 25 волн. Добавятся быстрые зомби
+        <#e8dfd2>и медленные, которые взрываются.
+      <#f4d87a>hardcore <#e8dfd2>· 35 волн. Добавятся и зомби в броне.
+      <#f4d87a>insane <#e8dfd2>· один босс     <#f4d87a>classic <#e8dfd2>· обычные правила
+      <#92bed8>status <#c8c3b8>· сводка      <#92bed8>stop <#c8c3b8>· завершить тренировку
+      <#92bed8>wave N <#c8c3b8>· волна       <#92bed8>airdrop <#c8c3b8>· сбросить груз
+      <#92bed8>spawn тип <#c8c3b8>· например, <#92bed8>spawn armored
+      <#92bed8>grant [игрок] <#c8c3b8>· выдать припасы
+      <#92bed8>gear [игрок] [предмет] <#c8c3b8>· использовать предмет
   arena-selected: '<prefix> <#2bba43>Следующая карта: <arena><#e6fff3>.'
   arena-selection-failed: '<prefix> <#c42323>Карту <arena> нельзя выбрать: она не готова или матч уже идёт.'
   started: '<prefix> <#2bba43>Резервирование состава запущено.'
@@ -860,6 +865,7 @@ debug:
     mutations-disabled: 'мутации запрещены для этого server-id'
     wrong-node: 'нужен узел HOST'
     arena-unavailable: 'арена не готова'
+    builder-area-unavailable: '<newline>  Рядом нет места. Встаньте на ровную<newline>  открытую площадку в мире builder_flat'
     busy: 'матч или резервирование уже активно'
     insufficient-players: 'состав не помещается в настроенные лимиты арены'
     no-match: 'активного матча нет'
@@ -871,8 +877,8 @@ debug:
     role-invariant: 'в матче должны остаться обе команды'
     inventory-full: 'в инвентаре нет места'
     body-not-found: 'тело этого игрока не найдено'
-    guest-not-ready: 'напарник должен быть в этом мире и ввести /events zombies ready'
-    guest-too-far: 'напарник должен подойти ближе к месту старта'
+    guest-not-ready: '<newline>  Соберитесь в мире builder_flat.<newline>  Каждый напарник вводит <#92bed8>/events zombies ready'
+    guest-too-far: '<newline>  Подойдите друг к другу перед стартом'
     precondition-failed: 'не выполнены условия сценария'
     internal-error: 'внутренняя ошибка; подробности записаны в лог'
 
@@ -1336,38 +1342,40 @@ zombies:
     title: '<#ff9c82>Тренировка «Зомби»'
     admin-prefix: '<#f4d87a>/events admin zombies'
     admin-start:
-      - '  <white>start easy <#c8c3b8>· в одиночку'
+      - '  <white>start easy <#c8c3b8>· соло'
       - '  <white>start easy ник <#c8c3b8>· вдвоём'
+      - '  <white>start easy ник ник <#c8c3b8>· втроём'
       - '  <white>status <#c8c3b8>· сводка'
       - ''
       - '<white>Сложность'
-      - '  <white>easy <#c8c3b8>· 25 лёгких волн'
-      - '  <white>hard <#c8c3b8>· 35 сложных волн'
-      - '  <white>hardcore <#c8c3b8>· зомби в броне'
-      - '  <white>insane <#c8c3b8>· бой с боссом'
+      - '  <white>easy <#c8c3b8>· 15 волн, обычные зомби'
+      - '  <white>hard <#c8c3b8>· 25 волн, быстрые и взрывные'
+      - '  <white>hardcore <#c8c3b8>· 35 волн, зомби в броне'
+      - '  <white>insane <#c8c3b8>· один босс'
     admin-playing:
       - '  <white>status <#c8c3b8>· сводка'
-      - '  <white>wave 1 <#c8c3b8>· перейти к волне 1'
-      - '  <white>spawn boss <#c8c3b8>· вызвать босса'
+      - '  <white>wave 1 <#c8c3b8>· к первой волне'
+      - '  <white>spawn boss <#c8c3b8>· босс'
+      - '  <white>spawn armored <#c8c3b8>· зомби в броне'
       - '  <white>airdrop <#c8c3b8>· сбросить груз'
       - '  <white>grant ник <#c8c3b8>· выдать припасы'
       - '  <white>gear ник frag <#c8c3b8>· бросить гранату'
       - '  <white>stop <#c8c3b8>· завершить для всех'
     join:
-      - '<white>Чтобы стать напарником'
+      - '<white>Готовы к тренировке?'
       - '<#f4d87a>/events zombies ready'
       - '<#c8c3b8>Матч запустит админ.'
     ready:
-      - '<#9bd48d>Ты готов играть в паре'
+      - '<#9bd48d>Вы готовы к тренировке'
       - '<white>Снять готовность'
       - '<#f4d87a>/events zombies ready'
     leave:
       - '<white>Выйти из тренировки'
       - '<#f4d87a>/events leave'
-  builder-ready-on: '<#9bd48d>Ты готов к тренировке. Админ может запустить её с твоим ником.'
+  builder-ready-on: '<#9bd48d>Вы готовы. Сообщите админу свой ник.'
   builder-ready-off: '<#e8dfd2>Готовность снята.'
   builder-ready-world: '<#e8dfd2>Команда доступна в builder_flat на Spawn и Parkour.'
-  builder-ready-active: '<#e8dfd2>Ты уже в тренировке. Выйти можно командой /events leave.'
+  builder-ready-active: '<#e8dfd2>Вы уже на тренировке. Выйти — <#92bed8>/events leave'
   field:
     kit: '<#f2f0e6>Полевой верстак'
     kit-lore:
@@ -1388,6 +1396,7 @@ zombies:
     unavailable: '<#ffbe6b>Проверьте цель, расстояние и запас ресурсов.'
     strong: '<#ff8b82>Тяжёлый боец'
     bloater: '<#ff8b82>Вздувшийся зомби'
+    armored: '<#ff8b82>Бронированный зомби'
     boss: '<#ff8b82>Командир орды'
     boss-warning: '<#ff8b82>Командир орды в секторе'
     drop-incoming: '<#86dcf1>Снабжение в пути.'

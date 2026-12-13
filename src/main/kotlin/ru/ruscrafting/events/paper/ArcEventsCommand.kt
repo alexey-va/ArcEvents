@@ -209,10 +209,10 @@ class ArcEventsCommand internal constructor(
             "grant", "gear" -> service.zombiesPracticePlayerNames()
             else -> emptyList()
         }
-        5 -> when (args[2].lowercase()) {
-            "gear" -> ZombiesGear.entries.map { it.name.lowercase() }
+        5, 6 -> when (args[2].lowercase()) {
+            "gear" -> if (args.size == 5) ZombiesGear.entries.map { it.name.lowercase() } else emptyList()
             "start" -> if (admin && sender is Player && parseZombiesDifficulty(args[3]) != null && service.isBuilderZombiesWorld(sender)) {
-                service.builderZombiesReadyNames(sender)
+                service.builderZombiesReadyNames(sender).filterNot { name -> args.size == 6 && args[4].equals(name, true) }
             } else emptyList()
             else -> emptyList()
         }
@@ -503,19 +503,20 @@ class ArcEventsCommand internal constructor(
         }
         if (admin && action == "start") {
             val startAction = "zombies start"
-            val difficulty = parseZombiesDifficulty(args.getOrNull(1)?.takeIf { args.size in 2..3 })
+            val difficulty = parseZombiesDifficulty(args.getOrNull(1)?.takeIf { args.size in 2..4 })
                 ?: return debugResult(sender, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
             val tester = player(sender) ?: return
             val start = if (args.size == 2) service.startZombiesPractice(tester, difficulty) else {
                 if (!service.isBuilderZombiesWorld(tester)) {
-                    return debugResult(tester, startAction, DebugMutationResult.ARENA_UNAVAILABLE, reply)
+                    return debugResult(tester, startAction, DebugMutationResult.BUILDER_AREA_UNAVAILABLE, reply)
                 }
-                val guest = servicePlayer(args[2])
-                    ?: return debugResult(tester, startAction, DebugMutationResult.PLAYER_NOT_FOUND, reply)
-                if (guest.uniqueId == tester.uniqueId) {
+                val guests = args.drop(2).map { name ->
+                    servicePlayer(name) ?: return debugResult(tester, startAction, DebugMutationResult.PLAYER_NOT_FOUND, reply)
+                }
+                if (guests.any { it.uniqueId == tester.uniqueId } || guests.distinctBy(Player::getUniqueId).size != guests.size) {
                     return debugResult(tester, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
                 }
-                service.startZombiesPractice(tester, difficulty, guest)
+                service.startZombiesPractice(tester, difficulty, guests)
             }
             start.whenComplete { result, failure ->
                 if (plugin.isEnabled) Tasks.scheduler.runSync {

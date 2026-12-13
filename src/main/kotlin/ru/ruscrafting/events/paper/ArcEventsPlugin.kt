@@ -397,6 +397,7 @@ open class ArcEventsPlugin : JavaPlugin() {
                 ArcEventsListener(activeService, menu, items, worldFirearms, actionHud::clear, ::tryOpenFirearmSettings),
                 this,
             )
+            server.pluginManager.registerEvents(activeService.arenaLogin, this)
             apocalypseRuntime.start()
             coordinator.start()
             activeService.start()

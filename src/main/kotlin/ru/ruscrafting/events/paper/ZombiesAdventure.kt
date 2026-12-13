@@ -160,7 +160,7 @@ class ZombiesAdventure(
                 if (director.wave > 1 || director.rules.difficulty == ZombiesDifficulty.INSANE) {
                     val subtitle = when {
                         director.rules.difficulty == ZombiesDifficulty.INSANE -> "zombies.field.boss-warning"
-                        director.wave % 5 == 0 -> "zombies.brute-warning"
+                        director.bruteWave -> "zombies.brute-warning"
                         else -> "zombies.wave-subtitle"
                     }
                     player.showTitle(Title.title(locale.render("zombies.wave-title", player, values),
@@ -292,13 +292,13 @@ class ZombiesAdventure(
             }
             zombie.getAttribute(Attribute.ATTACK_DAMAGE)?.baseValue = 0.0
             zombie.getAttribute(Attribute.MOVEMENT_SPEED)?.baseValue = movementSpeed(kind)
-            if (kind in HEAVIES || director.rules.difficulty == ZombiesDifficulty.HARDCORE) {
+            if (kind in HEAVIES || kind == ZombieKind.ARMORED) {
                 zombie.equipment.helmet = ItemStack(Material.IRON_HELMET)
                 zombie.equipment.chestplate = ItemStack(Material.IRON_CHESTPLATE)
             }
             val name = when (kind) {
                 ZombieKind.BRUTE -> "zombies.brute-name"
-                ZombieKind.BOSS, ZombieKind.BLOATER, ZombieKind.STRONG -> "zombies.field.${kind.name.lowercase()}"
+                ZombieKind.BOSS, ZombieKind.BLOATER, ZombieKind.STRONG, ZombieKind.ARMORED -> "zombies.field.${kind.name.lowercase()}"
                 else -> null
             }
             if (name != null) {
@@ -306,13 +306,15 @@ class ZombiesAdventure(
                     ZombieKind.BOSS -> 1.55
                     ZombieKind.BRUTE -> 1.45
                     ZombieKind.BLOATER -> 1.16
+                    ZombieKind.ARMORED -> 1.0
                     else -> 1.05
                 }
                 zombie.customName(locale.render(name, roster.values.first()))
                 zombie.isCustomNameVisible = true
             }
         }
-        val mob = if (builderArea == null) world.spawn(point, Zombie::class.java, setup) else {
+        // Disable native random equipment in practice so only the designated actors wear armor.
+        val mob = if (builderArea == null && !fieldGearEnabled) world.spawn(point, Zombie::class.java, setup) else {
             world.spawn(point, Zombie::class.java, false, setup).also {
                 check(it.isValid) { "Zombies practice actor was rejected by the server" }
             }
@@ -335,8 +337,8 @@ class ZombiesAdventure(
     }
 
     private fun movementSpeed(kind: ZombieKind): Double = when (kind) {
-        ZombieKind.WALKER -> .22
-        ZombieKind.RUNNER -> .31
+        ZombieKind.WALKER, ZombieKind.ARMORED -> WALKER_SPEED
+        ZombieKind.RUNNER -> if (director.rules.practice) WALKER_SPEED * 1.5 else .31
         ZombieKind.BRUTE, ZombieKind.BOSS -> .18
         ZombieKind.STRONG -> .24
         ZombieKind.BLOATER -> .19
@@ -504,8 +506,7 @@ class ZombiesAdventure(
 
     private fun damage(player: Player, enemy: Enemy, amount: Double, headshot: Boolean, armorPiercing: Boolean = false) {
         if (director.phase != ZombiesPhase.WAVE) return
-        val armored = director.rules.difficulty == ZombiesDifficulty.HARDCORE || enemy.kind == ZombieKind.BOSS
-        enemy.health -= amount * if (armored && !armorPiercing) .8 else 1.0
+        enemy.health -= if (armorPiercing) amount else amount * enemy.kind.damageTaken
         if (enemy.health <= 0 && enemies.remove(enemy.mob.uniqueId) != null) {
             val at = enemy.mob.location
             enemy.mob.remove()
@@ -764,6 +765,7 @@ class ZombiesAdventure(
 
     companion object {
         private const val TAG = "arcevents-zombies"
+        private const val WALKER_SPEED = .22
         private val HEAVIES = setOf(ZombieKind.BRUTE, ZombieKind.BOSS)
         private const val RESCUE_DISTANCE_SQUARED = 6.25
         private const val RESCUE_TIME_MS = 3_000L

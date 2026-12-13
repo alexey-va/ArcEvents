@@ -42,7 +42,10 @@ class ArcEventsServiceCloseTest : FunSpec({
                         hostQueue.submit({ true }, step::getAsBoolean).thenApply<Void> { null }
                 }
                 val work = RuntimeEventWork(io, scope, queue, host, "service-close")
-                val config = mockk<ArcEventsConfig> { every { ui.lootDisplays } returns false }
+                val config = mockk<ArcEventsConfig> {
+                    every { ui.lootDisplays } returns false
+                    every { lobbyWorld } returns null
+                }
                 val tickets = PaperChunkTicketRegistry(object : PaperChunkTicketBackend {
                     override fun add(key: PaperChunkKey) = PaperChunkTicketAddResult.ADDED
                     override fun remove(key: PaperChunkKey) = true

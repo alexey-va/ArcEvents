@@ -33,6 +33,7 @@ import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.playerstate.PaperLocationSnapshot
 import ru.arc.paper.teleport.ScopedTeleportAuthorizer
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.persistence.DurableRecordJournal
 import ru.arc.redis.InMemoryRedis
 import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.config.ArcEventsLocale
@@ -392,6 +393,45 @@ class ApocalypseColdStartTest : FunSpec({
                         store.load(id)?.phase shouldBe if (writing) ApocalypsePlayerPhase.PARKED else null
                     }
                     transfers shouldBe emptyList()
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
+    test("an empty campaign waits for its final checkpoint without restarting the idle timeout") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("IdleCampaign")
+            paper.addSimpleWorld("world")
+            val common = paper.expeditionWorld()
+            val owner = UUID.randomUUID()
+            val campaign = paper.expeditionWorld("arcevents_campaign_" + owner.toString().replace("-", ""))
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val settings = coldSettings(NodeMode.HOST)
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, InMemoryRedis(), mockk(),
+                    occupied = { false }, queued = { CompletableFuture.completedFuture(null) },
+                    returnToOrigin = { _, _ -> false }, sourceLayout = testLayout(), chunkTickets = mockk()).use { runtime ->
+                    runtime.start()
+                    runtime.useTestWorld(common)
+                    val realm = runtime.javaClass.getDeclaredMethod("realm", UUID::class.java).also { it.isAccessible = true }
+                    val child = realm.invoke(runtime, owner) as ApocalypseRuntime
+                    child.useTestWorld(campaign)
+                    val journal = mockk<DurableRecordJournal<Any>>()
+                    every { journal.commit("world", any()) } answers { secondArg<Any>() }
+                    child.javaClass.getDeclaredField("journal").also { it.isAccessible = true; it.set(child, journal) }
+                    val write = CompletableFuture<Unit>()
+                    work.delayNextWrite = write
+                    try {
+                        paper.performTicks(599)
+                        work.delayNextWrite shouldBe write
+                        paper.performTicks(11)
+                        work.delayNextWrite shouldBe null
+                        paper.server.getWorld(campaign.name) shouldBe campaign
+                    } finally { write.complete(Unit) }
+                    paper.performTicks(5)
+                    paper.server.getWorld(campaign.name) shouldBe null
+                    paper.server.getWorld(common.name) shouldBe common
                 }
             } finally { work.close(); Tasks.reset() }
         }

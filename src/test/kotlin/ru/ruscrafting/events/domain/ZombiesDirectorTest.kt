@@ -36,6 +36,7 @@ class ZombiesDirectorTest : StringSpec({
                 }
                 val kinds = clearWave(game, ids.first())
                 kinds.size shouldBe 8 + (wave - 1) * 3 + (count - 1) * 3
+                game.bruteWave shouldBe (wave % 5 == 0)
                 kinds.count { it == ZombieKind.BRUTE } shouldBe if (wave % 5 == 0) 1 else 0
                 kinds.any { it == ZombieKind.RUNNER } shouldBe (wave >= 3)
                 game.alive shouldBe 0
@@ -50,30 +51,34 @@ class ZombiesDirectorTest : StringSpec({
         shouldThrow<IllegalArgumentException> { ZombiesRules(maximumAlive = 33).validated() }
     }
 
-    "long practice runs reach their configured final wave with distinct enemy mixes and bounded scaling" {
-        for ((difficulty, waveCount) in listOf(ZombiesDifficulty.EASY to 25, ZombiesDifficulty.HARD to 35,
-            ZombiesDifficulty.HARDCORE to 50)) {
-            val game = practice(difficulty, first)
-            game.rules.waves shouldBe waveCount
-            repeat(waveCount) { index ->
-                val kinds = clearWave(game, first)
-                val wave = index + 1
-                game.wave shouldBe wave
-                game.completedWaves shouldBe wave
-                game.alive shouldBe 0
-                game.pending shouldBe 0
-                (kinds.size in 7..28) shouldBe true
-                (game.health(ZombieKind.WALKER) in 14.0..92.0) shouldBe true
-                (ZombieKind.BOSS in kinds) shouldBe false
-                (ZombieKind.BRUTE in kinds) shouldBe (wave % 5 == 0)
-                (ZombieKind.RUNNER in kinds) shouldBe (difficulty != ZombiesDifficulty.EASY || wave >= 3)
-                (ZombieKind.STRONG in kinds) shouldBe (difficulty == ZombiesDifficulty.HARDCORE ||
-                    difficulty == ZombiesDifficulty.HARD && wave >= 3)
-                (ZombieKind.BLOATER in kinds) shouldBe (difficulty == ZombiesDifficulty.HARDCORE ||
-                    difficulty == ZombiesDifficulty.HARD && wave >= 5)
+    "practice teams face only the advertised enemies through the final wave of each difficulty" {
+        val easy = setOf(ZombieKind.WALKER)
+        val hard = easy + ZombieKind.RUNNER + ZombieKind.BLOATER
+        val hardcore = hard + ZombieKind.ARMORED
+        for ((difficulty, waveCount, roster) in listOf(
+            Triple(ZombiesDifficulty.EASY, 15, easy),
+            Triple(ZombiesDifficulty.HARD, 25, hard),
+            Triple(ZombiesDifficulty.HARDCORE, 35, hardcore),
+        )) {
+            for (count in 1..3) {
+                val team = List(count) { UUID.randomUUID() }
+                val game = practice(difficulty, *team.toTypedArray())
+                game.rules.waves shouldBe waveCount
+                game.jumpToWave(waveCount + 1, 0) shouldBe false
+                for (wave in 1..waveCount) {
+                    val kinds = clearWave(game, team.first())
+                    kinds.toSet() shouldBe roster
+                    game.bruteWave shouldBe false
+                    game.wave shouldBe wave
+                    game.completedWaves shouldBe wave
+                    game.alive shouldBe 0
+                    game.pending shouldBe 0
+                    (kinds.size in 7..(28 + (count - 1) * 3)) shouldBe true
+                    (game.health(ZombieKind.WALKER) in 14.0..(92.0 * (1 + .15 * (count - 1)))) shouldBe true
+                    game.phase shouldBe if (wave == waveCount) ZombiesPhase.WON else ZombiesPhase.INTERMISSION
+                }
+                game.jumpToWave(1, 100_000) shouldBe false
             }
-            game.phase shouldBe ZombiesPhase.WON
-            game.jumpToWave(1, 100_000) shouldBe false
         }
     }
 
@@ -83,7 +88,8 @@ class ZombiesDirectorTest : StringSpec({
         game.waveSize shouldBe 1
         game.spawn() shouldBe ZombieKind.BOSS
         game.spawn() shouldBe null
-        (game.health(ZombieKind.BOSS) > game.health(ZombieKind.BRUTE)) shouldBe true
+        game.health(ZombieKind.BOSS) shouldBe 420.0 * 1.15
+        ZombieKind.BOSS.damageTaken shouldBe .8
         game.removeEnemy(ZombieKind.BOSS, first, 100)
         game.phase shouldBe ZombiesPhase.WON
         game.completedWaves shouldBe 1
@@ -110,11 +116,11 @@ class ZombiesDirectorTest : StringSpec({
         game.spawn() shouldBe null
         game.spawn(ZombieKind.RUNNER) shouldBe null
         game.removeEnemy(ZombieKind.BLOATER, null, 20_500)
-        game.spawn() shouldBe ZombieKind.BRUTE
+        game.spawn() shouldBe ZombieKind.WALKER
         game.pending shouldBe scheduled - 1
 
         game.jumpToWave(0, 21_000) shouldBe false
-        game.jumpToWave(51, 21_000) shouldBe false
+        game.jumpToWave(36, 21_000) shouldBe false
         game.wave shouldBe 5
         game.alive shouldBe game.rules.maximumAlive
         game.jumpToWave(5, 22_000) shouldBe true
@@ -122,11 +128,21 @@ class ZombiesDirectorTest : StringSpec({
         game.pending shouldBe scheduled
         game.nextWaveAt shouldBe 22_000
         game.completedWaves shouldBe 1
-        clearWave(game, first).first() shouldBe ZombieKind.BRUTE
+        clearWave(game, first).first() shouldBe ZombieKind.WALKER
         game.completedWaves shouldBe 2
         game.jumpToWave(5, 40_000) shouldBe true
         clearWave(game, first)
         game.completedWaves shouldBe 2
+    }
+
+    "manual practice spawns still accept every actor without changing the easy schedule" {
+        val game = practice(ZombiesDifficulty.EASY, first)
+        game.tick(0)
+        for (kind in ZombieKind.entries) {
+            game.spawn(kind) shouldBe kind
+            game.removeEnemy(kind, null, 0)
+        }
+        clearWave(game, first).toSet() shouldBe setOf(ZombieKind.WALKER)
     }
 
     "materials go only to the credited standing killer and drops require an eligible practice player" {

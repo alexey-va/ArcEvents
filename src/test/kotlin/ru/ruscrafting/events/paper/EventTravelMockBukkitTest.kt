@@ -1,8 +1,10 @@
 package ru.ruscrafting.events.paper
 
+import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.GameMode
 import org.bukkit.Material
@@ -114,6 +116,46 @@ class EventTravelMockBukkitTest : FunSpec({
                 f.service.handleJoin(player)
                 f.paper.performTicks(2)
                 player.location shouldBe elsewhere
+            }
+        }
+    }
+
+    test("Paper places a saved arena login in the configured lobby before join, including repeated backend visits") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture(disposable = true).use { f ->
+                val lobby = f.paper.addSimpleWorld("ordinary_lobby")
+                lobby.setSpawnLocation(105, 70, 5)
+                f.reloadRuntime { it.replace("mode: DISPOSABLE", "mode: DISPOSABLE\n  lobby-world: ordinary_lobby") }
+                val arena = f.currentSettings().arenas.single { it.id == "fishing" }
+                val point = arena.playerSpawn
+                val world = requireNotNull(f.paper.server.getWorld(point.world))
+                val island = org.bukkit.Location(world, point.x, point.y, point.z)
+                f.service.withinProtectedArena(island) shouldBe true
+                fun login(at: org.bukkit.Location): org.bukkit.Location {
+                    val event = AsyncPlayerSpawnLocationEvent(mockk(relaxed = true), at.clone(), false)
+                    f.service.arenaLogin.login(event)
+                    return event.spawnLocation
+                }
+                repeat(2) {
+                    val selected = login(island)
+                    selected shouldBe lobby.spawnLocation
+                    selected.add(4.0, 0.0, 0.0)
+                }
+                val outside = island.clone().apply { x = requireNotNull(arena.bounds).maximum.x + 1.0 }
+                login(outside) shouldBe outside
+                val ordinary = org.bukkit.Location(lobby, 140.5, 65.0, 7.0)
+                login(ordinary) shouldBe ordinary
+                f.service.arenaLogin.refresh(except = lobby)
+                login(island) shouldBe island
+                lobby.setSpawnLocation(120, 71, 8)
+                f.service.arenaLogin.refresh()
+                login(island) shouldBe lobby.spawnLocation
+                world.setSpawnLocation(outside.blockX + 5, 65, outside.blockZ)
+                f.reloadRuntime { it.replace("lobby-world: ordinary_lobby", "lobby-world: ${world.name}") }
+                login(island) shouldBe world.spawnLocation
+                world.setSpawnLocation(island.blockX, island.blockY, island.blockZ)
+                f.service.arenaLogin.refresh()
+                login(island) shouldBe island
             }
         }
     }

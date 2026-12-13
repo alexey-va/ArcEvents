@@ -110,9 +110,12 @@ origin backend: for public arcade matches ArcEvents skips snapshots and restores
 temporary gameplay state on exit, and returns to the pre-event host location
 before dispatching travel. A missing home or failed proxy transfer leaves the
 player outside the arena. After a disconnect, a login inside a released arena
-goes to the spawn of `player-state.lobby-world` (the primary world when unset).
-If that teleport fails, a single delayed `/spawn` runs only for the same
-connection still stranded on the arena. Configure this mode only on a
+uses the spawn of `player-state.lobby-world` before Paper places the player.
+An ordinary login outside the arena bounds keeps its saved position. If another
+plugin overrides the login position, the host corrects it after join (using
+the primary world when the lobby is unset). If that fails, a single delayed
+`/spawn` runs only for the same connection still stranded on the arena.
+Configure this mode only on a
 `HOST`; changing the mode requires a restart.
 
 Public modes use a common FIFO queue; its creator selects the mode at start.
@@ -677,17 +680,18 @@ On the ArcEvents host, run `/events admin zombies start <difficulty>`
 with `arcevents.admin`. The existing dedicated Store arena hosts the practice
 and ArcEvents restores the original inventory and position on exit.
 Inside `builder_flat` on Spawn or Parkour, the command starts a private practice in that world.
-For two players, stand near each other on clear, level ground. The partner runs
-`/events zombies ready`, then an administrator runs
-`/events admin zombies start hardcore PartnerName`. The sidebar in this world
-shows the available commands. Both players can fight the same enemies and claim
-the same landed crate once each. The practice uses temporary actors, drops and
+Start alone or invite up to two nearby players. Each guest runs `/events zombies ready`.
+The administrator can then use `/events admin zombies start hardcore Alex Sam`.
+The sidebar lists the commands. The practice finds a clear landing and open
+approaches on loaded ground below the administrator, including in Creative
+flight. If there is no suitable space, move to a flat clearing and try again.
+Each participant can claim the same landed crate once. The practice uses temporary actors, drops and
 deployable defenses. It leaves the blocks in place and restores each original
 inventory and position. Leave the public queue before starting. An administrator
-can stop practice with `/events admin zombies stop`, and either player can leave
+can stop practice with `/events admin zombies stop`, and each player can leave
 with `/events leave`. Public matches still run on the configured host.
-The available profiles are `classic` (configured rules), `easy` (25 waves),
-`hard` (35), `hardcore` (50) and `insane` (one boss).
+The available profiles are `classic` (configured rules), `easy` (15 waves),
+`hard` (25), `hardcore` (35) and `insane` (one boss).
 The public queue uses Classic rules. On a configured lab, the existing
 `debug bootstrap zombies <players...>` route also supports these profiles.
 
@@ -695,13 +699,14 @@ The public queue uses Classic rules. On a configured lab, the existing
 | --- | --- |
 | `status` | Inspect difficulty, wave, living actors, pending spawns and field equipment |
 | `wave <number>` | Replace the current wave with the specified wave |
-| `spawn <walker\|runner\|brute\|strong\|bloater\|boss>` | Add a test actor within the active limit |
+| `spawn <walker\|runner\|brute\|strong\|bloater\|armored\|boss>` | Add a test actor within the active limit |
 | `airdrop` | Start a test flyover and cargo drop |
 | `grant <player>` | Give an active participant a test wallet and supplies |
 | `gear <player> <wire\|wall\|bench\|turret\|he\|ap\|frag\|smoke>` | Run the same action as the in-match workbench |
 | `stop` | End practice through normal recovery |
 
-Hard adds runners, strong attackers and bloaters. Hardcore adds armor.
+Easy uses only walkers. Hard adds runners at 1.5 times walking speed and slow
+bloaters. Hardcore adds armored zombies that take 25% less regular damage.
 Bloaters burst in a two-block radius on defeat. The field workbench in
 hotbar slot five opens the local equipment menu. Aim at a clear floor tile to
 deploy a barrier or turret. Aim to throw a grenade or fire a shell from

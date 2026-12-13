@@ -85,8 +85,8 @@ class ArcadeSession(
         resultShown = false
         require(practice == null || practice.matchId == matchId && players.singleOrNull()?.uniqueId == practice.ownerId)
         require(zombiesPracticeDifficulty == null || mode == EventMode.ZOMBIES && QueueEntry.isPracticeMatch(matchId))
-        require(builderArea == null || zombiesPracticeDifficulty != null && players.size in 1..2 &&
-            players.all { builderArea.contains(it.location) } && arena.spawns.size == players.size)
+        require(builderArea == null || zombiesPracticeDifficulty != null && players.size in 1..BuilderZombiesArea.MAX_PLAYERS &&
+            players.all { builderArea.canEnter(it.location) } && arena.spawns.size == players.size)
         val extendedZombiesRound = zombiesPracticeDifficulty != null && zombiesPracticeDifficulty != ZombiesDifficulty.CLASSIC
         val matchRules = if (extendedZombiesRound) rules.copy(roundSeconds = 7_200) else rules
         runtime.start(matchId, mode, entries.map(QueueEntry::queuedPlayer) + practice?.bots.orEmpty(), matchRules,
@@ -97,7 +97,7 @@ class ArcadeSession(
         var mutationAttempted = false
         val preservePlayerState = practice != null || QueueEntry.isPracticeMatch(matchId) || settings().playerStateMode == PlayerStateMode.PRESERVE
         fun stillPreparing() = current?.matchId == matchId && current?.phase == MatchPhase.PREPARING && players.all {
-            it.isOnline && (builderArea == null || builderArea.contains(it.location))
+            it.isOnline && (builderArea == null || builderArea.canEnter(it.location))
         }
         val applyPlayer: (IndexedValue<Player>) -> Unit = apply@{ (slot, player) ->
             val preparing = current?.takeIf { it.matchId == matchId && it.phase == MatchPhase.PREPARING } ?: return@apply
@@ -598,6 +598,7 @@ class ArcadeSession(
     }
 
     private fun spawn(player: Player, arena: ArenaSettings = requireNotNull(arenaPool.active()), initial: EventLocation? = null) {
+        if (builderZombiesArea != null && initial != null) { teleport(player, initial); return }
         if (current?.mode?.isRespawningPvp != true) { teleport(player, arena.playerSpawn); return }
         val world = requireNotNull(plugin.server.getWorld(arena.world))
         val distributedSpawns = arena.spawns.size > 1

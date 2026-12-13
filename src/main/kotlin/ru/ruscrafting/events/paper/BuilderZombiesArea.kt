@@ -5,6 +5,7 @@ import org.bukkit.Location
 import org.bukkit.util.Vector
 import ru.ruscrafting.events.config.EventBounds
 import ru.ruscrafting.events.config.EventLocation
+import kotlin.math.abs
 import kotlin.math.floor
 
 /** Loaded terrain around the tester. Locations here are safe to read and never built or leased from disk. */
@@ -22,32 +23,49 @@ class BuilderZombiesArea private constructor(private val origin: Location) {
             location.y in minimum.y..maximum.y && location.z in minimum.z..maximum.z
     }
 
+    // The original position can be in Creative flight. The higher limit only applies before landing.
+    internal fun canEnter(at: Location): Boolean = at.world === world && abs(at.x - origin.x) <= RADIUS &&
+        abs(at.z - origin.z) <= RADIUS && at.y in origin.y - 1..origin.y + SEARCH_DEPTH + 1
+
     fun ready(): Boolean = usableFloor(origin) && spawnLocations(listOf(origin)).isNotEmpty() && dropLocations().isNotEmpty()
 
     internal fun playerSpawns(count: Int): List<EventLocation>? {
-        if (count !in 1..2 || !ready()) return null
-        val points = if (count == 1) listOf(origin) else {
-            val partner = floorLocations(PARTNER_OFFSETS).firstOrNull { spawnLocations(listOf(origin, it)).isNotEmpty() }
-                ?: return null
-            listOf(origin, partner)
+        if (count !in 1..MAX_PLAYERS || !ready()) return null
+        val points = mutableListOf(origin)
+        if (count > 1) for (partner in floorLocations(PARTNER_OFFSETS)) {
+            if (usableFloor(partner, origin) && spawnLocations(points + partner).isNotEmpty()) points += partner
+            if (points.size == count) break
         }
+        if (points.size != count) return null
         return points.map { EventLocation(world.name, it.x, it.y, it.z, it.yaw, it.pitch) }
     }
 
     internal fun readyFor(spawns: List<EventLocation>): Boolean {
+        lanes = openLanes()
         val points = spawns.map { Location(world, it.x, it.y, it.z) }
         return points.all(::usableFloor) && spawnLocations(points).isNotEmpty() && dropLocations().isNotEmpty()
     }
 
     internal fun spawnLocations(players: List<Location>): List<Location> {
         if (players.isEmpty()) return emptyList()
-        return floorLocations(SPAWN_OFFSETS).map { point -> point to players.minOf(point::distanceSquared) }
+        return floorLocations(lanes).map { point -> point to players.minOf(point::distanceSquared) }
             .filter { (_, distance) -> distance >= 64 }
             .sortedByDescending { (_, distance) -> distance }
             .map { (point, _) -> point }
     }
 
-    internal fun dropLocations(): List<Location> = floorLocations(DROP_OFFSETS)
+    internal fun dropLocations(): List<Location> = floorLocations(DROP_OFFSETS).filter { usableFloor(it, origin) }
+
+    // Builders can change the terrain during the countdown. Recheck approaches before play, not on every tick.
+    private var lanes = openLanes()
+    private fun openLanes() = SPAWN_OFFSETS.filter { (x, z) ->
+        val steps = maxOf(abs(x), abs(z))
+        var previous = origin
+        (1..steps).all { step ->
+            val next = origin.clone().add(x.toDouble() * step / steps, 0.0, z.toDouble() * step / steps)
+            usableFloor(next, previous).also { previous = next }
+        }
+    }
 
     internal fun usableFloor(point: Location): Boolean = usableFloor(point, point)
 
@@ -104,8 +122,12 @@ class BuilderZombiesArea private constructor(private val origin: Location) {
 
     companion object {
         private const val WORLD = "builder_flat"
+        internal const val MAX_PLAYERS = 3
         private const val RADIUS = 18.0
+        private const val SEARCH_DEPTH = 64
         private const val HALF_WIDTH = .49
+        private val CENTERS = listOf(0 to 0, 1 to 0, 0 to 1, -1 to 0, 0 to -1,
+            1 to 1, -1 to 1, -1 to -1, 1 to -1, 3 to 0, 0 to 3, -3 to 0, 0 to -3)
         private val SPAWN_OFFSETS = listOf(
             10 to 0, 7 to 7, 0 to 10, -7 to 7, -10 to 0, -7 to -7, 0 to -10, 7 to -7,
             14 to 0, 10 to 10, 0 to 14, -10 to 10, -14 to 0, -10 to -10, 0 to -14, 10 to -10,
@@ -113,15 +135,23 @@ class BuilderZombiesArea private constructor(private val origin: Location) {
         private val DROP_OFFSETS = listOf(0 to 3, 3 to 0, 0 to -3, -3 to 0)
         private val PARTNER_OFFSETS = listOf(2 to 0, 0 to 2, -2 to 0, 0 to -2)
 
-        fun create(anchor: Location): BuilderZombiesArea? {
+        fun create(anchor: Location, count: Int = 1): BuilderZombiesArea? {
             if (anchor.world?.name != WORLD || !anchor.x.isFinite() || !anchor.y.isFinite() || !anchor.z.isFinite() ||
-                !anchor.yaw.isFinite() || !anchor.pitch.isFinite() || anchor.y - anchor.blockY > .15) return null
-            val origin = anchor.clone().apply {
-                x = blockX + .5
-                y = blockY.toDouble()
-                z = blockZ + .5
+                !anchor.yaw.isFinite() || !anchor.pitch.isFinite() || count !in 1..MAX_PLAYERS) return null
+            val world = anchor.world
+            for ((dx, dz) in CENTERS) {
+                val x = anchor.blockX + dx
+                val z = anchor.blockZ + dz
+                if (!world.isChunkLoaded(x shr 4, z shr 4)) continue
+                // Stop at the first surface, even if it is water or a low roof. Never dig through it.
+                val bottom = maxOf(world.minHeight, anchor.blockY - SEARCH_DEPTH - 1)
+                val top = minOf(world.maxHeight - 1, anchor.blockY)
+                val floor = (top downTo bottom).firstOrNull { !world.getBlockAt(x, it, z).type.isAir } ?: continue
+                val origin = Location(world, x + .5, floor + 1.0, z + .5, anchor.yaw, anchor.pitch)
+                val area = BuilderZombiesArea(origin)
+                if (area.canEnter(anchor) && area.playerSpawns(count) != null) return area
             }
-            return BuilderZombiesArea(origin).takeIf(BuilderZombiesArea::ready)
+            return null
         }
     }
 }

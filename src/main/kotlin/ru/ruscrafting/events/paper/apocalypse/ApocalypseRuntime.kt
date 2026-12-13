@@ -293,12 +293,13 @@ class ApocalypseRuntime internal constructor(
     }
 
     private fun unloadIfIdle(immediate: Boolean): Boolean {
-        if (openingWorld || active.isNotEmpty() || this in admissions.values || world?.players?.isNotEmpty() == true ||
-            checkpointPending || stocking.isNotEmpty()) {
+        if (openingWorld || active.isNotEmpty() || this in admissions.values || world?.players?.isNotEmpty() == true) {
             idleTicks = 0
             return false
         }
         if (!immediate && ++idleTicks < IDLE_UNLOAD_TICKS) return false
+        // A pending final save delays unloading, but does not restart the empty world's grace period.
+        if (checkpointPending || stocking.isNotEmpty()) return false
         val retiring = world
         if (retiring != null) {
             if (journal != null && idleCheckpoint !== state) {

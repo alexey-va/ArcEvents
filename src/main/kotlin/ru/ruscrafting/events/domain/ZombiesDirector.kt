@@ -4,9 +4,9 @@ import java.util.UUID
 
 enum class ZombiesPhase { INTERMISSION, WAVE, WON, LOST }
 enum class ZombiesStatus { ALIVE, DOWNED, WAITING, LEFT }
-enum class ZombieKind(val killPoints: Int, val assistPoints: Int) {
+enum class ZombieKind(val killPoints: Int, val assistPoints: Int, val damageTaken: Double = 1.0) {
     WALKER(100, 50), RUNNER(125, 50), BRUTE(500, 150),
-    STRONG(175, 75), BLOATER(150, 75), BOSS(1500, 300),
+    STRONG(175, 75), BLOATER(150, 75), BOSS(1500, 300, .8), ARMORED(175, 75, .75),
 }
 enum class ZombiesOffer(val basePrice: Int) { AMMO(150), MYSTERY(650), POWER(1000), VITALITY(1500) }
 
@@ -30,7 +30,7 @@ enum class ZombiesGear(
     fun pointCost(bench: Int): Int = if (this == BENCH) points * (bench + 1) else points
 }
 
-enum class ZombiesDifficulty(val defaultWaves: Int) { CLASSIC(10), EASY(25), HARD(35), HARDCORE(50), INSANE(1) }
+enum class ZombiesDifficulty(val defaultWaves: Int) { CLASSIC(10), EASY(15), HARD(25), HARDCORE(35), INSANE(1) }
 
 data class ZombiesRules(
     val waves: Int = ZombiesDifficulty.CLASSIC.defaultWaves,
@@ -80,6 +80,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
         private set
     var wave = 0
         private set
+    val bruteWave: Boolean get() = rules.difficulty == ZombiesDifficulty.CLASSIC && wave > 0 && wave % 5 == 0
     private val clearedWaves = mutableSetOf<Int>()
     val completedWaves: Int get() = clearedWaves.size
     var pending = 0
@@ -143,24 +144,25 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
         return scheduled
     }
 
-    private fun scheduledKind(): ZombieKind {
-        if (rules.difficulty == ZombiesDifficulty.INSANE) return ZombieKind.BOSS
-        if (wave % 5 == 0 && spawned == 0) return ZombieKind.BRUTE
-        return when (rules.difficulty) {
-            ZombiesDifficulty.HARD -> when (spawned % 8) {
-                2, 5, 7 -> ZombieKind.RUNNER
-                4 -> if (wave >= 3) ZombieKind.STRONG else ZombieKind.WALKER
-                6 -> if (wave >= 5) ZombieKind.BLOATER else ZombieKind.WALKER
-                else -> ZombieKind.WALKER
-            }
-            ZombiesDifficulty.HARDCORE -> when (spawned % 6) {
-                1, 3 -> ZombieKind.RUNNER
-                2 -> ZombieKind.STRONG
-                4 -> ZombieKind.BLOATER
-                else -> ZombieKind.WALKER
-            }
-            else -> if (wave >= 3 && spawned % 3 == 2) ZombieKind.RUNNER else ZombieKind.WALKER
+    private fun scheduledKind(): ZombieKind = when (rules.difficulty) {
+        ZombiesDifficulty.CLASSIC -> when {
+            bruteWave && spawned == 0 -> ZombieKind.BRUTE
+            wave >= 3 && spawned % 3 == 2 -> ZombieKind.RUNNER
+            else -> ZombieKind.WALKER
         }
+        ZombiesDifficulty.EASY -> ZombieKind.WALKER
+        ZombiesDifficulty.HARD -> when (spawned % 8) {
+            2, 5, 7 -> ZombieKind.RUNNER
+            6 -> ZombieKind.BLOATER
+            else -> ZombieKind.WALKER
+        }
+        ZombiesDifficulty.HARDCORE -> when (spawned % 6) {
+            1, 3 -> ZombieKind.RUNNER
+            2 -> ZombieKind.ARMORED
+            4 -> ZombieKind.BLOATER
+            else -> ZombieKind.WALKER
+        }
+        ZombiesDifficulty.INSANE -> ZombieKind.BOSS
     }
 
     /** Called once after the native owner removes a known mob. Missing/despawned mobs carry no award. */

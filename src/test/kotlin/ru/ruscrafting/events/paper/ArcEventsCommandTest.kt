@@ -219,13 +219,14 @@ class ArcEventsCommandTest : StringSpec({
         verify(exactly = 1) { locale.render("command.player-only", console, emptyMap()) }
     }
 
-    "Zombies duo practice resolves one exact guest only in the builder world" {
+    "Zombies practice resolves up to two distinct exact guests only in the builder world" {
         val tester = mockk<Player>(relaxed = true) {
             every { uniqueId } returns java.util.UUID.randomUUID()
             every { hasPermission("arcevents.play") } returns true
             every { hasPermission("arcevents.admin") } returns true
         }
         val guest = mockk<Player> { every { uniqueId } returns java.util.UUID.randomUUID() }
+        val second = mockk<Player> { every { uniqueId } returns java.util.UUID.randomUUID() }
         val console = mockk<CommandSender>(relaxed = true) { every { hasPermission("arcevents.admin") } returns true }
         val zombiesService = mockk<ArcEventsService>()
         val locale = mockk<ArcEventsLocale>(relaxed = true)
@@ -235,27 +236,33 @@ class ArcEventsCommandTest : StringSpec({
         every { plugin.server.getPlayerExact("Tester") } returns tester
         every { plugin.server.getPlayerExact("Other") } returns null
         every { plugin.server.getPlayerExact("OtherPlayer") } returns guest
+        every { plugin.server.getPlayerExact("ReadyGuest") } returns second
         every { zombiesService.isBuilderZombiesWorld(tester) } returns false
 
         zombiesCommand.onCommand(tester, command, "events", start + "OtherPlayer") shouldBe true
         zombiesCommand.onTabComplete(tester, command, "events", start + "ot") shouldBe emptyList()
-        verify(exactly = 1) { locale.render("debug.reason.arena-unavailable", tester, emptyMap()) }
+        verify(exactly = 1) { locale.render("debug.reason.builder-area-unavailable", tester, emptyMap()) }
         every { zombiesService.isBuilderZombiesWorld(tester) } returns true
         every { zombiesService.builderZombiesReadyNames(tester) } returns listOf("OtherPlayer", "ReadyGuest")
         zombiesCommand.onTabComplete(tester, command, "events", start + "ot") shouldBe listOf("OtherPlayer")
+        zombiesCommand.onTabComplete(tester, command, "events", start + arrayOf("OtherPlayer", "")) shouldBe listOf("ReadyGuest")
         zombiesCommand.onCommand(tester, command, "events", start + "Other") shouldBe true
         zombiesCommand.onCommand(tester, command, "events", start + "Tester") shouldBe true
-        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "extra")) shouldBe true
+        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "OtherPlayer")) shouldBe true
         zombiesCommand.onCommand(console, command, "events", start + "OtherPlayer") shouldBe true
         verify(exactly = 1) { locale.render("debug.reason.player-not-found", tester, emptyMap()) }
         verify(exactly = 2) { locale.render("debug.reason.invalid-argument", tester, emptyMap()) }
         verify(exactly = 1) { locale.render("command.player-only", console, emptyMap()) }
         verify(exactly = 0) { zombiesService.startZombiesPractice(any(), any(), any()) }
 
-        every { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, guest) } returns
+        every { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest)) } returns
             CompletableFuture.completedFuture(DebugMutationResult.APPLIED)
         zombiesCommand.onCommand(tester, command, "events", start + "OtherPlayer") shouldBe true
-        verify(exactly = 1) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, guest) }
+        verify(exactly = 1) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest)) }
+        every { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest, second)) } returns
+            CompletableFuture.completedFuture(DebugMutationResult.APPLIED)
+        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "ReadyGuest")) shouldBe true
+        verify(exactly = 1) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest, second)) }
         verify(exactly = 0) { zombiesService.startZombiesPractice(any(), any()) }
     }
 
