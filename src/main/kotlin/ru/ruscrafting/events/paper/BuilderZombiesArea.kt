@@ -1,90 +1,164 @@
 package ru.ruscrafting.events.paper
 
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
+import org.bukkit.Material
+import org.bukkit.World
+import org.bukkit.block.Sign
+import org.bukkit.block.data.type.Slab
+import org.bukkit.block.sign.Side
 import org.bukkit.util.Vector
 import ru.ruscrafting.events.config.EventBounds
 import ru.ruscrafting.events.config.EventLocation
+import java.util.concurrent.CompletableFuture
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.hypot
 
-/** Loaded terrain around the tester. Locations here are safe to read and never built or leased from disk. */
-class BuilderZombiesArea private constructor(private val origin: Location) {
+/** The signed entrance, tunnel and first courtyard in builder_flat. Never modifies the map. */
+class BuilderZombiesArea internal constructor(private val origin: Location, private val marker: Location? = null) {
     private val world = origin.world
     val anchor: Location get() = origin.clone()
     val bounds = EventBounds(
-        EventLocation(world.name, origin.x - RADIUS, origin.y - 1, origin.z - RADIUS),
-        EventLocation(world.name, origin.x + RADIUS, origin.y + 8, origin.z + RADIUS),
+        EventLocation(world.name, origin.x - 3.5, origin.y - 2, origin.z - 25.5),
+        EventLocation(world.name, origin.x + 143.5, origin.y + 8, origin.z + 24.5),
     )
 
     fun contains(location: Location): Boolean {
         val (minimum, maximum) = bounds
-        return location.world?.uid == world.uid && location.x in minimum.x..maximum.x &&
-            location.y in minimum.y..maximum.y && location.z in minimum.z..maximum.z
+        return location.world === world && location.x in minimum.x..<maximum.x &&
+            location.y in minimum.y..maximum.y && location.z in minimum.z..<maximum.z &&
+            (location.x >= origin.x + 66.5 || location.z in origin.z - 5.5..<origin.z + 6.5)
     }
 
-    // The original position can be in Creative flight. The higher limit only applies before landing.
-    internal fun canEnter(at: Location): Boolean = at.world === world && abs(at.x - origin.x) <= RADIUS &&
-        abs(at.z - origin.z) <= RADIUS && at.y in origin.y - 1..origin.y + SEARCH_DEPTH + 1
-
-    fun ready(): Boolean = usableFloor(origin) && spawnLocations(listOf(origin)).isNotEmpty() && dropLocations().isNotEmpty()
+    // Before the snapshot is committed the whole party can still be anywhere in this world.
+    internal fun canEnter(at: Location): Boolean = at.world === world
 
     internal fun playerSpawns(count: Int): List<EventLocation>? {
-        if (count !in 1..MAX_PLAYERS || !ready()) return null
-        val points = mutableListOf(origin)
-        if (count > 1) for (partner in floorLocations(PARTNER_OFFSETS)) {
-            if (usableFloor(partner, origin) && spawnLocations(points + partner).isNotEmpty()) points += partner
-            if (points.size == count) break
-        }
-        if (points.size != count) return null
-        return points.map { EventLocation(world.name, it.x, it.y, it.z, it.yaw, it.pitch) }
+        if (count !in 1..MAX_PLAYERS) return null
+        val spawns = List(count) { EventLocation(world.name, origin.x, origin.y, origin.z + it, origin.yaw, origin.pitch) }
+        return spawns.takeIf(::readyFor)
     }
 
+    fun ready(): Boolean = playerSpawns(1) != null
+
     internal fun readyFor(spawns: List<EventLocation>): Boolean {
-        lanes = openLanes()
+        if (marker != null) {
+            if (!world.isChunkLoaded(marker.blockX shr 4, marker.blockZ shr 4)) return false
+            val sign = marker.block.state as? Sign ?: return false
+            val plain = PlainTextComponentSerializer.plainText()
+            if (sign.getSide(Side.FRONT).lines().none { plain.serialize(it).trim().equals("старт", true) }) return false
+        }
         val points = spawns.map { Location(world, it.x, it.y, it.z) }
-        return points.all(::usableFloor) && spawnLocations(points).isNotEmpty() && dropLocations().isNotEmpty()
+        if (points.isEmpty() || !points.all(::usableFloor)) return false
+        refreshRoutes(points)
+        return spawnLocations(points).isNotEmpty() && dropLocations().isNotEmpty()
     }
+
+    private data class Cell(val x: Int, val z: Int)
+    private data class Route(val next: Cell, val distance: Int)
+    private val routes = linkedMapOf<Cell, Route>()
+    private val sources = mutableListOf<Cell>()
+
+    // One bounded flood from the living players serves every actor. No diagonal corner cutting.
+    internal fun refreshRoutes(players: List<Location>) {
+        routes.clear()
+        sources.clear()
+        val frontier = ArrayDeque<Cell>()
+        val visited = hashSetOf<Cell>()
+        for (player in players) {
+            if (!contains(player)) continue
+            val start = Cell(player.blockX, player.blockZ)
+            sources += start
+            // A player can stand on a car or a pile of rubble. Approach from the nearest clear tile.
+            val seed = NEARBY.firstNotNullOfOrNull { (dx, dz) ->
+                Cell(start.x + dx, start.z + dz).takeIf { footing(it.x, it.z) != null }
+            } ?: continue
+            if (visited.add(seed)) {
+                routes[seed] = Route(seed, 0)
+                frontier += seed
+            }
+        }
+        while (frontier.isNotEmpty()) {
+            val current = frontier.removeFirst()
+            val depth = routes.getValue(current).distance
+            if (depth >= ROUTE_DEPTH) continue
+            for ((dx, dz) in STEPS) {
+                val cell = Cell(current.x + dx, current.z + dz)
+                if (!visited.add(cell) || footing(cell.x, cell.z) == null) continue
+                routes[cell] = Route(current, depth + 1)
+                frontier += cell
+            }
+        }
+    }
+
+    private fun Cell.point() = Location(world, x + .5, origin.y, z + .5)
 
     internal fun spawnLocations(players: List<Location>): List<Location> {
         if (players.isEmpty()) return emptyList()
-        return floorLocations(lanes).map { point -> point to players.minOf(point::distanceSquared) }
-            .filter { (_, distance) -> distance >= 64 }
-            .sortedByDescending { (_, distance) -> distance }
-            .map { (point, _) -> point }
+        if (sources.size != players.size || players.indices.any { i ->
+                sources[i].x != players[i].blockX || sources[i].z != players[i].blockZ
+            }) refreshRoutes(players)
+        return routes.asSequence().filter { it.value.distance in 10..18 }
+            .map { it.key.point() }.filter { point -> players.all { it.distanceSquared(point) >= 64 } && usableFloor(point) }
+            .sortedByDescending { point -> players.minOf(point::distanceSquared) }.take(16).toList()
     }
 
-    internal fun dropLocations(): List<Location> = floorLocations(DROP_OFFSETS).filter { usableFloor(it, origin) }
+    internal fun dropLocations(): List<Location> = routes.asSequence()
+        .filter { it.value.distance in 3..6 }.map { it.key.point() }
+        .filter { point -> sources.none { it.x == point.blockX && it.z == point.blockZ } && usableFloor(point) }
+        .sortedBy { it.distanceSquared(origin.clone().add(0.0, 0.0, 4.0)) }.take(4).toList()
 
-    // Builders can change the terrain during the countdown. Recheck approaches before play, not on every tick.
-    private var lanes = openLanes()
-    private fun openLanes() = SPAWN_OFFSETS.filter { (x, z) ->
-        val steps = maxOf(abs(x), abs(z))
-        var previous = origin
-        (1..steps).all { step ->
-            val next = origin.clone().add(x.toDouble() * step / steps, 0.0, z.toDouble() * step / steps)
-            usableFloor(next, previous).also { previous = next }
+    internal fun usableFloor(point: Location): Boolean = contains(point) && point.y == origin.y &&
+        footing(point.blockX, point.blockZ, placement = true) == origin.y
+
+    /** Full-height clearance for the boss, including the half step past the rubble beside the sign. */
+    private fun footing(x: Int, z: Int, placement: Boolean = false): Double? {
+        val y = origin.blockY
+        if (!contains(Location(world, x + .5, origin.y, z + .5)) || !world.isChunkLoaded(x shr 4, z shr 4)) return null
+        val base = world.getBlockAt(x, y - 1, z).type
+        if (!base.isOccluding || base == Material.MAGMA_BLOCK) return null
+        val feet = world.getBlockAt(x, y, z)
+        val height = when {
+            feet.type.isAir -> origin.y
+            placement -> return null
+            feet.type == Material.REDSTONE_WIRE -> origin.y
+            feet.type == Material.COBBLESTONE_SLAB && (feet.blockData as? Slab)?.let {
+                it.type == Slab.Type.BOTTOM && !it.isWaterlogged
+            } == true -> origin.y + .5
+            else -> return null
         }
+        for (dy in 1..3) if (!world.getBlockAt(x, y + dy, z).type.isAir) return null
+        return height
     }
 
-    internal fun usableFloor(point: Location): Boolean = usableFloor(point, point)
+    internal fun hasRoute(from: Location): Boolean = contains(from) && Cell(from.blockX, from.blockZ) in routes
 
     internal fun pursuitStep(from: Location, target: Location, step: Double): Location? {
         if (!contains(from) || !contains(target) || step <= 0) return null
-        val direction = target.toVector().subtract(from.toVector()).setY(0.0)
-        val distance = direction.length()
-        if (distance <= 1.45) return null
-        val delta = direction.multiply(minOf(step, distance - 1.45) / distance)
-        // ponytail: ground-only pursuit with a sideways step around small obstacles. An idle actor can respawn.
-        for ((x, z) in listOf(delta.x to delta.z, delta.x to 0.0, 0.0 to delta.z)) {
-            if (x * x + z * z < .000001) continue
-            val destination = from.clone().add(x, 0.0, z)
-            if (usableFloor(destination, from)) {
-                destination.direction = direction
-                return destination
+        val tile = Cell(from.blockX, from.blockZ)
+        val route = routes[tile] ?: return null
+        if (route.distance <= 1 && hypot(target.x - from.x, target.z - from.z) <= 1.45) return null
+        val next = route.next
+        // Finish the previous segment before turning: every actor remains centred in a one-block passage.
+        val turning = next.x != tile.x && abs(from.z - tile.z - .5) > .0001 ||
+            next.z != tile.z && abs(from.x - tile.x - .5) > .0001
+        val goal = if (turning) tile else next
+        val dx = goal.x + .5 - from.x
+        val dz = goal.z + .5 - from.z
+        val distance = hypot(dx, dz)
+        if (distance < .0001) return null
+        val scale = minOf(step / distance, 1.0)
+        val x = from.x + dx * scale
+        val z = from.z + dz * scale
+        var y = origin.y
+        for (bx in floor(x - HALF_WIDTH).toInt()..floor(x + HALF_WIDTH).toInt()) {
+            for (bz in floor(z - HALF_WIDTH).toInt()..floor(z + HALF_WIDTH).toInt()) {
+                y = maxOf(y, footing(bx, bz) ?: return null)
             }
         }
-        return null
+        return Location(world, x, y, z).apply { direction = Vector(dx, 0.0, dz) }
     }
 
     internal fun loadedRange(start: Location, direction: Vector, maximum: Double): Double =
@@ -100,58 +174,29 @@ class BuilderZombiesArea private constructor(private val origin: Location) {
             world.rayTraceBlocks(start, direction, distance, FluidCollisionMode.NEVER, true) == null
     }
 
-    private fun usableFloor(point: Location, from: Location): Boolean {
-        if (!contains(point) || point.y != origin.y || from.y != origin.y) return false
-        val y = point.blockY
-        if (y <= world.minHeight || y + 3 >= world.maxHeight) return false
-        // A scaled boss is just under one block wide and just over three blocks tall.
-        val minX = floor(minOf(point.x, from.x) - HALF_WIDTH).toInt()
-        val maxX = floor(maxOf(point.x, from.x) + HALF_WIDTH).toInt()
-        val minZ = floor(minOf(point.z, from.z) - HALF_WIDTH).toInt()
-        val maxZ = floor(maxOf(point.z, from.z) + HALF_WIDTH).toInt()
-        for (x in minX..maxX) for (z in minZ..maxZ) {
-            if (!world.isChunkLoaded(x shr 4, z shr 4) || !world.getBlockAt(x, y - 1, z).type.isOccluding) return false
-            // Passable blocks can include pressure plates, tripwire, fire or liquids.
-            if ((y..y + 3).any { !world.getBlockAt(x, it, z).type.isAir }) return false
-        }
-        return true
-    }
-
-    private fun floorLocations(offsets: List<Pair<Int, Int>>): List<Location> =
-        offsets.mapNotNull { (x, z) -> origin.clone().add(x.toDouble(), 0.0, z.toDouble()).takeIf(::usableFloor) }
-
     companion object {
-        private const val WORLD = "builder_flat"
         internal const val MAX_PLAYERS = 3
-        private const val RADIUS = 18.0
-        private const val SEARCH_DEPTH = 64
+        private const val ROUTE_DEPTH = 24
         private const val HALF_WIDTH = .49
-        private val CENTERS = listOf(0 to 0, 1 to 0, 0 to 1, -1 to 0, 0 to -1,
-            1 to 1, -1 to 1, -1 to -1, 1 to -1, 3 to 0, 0 to 3, -3 to 0, 0 to -3)
-        private val SPAWN_OFFSETS = listOf(
-            10 to 0, 7 to 7, 0 to 10, -7 to 7, -10 to 0, -7 to -7, 0 to -10, 7 to -7,
-            14 to 0, 10 to 10, 0 to 14, -10 to 10, -14 to 0, -10 to -10, 0 to -14, 10 to -10,
-        )
-        private val DROP_OFFSETS = listOf(0 to 3, 3 to 0, 0 to -3, -3 to 0)
-        private val PARTNER_OFFSETS = listOf(2 to 0, 0 to 2, -2 to 0, 0 to -2)
+        private val STEPS = listOf(1 to 0, 0 to 1, 0 to -1, -1 to 0)
+        private val NEARBY = (-2..2).flatMap { x -> (-2..2).map { z -> x to z } }.sortedBy { (x, z) -> x * x + z * z }
+        private const val SIGN_X = -80
+        private const val SIGN_Y = 70
+        private const val SIGN_Z = -33
 
-        fun create(anchor: Location, count: Int = 1): BuilderZombiesArea? {
-            if (anchor.world?.name != WORLD || !anchor.x.isFinite() || !anchor.y.isFinite() || !anchor.z.isFinite() ||
-                !anchor.yaw.isFinite() || !anchor.pitch.isFinite() || count !in 1..MAX_PLAYERS) return null
-            val world = anchor.world
-            for ((dx, dz) in CENTERS) {
-                val x = anchor.blockX + dx
-                val z = anchor.blockZ + dz
-                if (!world.isChunkLoaded(x shr 4, z shr 4)) continue
-                // Stop at the first surface, even if it is water or a low roof. Never dig through it.
-                val bottom = maxOf(world.minHeight, anchor.blockY - SEARCH_DEPTH - 1)
-                val top = minOf(world.maxHeight - 1, anchor.blockY)
-                val floor = (top downTo bottom).firstOrNull { !world.getBlockAt(x, it, z).type.isAir } ?: continue
-                val origin = Location(world, x + .5, floor + 1.0, z + .5, anchor.yaw, anchor.pitch)
-                val area = BuilderZombiesArea(origin)
-                if (area.canEnter(anchor) && area.playerSpawns(count) != null) return area
-            }
-            return null
+        /** Only the existing entrance chunks. Paper loads them before any reservation or inventory change. */
+        fun prepare(world: World): CompletableFuture<Void> {
+            val loads = (-6..-4).flatMap { x -> (-3..-2).mapNotNull { z ->
+                if (world.isChunkLoaded(x, z)) null else world.getChunkAtAsync(x, z, false)
+            } }
+            return CompletableFuture.allOf(*loads.toTypedArray())
+        }
+
+        fun create(world: World, count: Int): BuilderZombiesArea? {
+            if (world.name != "builder_flat") return null
+            val marker = Location(world, SIGN_X.toDouble(), SIGN_Y.toDouble(), SIGN_Z.toDouble())
+            val start = Location(world, SIGN_X - .5, SIGN_Y.toDouble(), SIGN_Z + .5, -90f, 0f)
+            return BuilderZombiesArea(start, marker).takeIf { it.playerSpawns(count) != null }
         }
     }
 }

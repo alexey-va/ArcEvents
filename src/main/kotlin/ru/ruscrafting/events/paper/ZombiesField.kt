@@ -21,6 +21,18 @@ import ru.ruscrafting.events.domain.ZombiesDirector
 import ru.ruscrafting.events.domain.ZombiesGear
 import java.util.UUID
 
+internal enum class TurretLevel(val requiredWaves: Int, val cooldownMs: Long, val accent: Material) {
+    I(0, 1800, Material.COPPER_BLOCK),
+    II(2, 1600, Material.GOLD_BLOCK),
+    III(5, 1400, Material.DIAMOND_BLOCK);
+
+    val next: TurretLevel? get() = entries.getOrNull(ordinal + 1)
+
+    fun labels(locale: ArcEventsLocale) = mapOf("level" to locale.text(name), "cooldown" to locale.text(cooldownMs))
+}
+
+internal data class TurretProgress(val level: TurretLevel, val waves: Int)
+
 /** Temporary supplies, actors and effects inside the existing Zombies arena lease. */
 internal class ZombiesField(
     private val world: World,
@@ -50,6 +62,8 @@ internal class ZombiesField(
         val location: Location,
         val visual: ZombiesGearVisual,
         var durability: Int,
+        val placedAfterWaves: Int,
+        var level: TurretLevel = TurretLevel.I,
         var nextUseAt: Long = 0,
     )
 
@@ -72,6 +86,22 @@ internal class ZombiesField(
     private var nextSmokeFrame = 0L
 
     fun hasPendingDrop() = drops.isNotEmpty()
+    fun turretProgress(owner: UUID): TurretProgress? = turrets[owner]?.let {
+        TurretProgress(it.level, director.completedWaves - it.placedAfterWaves)
+    }
+
+    fun waveCleared() {
+        for ((owner, turret) in turrets) {
+            val next = turret.level.next ?: continue
+            if (director.completedWaves - turret.placedAfterWaves < next.requiredWaves) continue
+            turret.level = next
+            turret.visual.setTurretLevel(next)
+            viewers().firstOrNull { it.uniqueId == owner }?.let { player ->
+                player.sendEventMessage(locale.render("zombies.field.turret-upgraded", player, next.labels(locale)))
+            }
+        }
+    }
+
     fun status() = "airdrop=${drops.count { it.expiresAt != Long.MAX_VALUE }}/${drops.size} " +
         "barriers=${barriers.size} turrets=${turrets.size} smoke=${clouds.size}"
 
@@ -142,7 +172,7 @@ internal class ZombiesField(
             visual.close()
             return false
         }
-        placements[owner] = Placement(kind, point, visual, if (kind == ZombiesGear.WIRE) 12 else 24)
+        placements[owner] = Placement(kind, point, visual, if (kind == ZombiesGear.WIRE) 12 else 24, director.completedWaves)
         visual.showTo(viewers())
         return true
     }
@@ -187,7 +217,7 @@ internal class ZombiesField(
         if (range <= 0) return false
         val hit = world.rayTrace(muzzle, direction, range, FluidCollisionMode.NEVER, true, .1) { it.uniqueId in targets }
         if (!director.buyGear(player.uniqueId, kind)) return false
-        turret.nextUseAt = now + 1800
+        turret.nextUseAt = now + turret.level.cooldownMs
         turret.visual.faceShot(direction)
         val impact = hit?.hitPosition?.add(direction.clone().multiply(-.12))?.toLocation(world)
             ?: muzzle.clone().add(direction.clone().multiply(range))

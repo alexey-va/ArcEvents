@@ -44,8 +44,10 @@ internal class ZombiesSupplyDialog(
             locale.render(keys + key, player, values).decoration(TextDecoration.ITALIC, false)
         val values = mapOf("points" to locale.text(state.points), "copper" to locale.text(state.copper),
             "powder" to locale.text(state.powder), "iron" to locale.text(state.iron), "bench" to locale.text(state.bench))
+        val turret = adventure.turretProgress(player)
         val actions = ZombiesGear.entries.filter { it.requiredBench <= state.bench && (it != ZombiesGear.BENCH || state.bench < 2) }
             .mapNotNull { gear ->
+                if (gear == ZombiesGear.TURRET && turret != null) return@mapNotNull null
                 if (!adventure.director.canBuyGear(player.uniqueId, gear)) return@mapNotNull null
                 val id = gear.name.lowercase()
                 val costs = mapOf("cost" to locale.text(gear.pointCost(state.bench)), "copper" to locale.text(gear.copper),
@@ -58,8 +60,18 @@ internal class ZombiesSupplyDialog(
                         player.sendEventActionBar(text(if (applied) "done" else "unavailable"))
                     })
             }
-        val body = Component.join(JoinConfiguration.newlines(), text("balance", values), text("instructions"),
-            if (state.bench < 2) text("recipes") else Component.empty())
+        val body = Component.join(JoinConfiguration.newlines(), buildList {
+            add(text("balance", values))
+            if (turret != null) {
+                val next = turret.level.next
+                val labels = turret.level.labels(locale)
+                add(if (next == null) text("turret-max", labels) else text("turret-progress", labels + mapOf(
+                    "waves" to locale.text(turret.waves), "target" to locale.text(next.requiredWaves), "next" to locale.text(next.name),
+                )))
+            }
+            add(text("instructions"))
+            if (state.bench < 2) add(text("recipes"))
+        })
         runtime.openInFlow(player, PaperDialogScreen(
             title = text("kit"),
             body = listOf(DialogTables.filledBody(listOf(listOf(body)), null, 328, listOf(1), DialogTables.PanelSkin.NAVY)),

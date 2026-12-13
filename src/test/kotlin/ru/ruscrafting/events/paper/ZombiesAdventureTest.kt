@@ -123,6 +123,79 @@ class ZombiesAdventureTest : StringSpec({
         }
     }
 
+    "a placed turret advances once per milestone, reuses its displays and leaves with its owner" {
+        withZombieController(multiplayer = true, builder = true) { f ->
+            val owner = f.player
+            val guest = requireNotNull(f.teammate)
+            val game = f.game
+            val director = game.director
+            game.start()
+            fun clearWave(number: Int) {
+                game.debugWave(number) shouldBe true
+                // Leave one live actor to exercise the real end-of-wave and supply callbacks.
+                game.debugSpawn(ZombieKind.WALKER) shouldBe true
+                while (director.pending > 0) director.removeEnemy(requireNotNull(director.spawn()), null, f.now)
+                val last = f.mobs.last()
+                game.hitByFirearm(owner, last, FirearmHit(last.location.toVector(), false), 1_000.0, f.match.toString()) shouldBe true
+            }
+            clearWave(1)
+            game.turretProgress(owner) shouldBe null
+            repeat(2) { game.debugGrant(owner) shouldBe true }
+            repeat(2) { game.fieldGear(owner, ZombiesGear.BENCH) shouldBe true }
+            f.aimAtFloor(0, -2)
+            val initial = director.players.getValue(owner.uniqueId)
+            game.fieldGear(owner, ZombiesGear.TURRET) shouldBe true
+            game.fieldGear(owner, ZombiesGear.TURRET) shouldBe false
+            director.players.getValue(owner.uniqueId) shouldBe initial.copy(iron = initial.iron - 4)
+            game.turretProgress(guest) shouldBe null
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.I, 0)
+            val parts = f.boards.toList()
+            parts.size shouldBe 8
+            val accents = parts.filter { it.blockData.material == Material.COPPER_BLOCK }
+            accents.size shouldBe 2
+            every { f.world.rayTrace(any<Location>(), any(), any<Double>(), FluidCollisionMode.NEVER, true, .1, any()) } returns null
+            fun checkCooldown(milliseconds: Long) {
+                f.now += 2_000
+                game.fieldGear(owner, ZombiesGear.HE) shouldBe true
+                val paid = director.players.getValue(owner.uniqueId)
+                f.now += milliseconds - 1
+                game.fieldGear(owner, ZombiesGear.AP) shouldBe false
+                director.players.getValue(owner.uniqueId) shouldBe paid
+                f.now++
+                game.fieldGear(owner, ZombiesGear.AP) shouldBe true
+                director.players.getValue(owner.uniqueId) shouldBe paid.copy(copper = paid.copper - 7, powder = paid.powder - 9)
+            }
+            checkCooldown(1800)
+            game.debugWave(8) shouldBe true
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.I, 0)
+            clearWave(8)
+            clearWave(8)
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.I, 1)
+            verify(exactly = 0) { f.locale.render("zombies.field.turret-upgraded", any(), any()) }
+            clearWave(9)
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.II, 2)
+            accents.forEach { it.blockData.material shouldBe Material.GOLD_BLOCK }
+            checkCooldown(1600)
+            clearWave(10)
+            clearWave(11)
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.II, 4)
+            clearWave(12)
+            game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.III, 5)
+            accents.forEach { it.blockData.material shouldBe Material.DIAMOND_BLOCK }
+            checkCooldown(1400)
+            clearWave(13)
+            verify(exactly = 2) { f.locale.render("zombies.field.turret-upgraded", owner, any()) }
+            verify(exactly = 0) { f.locale.render("zombies.field.turret-upgraded", guest, any()) }
+            f.boards shouldBe parts
+            director.players.getValue(owner.uniqueId).iron shouldBe initial.iron - 4
+            game.disconnect(owner)
+            game.turretProgress(owner) shouldBe null
+            game.close()
+            parts.forEach { verify(exactly = 1) { it.remove() } }
+            f.blockWrites shouldBe 0
+        }
+    }
+
     "builder pursuit, visible armor and death bursts follow the scheduled hardcore actors" {
         withZombieController(builder = true) { f ->
             f.startWave()
@@ -219,6 +292,50 @@ class ZombiesAdventureTest : StringSpec({
             f.game.director.players.getValue(f.player.uniqueId).points shouldBe 350
             f.game.down(f.player)
             f.game.buy(f.player, f.game.director.players.getValue(f.player.uniqueId), ZombiesOffer.AMMO) shouldBe false
+        }
+    }
+
+    "losing all tunnel approaches closes an empty wave once without loading or modifying the terrain" {
+        withZombieController(builder = true) { f ->
+            f.game.start()
+            every { f.world.isChunkLoaded(any<Int>(), any<Int>()) } returns false
+            f.now = 15_000
+            f.game.tick()
+            f.completed shouldBe emptyList()
+            f.now += 12_000
+            f.game.tick()
+            f.game.tick()
+            f.completed shouldBe listOf(false)
+            f.game.belongsTo(f.player) shouldBe false
+            f.blockWrites shouldBe 0
+        }
+    }
+
+    "a last enemy cut off beside the player cannot hold the wave open after all spawns have run out" {
+        withZombieController(builder = true) { f ->
+            val game = f.game
+            game.start()
+            game.debugWave(1) shouldBe true
+            game.debugSpawn(ZombieKind.WALKER) shouldBe true
+            val director = game.director
+            while (director.pending > 0) director.removeEnemy(requireNotNull(director.spawn()), null, f.now)
+            director.alive shouldBe 1
+            val mob = f.mobs.single()
+            mob.teleport(f.at.clone().add(2.0, 0.0, 0.0)) shouldBe true
+            // A builder has enclosed the player. There is no other valid approach on either side.
+            for ((x, z) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                f.block(f.at.blockX + x, f.at.blockY, f.at.blockZ + z).seed(Material.STONE)
+            }
+            game.tick()
+            f.now += 11_999
+            game.tick()
+            f.completed shouldBe emptyList()
+            f.now++
+            game.tick()
+            game.tick()
+            f.completed shouldBe listOf(false)
+            verify(exactly = 1) { mob.remove() }
+            f.blockWrites shouldBe 0
         }
     }
 
@@ -494,8 +611,11 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         every { displays.spawnText(any(), any()) } answers { mockk<PacketTextDisplay>(relaxed = true).also(signs::add) }
         every { displays.spawnBlock(any(), any()) } answers {
             val point = firstArg<Location>().clone()
+            var data = secondArg<BlockData>()
             mockk<PacketBlockDisplay>(relaxed = true).also { display ->
                 every { display.location } answers { point.clone() }
+                every { display.blockData } answers { data }
+                every { display.blockData = any() } answers { data = firstArg() }
                 boards += display
             }
         }
@@ -507,7 +627,7 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
                 weaponDisplays += display
             }
         }
-        builderArea = if (builder) requireNotNull(BuilderZombiesArea.create(at)) else null
+        builderArea = if (builder) BuilderZombiesArea(at.clone()) else null
         val rules = if (builder) ZombiesRules.forDifficulty(ZombiesDifficulty.HARDCORE) else ZombiesRules()
         game = ZombiesAdventure(plugin, locale, items, firearms, rules, match, world, listOfNotNull(player, teammate),
             active = { true }, isAlive = { true }, revivePlayer = {}, hurt = { target, amount -> hits += target to amount }, killed = { kills++ },
@@ -543,7 +663,9 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         check(!builder || world.isChunkLoaded(x shr 4, z shr 4)) { "Block read in an unloaded builder chunk" }
         return blocks.getOrPut(Triple(x, y, z)) {
             val material = if (builder) {
-                check(x in 1006..1042 && z in 1006..1042) { "Block read outside the builder area" }
+                check(requireNotNull(builderArea).contains(Location(world, x + .5, y.toDouble(), z + .5))) {
+                    "Block read outside the builder area at $x,$y,$z"
+                }
                 if (y == 80) Material.GRASS_BLOCK else Material.AIR
             } else ZombiesArenaGenerator.materialAt(x, y, z) ?: Material.AIR
             TerrainBlock(material, Location(world, x.toDouble(), y.toDouble(), z.toDouble()))

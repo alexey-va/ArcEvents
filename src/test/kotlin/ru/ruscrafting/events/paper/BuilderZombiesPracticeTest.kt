@@ -4,14 +4,21 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import net.kyori.adventure.text.Component
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.World
+import org.bukkit.block.Sign
+import org.bukkit.block.data.type.Slab
+import org.bukkit.block.sign.Side
+import org.bukkit.command.PluginCommandUtils
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Zombie
+import org.bukkit.event.player.PlayerCommandPreprocessEvent
 import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
+import ru.ruscrafting.events.network.QueueEntry
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ZombiesDifficulty
 import java.util.UUID
@@ -19,14 +26,14 @@ import java.util.concurrent.CompletableFuture
 import java.util.function.Consumer
 
 class BuilderZombiesPracticeTest : FunSpec({
-    test("flying above the builder site selects the floor without moving or modifying the input") {
+    test("the start sign anchors the party even if the host is flying above the far side of the map") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->
                 val world = f.builderSite()
                 val air = Location(world, 58.458, 79.896663, -35.522, 31f, -23f)
                 val original = air.clone()
-                val area = requireNotNull(BuilderZombiesArea.create(air))
-                area.anchor shouldBe Location(world, 58.5, 70.0, -35.5, 31f, -23f)
+                val area = requireNotNull(BuilderZombiesArea.create(world, 1))
+                area.anchor shouldBe Location(world, -80.5, 70.0, -32.5, -90f, 0f)
                 air shouldBe original
                 area.contains(air) shouldBe false
                 area.canEnter(air) shouldBe true
@@ -35,25 +42,65 @@ class BuilderZombiesPracticeTest : FunSpec({
         }
     }
 
-    test("closed paths are excluded and a flooded landing site fails without changing the map") {
+    test("actors round the wreck over the half slab and the entrance fails closed if the path or sign disappears") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->
                 val world = f.builderSite()
-                val start = Location(world, 58.5, 70.0, -35.5)
-                for (z in -54..-18) world.getBlockAt(62, 70, z).type = Material.IRON_BARS
-                val area = requireNotNull(BuilderZombiesArea.create(start))
-                val lanes = area.spawnLocations(listOf(start))
-                lanes.any { it.x < start.x } shouldBe true
-                lanes.none { it.x > 62 } shouldBe true
-                val spawns = requireNotNull(area.playerSpawns(1))
-                for (offset in -5..5) for (side in listOf(-5, 5)) {
-                    world.getBlockAt(58 + offset, 70, -36 + side).type = Material.IRON_BARS
-                    world.getBlockAt(58 + side, 70, -36 + offset).type = Material.IRON_BARS
+                val area = requireNotNull(BuilderZombiesArea.create(world, 1))
+                val target = area.anchor
+                area.dropLocations().first() shouldBe Location(world, -80.5, 70.0, -28.5)
+                for (entry in area.spawnLocations(listOf(target))) {
+                    var position = entry
+                    var crossed = false
+                    repeat(130) {
+                        position = area.pursuitStep(position, target, .25) ?: return@repeat
+                        if (position.blockX == -80 && position.blockZ == -29 && position.y == 70.5) crossed = true
+                    }
+                    crossed shouldBe true
+                    (position.distance(target) <= 1.45) shouldBe true
                 }
-                area.readyFor(spawns) shouldBe false
-                for (x in 55..61) for (z in -39..-33) world.getBlockAt(x, 70, z).type = Material.WATER
-                BuilderZombiesArea.create(start.clone().add(0.0, 10.0, 0.0)) shouldBe null
-                world.getBlockAt(58, 70, -36).type shouldBe Material.WATER
+                val bridge = world.getBlockAt(-80, 70, -29)
+                bridge.type shouldBe Material.COBBLESTONE_SLAB
+                val saved = bridge.blockData
+                bridge.type = Material.FIRE
+                area.ready() shouldBe false
+                bridge.type shouldBe Material.FIRE
+                bridge.blockData = saved
+                area.ready() shouldBe true
+                val marker = world.getBlockAt(-80, 70, -33)
+                marker.type = Material.AIR
+                area.ready() shouldBe false
+                BuilderZombiesArea.create(world, 1) shouldBe null
+                marker.type shouldBe Material.AIR
+            }
+        }
+    }
+
+    test("a leave while the tunnel is loading invalidates only this attempt and never captures the player") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val player = f.players.first()
+                player.isOp = true
+                val home = Location(f.builderSite(), 58.5, 70.0, -35.5)
+                player.teleport(home) shouldBe true
+                val waiting = CompletableFuture<QueueEntry?>()
+                every { f.network.queueEntry(any()) } returns waiting
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    val request = f.service.startZombiesPractice(player, ZombiesDifficulty.EASY)
+                    request.isDone shouldBe false
+                    f.service.leave(player)
+                    waiting.complete(null)
+                    request.join() shouldBe DebugMutationResult.PRECONDITION_FAILED
+                    f.service.escrowPending(player.uniqueId) shouldBe false
+                    f.service.matchState().first shouldBe null
+                    player.location shouldBe home
+                    f.service.startZombiesPractice(player, ZombiesDifficulty.EASY).join() shouldBe DebugMutationResult.APPLIED
+                    player.location shouldBe Location(home.world, -80.5, 70.0, -32.5, -90f, 0f)
+                } finally {
+                    f.service.close()
+                }
             }
         }
     }
@@ -71,7 +118,7 @@ class BuilderZombiesPracticeTest : FunSpec({
                 val guests = roster.drop(1)
                 admin.isOp = true
                 roster.forEachIndexed { index, player ->
-                    player.teleport(Location(world, 58.15 + index, 70.0, -35.35)) shouldBe true
+                    player.teleport(Location(world, 58.15 - index * 47, 70.0, -35.35)) shouldBe true
                 }
                 val original = roster.associateWith { it.location to it.inventory.contents.map { item -> item?.clone() } }
                 every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
@@ -84,12 +131,12 @@ class BuilderZombiesPracticeTest : FunSpec({
                     f.service.isParticipant(admin.uniqueId) shouldBe false
                     f.service.toggleBuilderZombiesReady(guests.last())
                     start() shouldBe DebugMutationResult.APPLIED
-                    roster.map { it.location }.distinct().size shouldBe 3
+                    roster.map { it.location }.toSet() shouldBe (0..2).map { Location(world, -80.5, 70.0, -32.5 + it, -90f, 0f) }.toSet()
                     roster.forEach { it.gameMode shouldBe GameMode.ADVENTURE }
                     f.service.builderZombiesReadyNames(admin) shouldBe emptyList()
                     f.advanceTime(16_000)
                     f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
-                    roster.map { it.location }.distinct().size shouldBe 3
+                    roster.map { it.location }.toSet() shouldBe (0..2).map { Location(world, -80.5, 70.0, -32.5 + it, -90f, 0f) }.toSet()
                     f.service.leave(guests.first())
                     f.paper.performTicks(3)
                     f.service.isParticipant(guests.first().uniqueId) shouldBe false
@@ -102,6 +149,51 @@ class BuilderZombiesPracticeTest : FunSpec({
                         player.inventory.contents.toList() shouldBe original.getValue(player).second
                         f.service.escrowPending(player.uniqueId) shouldBe false
                     }
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("Spawn replays the local spawn once as the departing player after restoring their inventory") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn")
+                    .replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]")
+                }
+                val admin = f.players.first()
+                admin.isOp = true
+                admin.gameMode = GameMode.CREATIVE
+                val initial = Location(f.builderSite(), 58.5, 70.0, -35.5)
+                admin.teleport(initial) shouldBe true
+                val original = admin.inventory.contents.map { it?.clone() }
+                val spawn = f.paper.addSimpleWorld("rc_origin_spawn").spawnLocation
+                val cmi = PluginCommandUtils.createPluginCommand("cmi", f.paper.createSimplePlugin("CMI"))
+                var calls = 0
+                cmi.setExecutor { sender, _, _, args ->
+                    calls++
+                    sender shouldBe admin
+                    args.toList() shouldBe listOf("spawn")
+                    f.service.isParticipant(admin.uniqueId) shouldBe false
+                    f.service.escrowPending(admin.uniqueId) shouldBe false
+                    admin.gameMode shouldBe GameMode.CREATIVE
+                    admin.inventory.contents.toList() shouldBe original
+                    admin.teleport(spawn)
+                }
+                f.paper.server.commandMap.register("cmi", cmi) shouldBe true
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    f.service.useLocalPracticeSpawn(admin) shouldBe false
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY).join() shouldBe DebugMutationResult.APPLIED
+                    f.paper.callEvent(PlayerCommandPreprocessEvent(admin, "/spawn")).isCancelled shouldBe true
+                    f.paper.performTicks(4)
+                    calls shouldBe 1
+                    admin.location shouldBe spawn
+                    f.service.useLocalPracticeSpawn(admin) shouldBe false
                 } finally {
                     f.service.close()
                 }
@@ -125,7 +217,7 @@ class BuilderZombiesPracticeTest : FunSpec({
                 try {
                     f.paper.performTicks(2)
                     f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY).join() shouldBe DebugMutationResult.APPLIED
-                    admin.location.y shouldBe 70.0
+                    admin.location shouldBe Location(location.world, -80.5, 70.0, -32.5, -90f, 0f)
                     admin.gameMode shouldBe GameMode.ADVENTURE
                     f.service.leave(admin)
                     f.paper.performTicks(3)
@@ -158,8 +250,45 @@ private fun TttRoundFixture.builderSite(): World = object : WorldMock() {
         return type.cast(actor).also { function?.accept(it) }
     }
 }.also(paper.server::addWorld).apply {
-    for (x in 40..76) for (z in -54..-18) {
-        getBlockAt(x, 69, z).type = Material.GRASS_BLOCK
+    getBlockAt(58, 69, -36).type = Material.GRASS_BLOCK
+    loadChunk(3, -3)
+    for (x in -6..-4) for (z in -3..-2) loadChunk(x, z)
+    // Surveyed entrance, x = -83..-55 and z = -38..-26. Obstacles outside the path are solid.
+    val entrance = listOf(
+        "#############################",
+        "#!!.....rc............r......",
+        "!!!!.#######..######....###.r",
+        "#!!r.!#C##!...######....#C#..",
+        "###..!!##..!..##.###.r..###.r",
+        "##.S!!!...!!!...!.......###..",
+        "##.!......!!!.c!!!!....c###c.",
+        "##.!!.####.!c!#!!!!.....###..",
+        "##...######!###!c!..r..r....#",
+        "##.bt###C#######!...........#",
+        "###...r.....!.c..r........r.#",
+        "##.r......r............r.....",
+        "#############################",
+    )
+    entrance.forEachIndexed { row, cells ->
+        cells.forEachIndexed { col, cell ->
+            val x = col - 83
+            val z = row - 38
+            getBlockAt(x, 69, z).type = if (cell == '!') Material.MAGMA_BLOCK else Material.BLACK_CONCRETE
+            val feet = getBlockAt(x, 70, z)
+            when (cell) {
+                '.', '!' -> Unit
+                'S' -> {
+                    feet.type = Material.OAK_SIGN
+                    val sign = feet.state as Sign
+                    sign.getSide(Side.FRONT).line(0, Component.text("старт"))
+                    check(sign.update(true, false))
+                }
+                'b', 't' -> feet.blockData = (Material.COBBLESTONE_SLAB.createBlockData() as Slab).apply {
+                    type = if (cell == 'b') Slab.Type.BOTTOM else Slab.Type.TOP
+                }
+                'r' -> feet.type = Material.REDSTONE_WIRE
+                else -> feet.type = Material.STONE
+            }
+        }
     }
-    for (x in 2..4) for (z in -4..-2) loadChunk(x, z)
 }

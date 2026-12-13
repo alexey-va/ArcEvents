@@ -17,6 +17,7 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
     private val parts = mutableListOf<PacketBlockDisplay>()
     private val turretHead = mutableListOf<PacketBlockDisplay>()
     private val turretBarrel = mutableListOf<PacketBlockDisplay>()
+    private val turretAccents = mutableListOf<PacketBlockDisplay>()
     private var audience = emptySet<UUID>()
 
     init {
@@ -25,7 +26,7 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
 
         // Sixteenths relative to the floor for fixed parts and the gun pivot for moving parts. +Z faces forward.
         fun block(material: Material, x: Int, y: Int, z: Int, width: Int, height: Int, depth: Int,
-                  roll: Int = 0, mount: MutableList<PacketBlockDisplay>? = null) {
+                  roll: Int = 0, mount: MutableList<PacketBlockDisplay>? = null): PacketBlockDisplay {
             val size = Vector3f(width.toFloat(), height.toFloat(), depth.toFloat()).div(16f)
             val center = Vector3f(x.toFloat(), y.toFloat(), z.toFloat()).div(16f)
             val rotation = Quaternionf().rotationZ(Math.toRadians(roll.toDouble()).toFloat())
@@ -36,6 +37,7 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
             part.isVisibleByDefault = false
             part.transformation = Transformation(corner, rotation, size, Quaternionf())
             part.viewRange = .7f
+            return part
         }
 
         try {
@@ -61,10 +63,10 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
                 ZombiesGear.TURRET -> {
                     block(Material.DEEPSLATE_TILES, -6, 2, -1, 5, 4, 18)
                     block(Material.DEEPSLATE_TILES, 6, 2, -1, 5, 4, 18)
-                    block(Material.GREEN_TERRACOTTA, 0, 4, -1, 15, 4, 15)
+                    turretAccents += block(TurretLevel.I.accent, 0, 4, -1, 15, 4, 15)
                     block(Material.POLISHED_DEEPSLATE, 0, 8, 0, 8, 4, 8)
                     block(Material.GREEN_TERRACOTTA, 0, -1, -1, 12, 6, 12, mount = turretHead)
-                    block(Material.CYAN_TERRACOTTA, -2, 3, -2, 6, 2, 6, mount = turretHead)
+                    turretAccents += block(TurretLevel.I.accent, -2, 3, -2, 6, 2, 6, mount = turretHead)
                     block(Material.POLISHED_ANDESITE, 0, 0, 7, 3, 3, 10, mount = turretBarrel)
                     block(Material.POLISHED_BLACKSTONE, 0, 0, 12, 4, 4, 2, mount = turretBarrel)
                 }
@@ -74,6 +76,11 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
             close()
             throw failure
         }
+    }
+
+    fun setTurretLevel(level: TurretLevel) {
+        val accent = level.accent.createBlockData()
+        turretAccents.forEach { it.blockData = accent }
     }
 
     fun faceShot(direction: Vector) {
@@ -103,6 +110,7 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
         parts.clear()
         turretHead.clear()
         turretBarrel.clear()
+        turretAccents.clear()
         audience = emptySet()
     }
 

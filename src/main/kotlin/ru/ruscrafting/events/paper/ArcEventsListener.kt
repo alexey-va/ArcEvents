@@ -75,6 +75,7 @@ interface ArcEventsGameplayBoundary {
     fun pendingExit(playerId: UUID): Boolean = false
     fun leave(player: Player) = Unit
     fun leaveForTravel(player: Player, travel: () -> Boolean) = Unit
+    fun useLocalPracticeSpawn(player: Player): Boolean = false
     fun cancelPendingTransfer(player: Player) = Unit
     fun handleJoin(player: Player)
     fun handleQuit(player: Player)
@@ -665,12 +666,14 @@ class ArcEventsListener(
             }
             return
         }
+        val localSpawn = command == "spawn" && service.useLocalPracticeSpawn(player)
         if (!service.isParticipant(player.uniqueId) && !service.pendingExit(player.uniqueId)) {
             service.cancelPendingTransfer(player)
+            if (localSpawn) event.message = "/cmi spawn"
             return
         }
         event.isCancelled = true
-        service.leaveForTravel(player) { player.performCommand(command) }
+        service.leaveForTravel(player) { player.performCommand(if (localSpawn) "cmi spawn" else command) }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

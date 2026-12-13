@@ -683,7 +683,8 @@ admin:
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
     <prefix> <#e6fff3>Zombies practice <#c8c3b8>· Spawn or Parkour
-      <#e8dfd2>Stand on flat ground in <#f4d87a>builder_flat<#e8dfd2>.
+      <#e8dfd2>Start anywhere in <#f4d87a>builder_flat<#e8dfd2>.
+      <#e8dfd2>Your team teleports to the tunnel entrance sign.
       <#92bed8>/events admin zombies start easy [name] [name]
       <#e8dfd2>Omit names to play solo or invite up to two players.
       <#e8dfd2>Each teammate runs <#92bed8>/events zombies ready
@@ -865,7 +866,7 @@ debug:
     mutations-disabled: 'mutations are not allowed for this server id'
     wrong-node: 'a HOST node is required'
     arena-unavailable: 'the arena is not ready'
-    builder-area-unavailable: '<newline>  No room nearby for practice.<newline>  Stand on flat, open ground in builder_flat'
+    builder-area-unavailable: '<newline>  The start area in builder_flat is unavailable.<newline>  Check the tunnel entrance by the sign'
     busy: 'a match or reservation is already active'
     insufficient-players: 'the roster must fit the configured arena limits'
     no-match: 'there is no active match'
@@ -877,8 +878,8 @@ debug:
     role-invariant: 'both teams must remain represented'
     inventory-full: 'the inventory has no free slot'
     body-not-found: 'no body was found for that player'
-    guest-not-ready: '<newline>  Gather in builder_flat.<newline>  Each teammate must run <#92bed8>/events zombies ready'
-    guest-too-far: '<newline>  Gather at the starting point'
+    guest-not-ready: '<newline>  Everyone must be in builder_flat.<newline>  Each teammate must run <#92bed8>/events zombies ready'
+    guest-too-far: '<newline>  Teammates must be in builder_flat.<newline>  They can start anywhere in that world'
     precondition-failed: 'the scenario preconditions were not met'
     internal-error: 'an internal error occurred; details were logged'
 
@@ -1362,32 +1363,37 @@ zombies:
       - '  <white>gear name frag <#c8c3b8>· throw a grenade'
       - '  <white>stop <#c8c3b8>· end for everyone'
     join:
-      - '<white>Ready for practice?'
+      - '<white>Ready for tunnel practice?'
       - '<#f4d87a>/events zombies ready'
       - '<#c8c3b8>An admin starts the match.'
     ready:
-      - '<#9bd48d>Ready for practice'
+      - '<#9bd48d>Ready to start in the tunnel'
       - '<white>To cancel readiness'
       - '<#f4d87a>/events zombies ready'
     leave:
       - '<white>To leave practice'
       - '<#f4d87a>/events leave'
-  builder-ready-on: '<#9bd48d>You are ready. Tell the admin your name.'
+  builder-ready-on: '<#9bd48d>You are ready. Tell the admin your name.<newline>  <#e8dfd2>You will teleport to the tunnel at the start.'
   builder-ready-off: '<#e8dfd2>You are no longer ready.'
   builder-ready-world: '<#e8dfd2>Use this command in builder_flat on Spawn or Parkour.'
   builder-ready-active: '<#e8dfd2>Already in practice. To leave, use <#92bed8>/events leave'
+  builder-started: '<#9bd48d>Tunnel practice started! <#e8dfd2>Difficulty <#f4d87a><difficulty>'
+  builder-stopped: '<#e8dfd2>Tunnel practice has ended.'
   field:
     kit: '<#f2f0e6>Field workbench'
     kit-lore:
       - '<#f2f0e6>Right click for barriers, grenades and the turret'
       - '<#c8c3b8>Supplies last for this match.'
     balance: '<#e8dfd2><points> pts · Copper <copper> · Powder <powder> · Iron <iron> · Bench <bench>/2'
-    instructions: '<#e8dfd2>Aim at the floor to place gear. Aim to throw grenades or fire while near your turret.'
+    instructions: '<#e8dfd2>Aim at the floor to place gear.<newline>Aim to throw grenades or fire while near your turret.<newline><#c8c3b8>After placing a turret, clear 2 waves<newline>for level II and 5 in total for level III.'
     recipes: '<#c8c3b8>Level 1 unlocks smoke grenades. Level 2 unlocks the turret.'
     wire-action: '<#f2f0e6>Wire · <cost> pts'
     wall-action: '<#f2f0e6>Wall · <cost> pts'
     bench-action: '<#f2f0e6>Upgrade · <cost> pts'
     turret-action: '<#f2f0e6>Turret · <iron> iron'
+    turret-progress: '<#f4d87a>Turret <level> <#c8c3b8>· <#e8dfd2>Waves <waves>/<target> <#9bd48d>→ <next> <#c8c3b8>· Cooldown <cooldown> ms'
+    turret-max: '<#f4d87a>Turret <level> <#c8c3b8>· <#9bd48d>Max level <#c8c3b8>· Cooldown <cooldown> ms'
+    turret-upgraded: '<#9bd48d>Turret upgraded to level <#f4d87a><level><#9bd48d>!'
     he-action: '<#f2f0e6>HE shell · <copper> Cu, <powder> powder'
     ap-action: '<#f2f0e6>AP shell · <copper> Cu, <powder> powder'
     frag-action: '<#f2f0e6>Frag · <copper> Cu, <powder> powder'

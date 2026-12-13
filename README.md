@@ -700,18 +700,24 @@ On the ArcEvents host, run `/events admin zombies start <difficulty>`
 with `arcevents.admin`. The existing dedicated Store arena hosts the practice
 and ArcEvents restores the original inventory and position on exit.
 Inside `builder_flat` on Spawn or Parkour, the command starts a private practice in that world.
-Start alone or invite up to two nearby players. Each guest runs `/events zombies ready`.
-The administrator can then use `/events admin zombies start hardcore Alex Sam`.
-The sidebar lists the commands. The practice finds a clear landing and open
-approaches on loaded ground below the administrator, including in Creative
-flight. If there is no suitable space, move to a flat clearing and try again.
+Start alone or invite up to two players anywhere in that world. Each guest runs
+`/events zombies ready`. The administrator can then use
+`/events admin zombies start hardcore Alex Sam`. The sidebar lists the commands.
+The party faces east beside the “старт” sign at (-80, 70, -33), even when
+starting from Creative flight. An absent sign, unsafe landing or blocked
+entrance aborts the start. Only existing entrance chunks are loaded, with a
+seven-second deadline before player capture. The actors follow the walkable
+lanes around the wrecks and through the tunnel into the first courtyard.
 Each participant can claim the same landed crate once. The practice uses temporary actors, drops and
 deployable defenses. It leaves the blocks in place and restores each original
 inventory and position. Leave the public queue before starting. An administrator
 can stop practice with `/events admin zombies stop`, and each player can leave
-with `/events leave`. Public matches still run on the configured host.
+with `/events leave`, `/home` or `/spawn`. The Spawn practice uses the player's
+local `/cmi spawn` when available. Public matches still run on the configured host.
 The available profiles are `classic` (configured rules), `easy` (15 waves),
 `hard` (25), `hardcore` (35) and `insane` (one boss).
+Field turrets start at level I. After two distinct waves cleared since placement
+they reach level II, and after five they reach III. The field kit shows progress.
 The public queue uses Classic rules. On a configured lab, the existing
 `debug bootstrap zombies <players...>` route also supports these profiles.
 

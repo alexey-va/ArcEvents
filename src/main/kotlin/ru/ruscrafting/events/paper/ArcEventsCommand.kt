@@ -506,8 +506,9 @@ class ArcEventsCommand internal constructor(
             val difficulty = parseZombiesDifficulty(args.getOrNull(1)?.takeIf { args.size in 2..4 })
                 ?: return debugResult(sender, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
             val tester = player(sender) ?: return
+            val builder = service.isBuilderZombiesWorld(tester)
             val start = if (args.size == 2) service.startZombiesPractice(tester, difficulty) else {
-                if (!service.isBuilderZombiesWorld(tester)) {
+                if (!builder) {
                     return debugResult(tester, startAction, DebugMutationResult.BUILDER_AREA_UNAVAILABLE, reply)
                 }
                 val guests = args.drop(2).map { name ->
@@ -521,7 +522,9 @@ class ArcEventsCommand internal constructor(
             start.whenComplete { result, failure ->
                 if (plugin.isEnabled) Tasks.scheduler.runSync {
                     if (plugin.isEnabled && tester.isOnline) {
-                        debugResult(tester, startAction, if (failure == null) result else DebugMutationResult.INTERNAL_ERROR, reply)
+                        if (builder && failure == null && result == DebugMutationResult.APPLIED) {
+                            reply(locale.render("zombies.builder-started", tester, mapOf("difficulty" to locale.text(difficulty.name.lowercase()))))
+                        } else debugResult(tester, startAction, if (failure == null) result else DebugMutationResult.INTERNAL_ERROR, reply)
                     }
                 }
             }
@@ -544,7 +547,9 @@ class ArcEventsCommand internal constructor(
             }
             else -> DebugMutationResult.INVALID_ARGUMENT
         }
-        debugResult(sender, "zombies $action", result, reply)
+        if (action == "stop" && result == DebugMutationResult.APPLIED && sender is Player && service.isBuilderZombiesWorld(sender)) {
+            reply(locale.render("zombies.builder-stopped", sender))
+        } else debugResult(sender, "zombies $action", result, reply)
     }
 
     private fun debugResult(

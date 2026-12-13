@@ -683,7 +683,8 @@ admin:
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
     <prefix> <#e6fff3>Тренировка «Зомби» <#c8c3b8>· Spawn или Parkour
-      <#e8dfd2>Встаньте на ровную площадку в <#f4d87a>builder_flat<#e8dfd2>.
+      <#e8dfd2>Начать можно из любой точки <#f4d87a>builder_flat<#e8dfd2>.
+      <#e8dfd2>Всех перенесёт к табличке у входа в тоннель.
       <#92bed8>/events admin zombies start easy [ник] [ник]
       <#e8dfd2>Без ников — соло. Можно позвать двоих.
       <#e8dfd2>Каждый напарник вводит <#92bed8>/events zombies ready
@@ -865,7 +866,7 @@ debug:
     mutations-disabled: 'мутации запрещены для этого server-id'
     wrong-node: 'нужен узел HOST'
     arena-unavailable: 'арена не готова'
-    builder-area-unavailable: '<newline>  Рядом нет места. Встаньте на ровную<newline>  открытую площадку в мире builder_flat'
+    builder-area-unavailable: '<newline>  Место старта в builder_flat недоступно.<newline>  Проверьте вход в тоннель у таблички'
     busy: 'матч или резервирование уже активно'
     insufficient-players: 'состав не помещается в настроенные лимиты арены'
     no-match: 'активного матча нет'
@@ -877,8 +878,8 @@ debug:
     role-invariant: 'в матче должны остаться обе команды'
     inventory-full: 'в инвентаре нет места'
     body-not-found: 'тело этого игрока не найдено'
-    guest-not-ready: '<newline>  Соберитесь в мире builder_flat.<newline>  Каждый напарник вводит <#92bed8>/events zombies ready'
-    guest-too-far: '<newline>  Подойдите друг к другу перед стартом'
+    guest-not-ready: '<newline>  Все игроки должны быть в мире builder_flat.<newline>  Каждый напарник вводит <#92bed8>/events zombies ready'
+    guest-too-far: '<newline>  Напарники должны быть в мире builder_flat.<newline>  К месту старта подходить не нужно'
     precondition-failed: 'не выполнены условия сценария'
     internal-error: 'внутренняя ошибка; подробности записаны в лог'
 
@@ -1362,32 +1363,37 @@ zombies:
       - '  <white>gear ник frag <#c8c3b8>· бросить гранату'
       - '  <white>stop <#c8c3b8>· завершить для всех'
     join:
-      - '<white>Готовы к тренировке?'
+      - '<white>Готовы к тренировке в тоннеле?'
       - '<#f4d87a>/events zombies ready'
       - '<#c8c3b8>Матч запустит админ.'
     ready:
-      - '<#9bd48d>Вы готовы к тренировке'
+      - '<#9bd48d>Вы готовы. Старт в тоннеле'
       - '<white>Снять готовность'
       - '<#f4d87a>/events zombies ready'
     leave:
       - '<white>Выйти из тренировки'
       - '<#f4d87a>/events leave'
-  builder-ready-on: '<#9bd48d>Вы готовы. Сообщите админу свой ник.'
+  builder-ready-on: '<#9bd48d>Вы готовы. Сообщите админу свой ник.<newline>  <#e8dfd2>На старте вас перенесёт ко входу в тоннель.'
   builder-ready-off: '<#e8dfd2>Готовность снята.'
   builder-ready-world: '<#e8dfd2>Команда доступна в builder_flat на Spawn и Parkour.'
   builder-ready-active: '<#e8dfd2>Вы уже на тренировке. Выйти — <#92bed8>/events leave'
+  builder-started: '<#9bd48d>Начинаем в тоннеле! <#e8dfd2>Сложность <#f4d87a><difficulty>'
+  builder-stopped: '<#e8dfd2>Тренировка в тоннеле завершена.'
   field:
     kit: '<#f2f0e6>Полевой верстак'
     kit-lore:
       - '<#f2f0e6>ПКМ — баррикады, гранаты и турель'
       - '<#c8c3b8>Ресурсы остаются в этом матче.'
     balance: '<#e8dfd2><points> оч. · Медь <copper> · Порох <powder> · Железо <iron> · Верстак <bench>/2'
-    instructions: '<#e8dfd2>Для установки наведитесь на пол. Гранаты летят по прицелу. Стреляйте по прицелу рядом со своей турелью.'
+    instructions: '<#e8dfd2>Для установки наведитесь на пол.<newline>Гранаты летят по прицелу.<newline>Стреляйте по прицелу рядом со своей турелью.<newline><#c8c3b8>После установки турели отбейте 2 волны<newline>для уровня II и 5 волн для уровня III.'
     recipes: '<#c8c3b8>Уровень 1 — дымовая граната. Уровень 2 — турель.'
     wire-action: '<#f2f0e6>Колючки · <cost> оч.'
     wall-action: '<#f2f0e6>Барьер · <cost> оч.'
     bench-action: '<#f2f0e6>Улучшить · <cost> оч.'
     turret-action: '<#f2f0e6>Турель · <iron> железа'
+    turret-progress: '<#f4d87a>Турель <level> <#c8c3b8>· <#e8dfd2>Волны <waves>/<target> <#9bd48d>→ <next> <#c8c3b8>· Интервал <cooldown> мс'
+    turret-max: '<#f4d87a>Турель <level> <#c8c3b8>· <#9bd48d>Высший уровень <#c8c3b8>· Интервал <cooldown> мс'
+    turret-upgraded: '<#9bd48d>Турель улучшена до уровня <#f4d87a><level><#9bd48d>!'
     he-action: '<#f2f0e6>Фугас · <copper> меди, <powder> пороха'
     ap-action: '<#f2f0e6>Бронебойный · <copper> м., <powder> п.'
     frag-action: '<#f2f0e6>Осколочная · <copper> м., <powder> п.'

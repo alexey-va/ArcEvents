@@ -87,6 +87,7 @@ class ZombiesAdventure(
     private var closed = false
     private var signalled = false
     private var spawnCursor = 0
+    private var blockedSince: Long? = null
 
     fun start() {
         check(!closed && active())
@@ -174,9 +175,11 @@ class ZombiesAdventure(
         if (finish()) return
         val survivors = roster.values.filter(::standing)
         if (director.phase == ZombiesPhase.WAVE) {
-            repeat((survivors.size + 1).coerceAtMost(4)) {
-                val spawn = spawnLocation(survivors) ?: return@repeat
-                val kind = director.spawn() ?: return@repeat
+            builderArea?.refreshRoutes(survivors.map(Player::getLocation))
+            for (slot in 0 until (survivors.size + 1).coerceAtMost(4)) {
+                if (director.pending == 0 || director.alive >= director.rules.maximumAlive) break
+                val spawn = spawnLocation(survivors) ?: break
+                val kind = director.spawn() ?: break
                 try { spawnAt(kind, spawn, now) } catch (failure: Exception) {
                     plugin.logger.log(java.util.logging.Level.SEVERE, "Could not spawn a Zombies actor for match $matchId", failure)
                     close()
@@ -184,6 +187,11 @@ class ZombiesAdventure(
                     return
                 }
             }
+            // A builder can close the only passage after countdown. Never keep an empty wave waiting.
+            if (builderArea != null && director.pending > 0 && enemies.isEmpty() && survivors.isNotEmpty()) {
+                val since = blockedSince ?: now.also { blockedSince = it }
+                if (now - since >= BLOCKED_MS) return abortBlockedWave()
+            } else blockedSince = null
             for (entry in enemies.values.toList()) {
                 if (director.phase != ZombiesPhase.WAVE) break
                 val mob = entry.mob
@@ -208,12 +216,15 @@ class ZombiesAdventure(
                 if (mob.location.distanceSquared(entry.lastPosition) > .16) {
                     entry.lastPosition = mob.location
                     entry.movedAt = now
-                } else if (now - entry.movedAt > 12_000 && mob.location.distanceSquared(target.location) > 9) {
-                    spawnLocation(survivors)?.let { (point, window) ->
-                        entry.ingress = window
-                        mob.teleport(point)
-                        entry.lastPosition = point
+                } else if (now - entry.movedAt >= BLOCKED_MS && needsRelocation(mob, target)) {
+                    val replacement = spawnLocation(survivors)
+                    if (replacement != null && mob.teleport(replacement.location)) {
+                        entry.ingress = replacement.window
+                        entry.lastPosition = replacement.location
                         entry.movedAt = now
+                        entry.slam = null
+                    } else if (builderArea != null && enemies.values.none { it !== entry && builderArea.hasRoute(it.mob.location) }) {
+                        return abortBlockedWave()
                     }
                     continue
                 }
@@ -233,6 +244,18 @@ class ZombiesAdventure(
             }
         }
         finish()
+    }
+
+    private fun needsRelocation(mob: Zombie, target: Player): Boolean {
+        if (mob.location.distanceSquared(target.location) > 9) return true
+        // Even the last actor, two blocks away behind a sealed wall, must have a way to the party.
+        return builderArea != null && (!builderArea.hasRoute(mob.location) || !canSee(mob, target))
+    }
+
+    private fun abortBlockedWave() {
+        plugin.logger.severe("ArcEvents Zombies match $matchId has no reachable approach in ${world.name} wave=${director.wave}")
+        close()
+        if (!signalled) { signalled = true; complete(false) }
     }
 
     private fun spawnLocation(players: List<Player>): Spawn? {
@@ -531,7 +554,10 @@ class ZombiesAdventure(
         director.removeEnemy(kind, killer, now)
         if (director.phase == ZombiesPhase.WAVE) return
         if (director.phase == ZombiesPhase.INTERMISSION) supply()
-        if (fieldGearEnabled) field.drop(now)
+        if (fieldGearEnabled) {
+            field.waveCleared()
+            field.drop(now)
+        }
     }
 
     private fun burstBloater(feet: Location, now: Long) {
@@ -553,6 +579,8 @@ class ZombiesAdventure(
     internal fun canOpenFieldKit(player: Player): Boolean = fieldGearEnabled && standing(player) &&
         director.phase in setOf(ZombiesPhase.INTERMISSION, ZombiesPhase.WAVE)
 
+    internal fun turretProgress(player: Player): TurretProgress? = field.turretProgress(player.uniqueId)
+
     internal fun fieldGear(player: Player, gear: ZombiesGear): Boolean =
         canOpenFieldKit(player) && field.perform(player, gear, clock())
 
@@ -560,6 +588,7 @@ class ZombiesAdventure(
 
     internal fun debugWave(number: Int): Boolean {
         if (!active() || closed || !director.jumpToWave(number, clock())) return false
+        blockedSince = null
         enemies.values.forEach { it.mob.remove() }
         enemies.clear()
         return true
@@ -766,6 +795,7 @@ class ZombiesAdventure(
     companion object {
         private const val TAG = "arcevents-zombies"
         private const val WALKER_SPEED = .22
+        private const val BLOCKED_MS = 12_000L
         private val HEAVIES = setOf(ZombieKind.BRUTE, ZombieKind.BOSS)
         private const val RESCUE_DISTANCE_SQUARED = 6.25
         private const val RESCUE_TIME_MS = 3_000L

@@ -192,6 +192,8 @@ class ArcEventsLocale(
             "debug.reason.role-invariant", "debug.reason.inventory-full", "debug.reason.body-not-found",
             "debug.reason.precondition-failed", "debug.reason.internal-error",
             "debug.reason.guest-not-ready", "debug.reason.guest-too-far",
+            "zombies.builder-started", "zombies.builder-stopped",
+            "zombies.field.turret-progress", "zombies.field.turret-max", "zombies.field.turret-upgraded",
             "zombies.builder-ready-on", "zombies.builder-ready-off", "zombies.builder-ready-world", "zombies.builder-ready-active",
             "fishing.result-success", "fishing.result-timeout", "fishing.result-defeat",
             "fishing.rod-name", "fishing.weapon-0-name", "fishing.weapon-1-name", "fishing.weapon-2-name",
