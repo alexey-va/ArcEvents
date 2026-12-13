@@ -46,6 +46,334 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class TttScopesTest : StringSpec({
+    "a first hip shot plays three frames then restores the current item for shooter and trackers" {
+        ScopeFixture().use { f ->
+            f.gameMode = GameMode.CREATIVE
+            f.baseline()
+            f.tracked = true
+            f.real = gunPacketItem()
+            f.scopes.animateShot(f.player, FirearmId.G36)
+            f.scopes.isAiming(f.playerId) shouldBe false
+            f.scopes.isPreview(f.playerId) shouldBe false
+            // The muzzle solver must keep the original left-hand offset throughout this burst.
+            f.scopes.hasViewmodel(f.playerId) shouldBe false
+            f.models().single() shouldBe "arc:event_sights/g36_fire_raw_1"
+            f.real = gunPacketItem(rounds = 6)
+            val afterDebit = f.real.copy()
+            val update = f.filter(WrapperPlayServerSetPlayerInventory(2, f.real)) as WrapperPlayServerSetPlayerInventory
+            update.stack.modelKey() shouldBe f.models().last()
+            update.stack.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe afterDebit.getComponent(ComponentTypes.CUSTOM_DATA)
+            f.tick(1)
+            val replay = f.filter(WrapperPlayServerEntityEquipment(f.entityId,
+                listOf(Equipment(EquipmentSlot.MAIN_HAND, f.real), Equipment(EquipmentSlot.OFF_HAND, f.real))),
+                99, f.observerId) as WrapperPlayServerEntityEquipment
+            replay.equipment.first().item shouldBe f.observerHands().last()
+            replay.equipment.last().item shouldBe afterDebit
+            f.tick(2)
+            f.models() shouldBe listOf("fire_raw_1", "fire_raw_2", "fire_raw_3", "raw").map { "arc:event_sights/g36_$it" }
+            f.observerHands().last() shouldBe afterDebit
+            f.packets.filterIsInstance<WrapperPlayServerPlayerAbilities>().size shouldBe 0
+            f.scopes.hasViewmodel(f.playerId) shouldBe false
+            f.pendingTimers() shouldBe 0
+            f.real shouldBe afterDebit
+            verify(exactly = 0) { f.inventory.setItemInMainHand(any()) }
+        }
+    }
+
+    "all 36 models retain their own raw hip and aim sequences with 342 temporary creative aliases" {
+        ScopeFixture().use { f ->
+            f.baseline()
+            f.tracked = true
+            val cases = FirearmId.entries.map { f.target.copy(firearm = it) to gunPacketItem(event = true, id = it) } +
+                packedFirearms.filterValues { !it.animated }.keys.map { requireNotNull(packedScopeTarget(it, 2)) to gunPacketItem(vendor = it) }
+            cases.size shouldBe 36
+            val temporary = mutableSetOf<String>()
+            for ((target, item) in cases) for (pose in listOf("raw", "hip", "aim")) {
+                f.real = item
+                val prefix = target.nativeItemId?.let { "packed/${it.replace(':', '/')}" } ?: target.firearm.name.lowercase()
+                val corrected = prefix == "double_barrel" || prefix == "hand_cannon"
+                if (pose != "raw") f.scopes.toggle(f.player, target) shouldBe true
+                if (pose == "hip") f.scopes.toggle(f.player, target) shouldBe true
+                f.tick(6)
+                f.packets.clear()
+                f.observerPackets.clear()
+                f.scopes.animateShot(f.player, target.firearm)
+                f.scopes.hasViewmodel(f.playerId) shouldBe (pose != "raw")
+                f.tick(3)
+                val frames = (1..3).map { "arc:event_sights/${prefix}_fire_${pose}_$it" }
+                val local = f.packets.filterIsInstance<WrapperPlayServerSetPlayerInventory>().map { it.stack }
+                local.size shouldBe 4
+                local.take(3).map { it.modelKey() } shouldBe frames
+                if (pose == "raw") local.last() shouldBe firearmClientItem(item, ClientVersion.V_1_21_11.protocolVersion)
+                else local.last().modelKey() shouldBe "arc:event_sights/${prefix}_$pose"
+                val remote = f.observerHands()
+                remote.size shouldBe 4
+                val remoteFrames = if (corrected) frames.map { "${it}_observer" } else frames
+                remote.take(3).map { it.modelKey() } shouldBe remoteFrames
+                remote.take(3).all { it.type == ItemTypes.CROSSBOW && it.getComponent(ComponentTypes.CHARGED_PROJECTILES).get().items.size == 1 } shouldBe true
+                if (pose != "aim") remote.last() shouldBe item
+                else remote.last().modelKey() shouldBe "arc:event_sights/${prefix}_" + if (corrected) "observer_hold" else "aim"
+                f.scopes.isAiming(f.playerId) shouldBe (pose == "aim")
+                f.scopes.projectedZoom(f.playerId) shouldBe firearmScopeZoom(target.firearm).takeIf { pose == "aim" }
+                local.all { it.type == item.type } shouldBe true
+                temporary += frames
+                temporary += remoteFrames
+                f.scopes.clear(f.playerId)
+            }
+            temporary.size shouldBe 342
+            var model = ""
+            val echo = mockk<ItemStack>()
+            every { echo.isEmpty } returns false
+            every { echo.itemMeta.itemModel } answers { org.bukkit.NamespacedKey("arc", model.substringAfter(':')) }
+            for (key in temporary) {
+                model = key
+                isScopeViewmodelItem(echo) shouldBe true
+            }
+        }
+    }
+
+    "one tick bursts alternate impulses without neutral frames or restarting the aimed laser" {
+        ScopeFixture().use { f ->
+            f.baseline()
+            f.laserEnabled = true
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.toggle(f.player, f.target) shouldBe true
+            f.tick(5)
+            f.packets.clear()
+            fun fire() = f.scopes.animateShot(f.player, f.target.firearm)
+            fire()
+            f.tick(2) { fire() }
+            f.runCancelled()
+            f.tick(1)
+            fire()
+            f.tick(3)
+            f.models().map { it.substringAfter("vss_vintorez_") } shouldBe
+                listOf("fire_aim_1", "fire_aim_2", "fire_aim_1", "fire_aim_2", "fire_aim_1", "fire_aim_2", "fire_aim_3", "aim")
+            f.scopes.projectedZoom(f.playerId) shouldBe 3f
+            f.packets.filterIsInstance<WrapperPlayServerPlayerAbilities>().size shouldBe 0
+            f.pendingTimers() shouldBe 1
+            verify(exactly = 12) { f.laser.update() }
+            verify(exactly = 0) { f.laser.close() }
+        }
+    }
+
+    "a hip burst keeps the observers hold between rounds and lowers it only after recovery" {
+        ScopeFixture().use { f ->
+            f.tracked = true
+            f.real = gunPacketItem()
+            fun fire() = f.scopes.animateShot(f.player, FirearmId.G36)
+            fire()
+            f.tick(1)
+            f.tick(1) { fire() }
+            f.tick(1)
+            f.tick(1) { fire() }
+            f.tick(3)
+            f.models().map { it.substringAfter("g36_") } shouldBe
+                listOf("fire_raw_1", "fire_raw_2", "fire_raw_1", "fire_raw_2", "fire_raw_1", "fire_raw_2", "fire_raw_3", "raw")
+            f.observerHands().dropLast(1).all { it.type == ItemTypes.CROSSBOW } shouldBe true
+            f.observerHands().last() shouldBe f.real
+            f.pendingTimers() shouldBe 0
+        }
+    }
+
+    "a queued aim reset survives a replacement hip shot that never owns the field of view" {
+        ScopeFixture(queued = true).use { f ->
+            f.baseline()
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.toggle(f.player, f.target) shouldBe true
+            f.runQueued()
+            f.packets.clear()
+            f.scopes.clear(f.playerId)
+            f.real = gunPacketItem()
+            f.scopes.animateShot(f.player, FirearmId.G36)
+            f.runQueued()
+            f.tick(3)
+            f.runQueued()
+            ScopeAbilities.read(f.packets.filterIsInstance<WrapperPlayServerPlayerAbilities>().single()) shouldBe f.native
+            f.scopes.projectedZoom(f.playerId) shouldBe null
+        }
+    }
+
+    "matched shots require a live matching item and stop on lost authorization or disconnect" {
+        ScopeFixture().use { f ->
+            f.scopes.animateShot(f.player, FirearmId.G36)
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.animateShot(f.player, FirearmId.G36)
+            f.packets.size shouldBe 0
+            f.scopes.animateShot(f.player, f.target.firearm)
+            f.scopeAuthorized = false
+            f.tick(1)
+            f.scopes.hasViewmodel(f.playerId) shouldBe false
+            f.pendingTimers() shouldBe 0
+            f.scopeAuthorized = true
+            f.scopes.animateShot(f.player, f.target.firearm)
+            val sent = f.packets.size
+            f.scopes.onUserDisconnect(UserDisconnectEvent(mockk<User> {
+                every { uuid } returns f.playerId
+                every { entityId } returns f.entityId
+            }))
+            f.tick(3)
+            f.pendingTimers() shouldBe 0
+            f.packets.size shouldBe sent
+        }
+    }
+
+    "shot and aim never mask unrelated equipment, a different match or another vendor sharing the profile" {
+        ScopeFixture().use { f ->
+            f.tracked = true
+            val diamond = PacketItemStack.builder().type(ItemTypes.DIAMOND).build()
+            val packed = requireNotNull(packedScopeTarget("gold_guns:gold_rpg_7", 2))
+            for ((target, alternate) in listOf(f.target to gunPacketItem(event = true, id = f.target.firearm, match = "old"),
+                packed to gunPacketItem(vendor = "gold_guns:gold_m79"))) {
+                f.real = target.nativeItemId?.let { gunPacketItem(vendor = it) } ?: gunPacketItem(event = true, id = target.firearm)
+                f.scopes.toggle(f.player, target) shouldBe true
+                for (firing in listOf(false, true)) {
+                    if (firing) f.scopes.animateShot(f.player, target.firearm)
+                    for (replacement in listOf(diamond, alternate)) {
+                        val local = f.filter(WrapperPlayServerSetSlot(0, 3, 38, replacement)) as WrapperPlayServerSetSlot
+                        local.item shouldBe firearmClientItem(replacement, ClientVersion.V_1_21_11.protocolVersion)
+                        val remote = f.filter(WrapperPlayServerEntityEquipment(f.entityId,
+                            listOf(Equipment(EquipmentSlot.MAIN_HAND, replacement))), 99, f.observerId) as WrapperPlayServerEntityEquipment
+                        remote.equipment.single().item shouldBe replacement
+                    }
+                }
+                f.real = diamond
+                f.tick(1)
+                f.observerHands().last() shouldBe diamond
+                f.pendingTimers() shouldBe 0
+                f.scopes.hasViewmodel(f.playerId) shouldBe false
+            }
+        }
+    }
+
+    "automatic reload on the next tick lets a packed launcher recover without delaying its ammo timer" {
+        ScopeFixture().use { f ->
+            f.gameMode = GameMode.SURVIVAL
+            f.tracked = true
+            val id = "gold_guns:gold_rpg_7"
+            val target = requireNotNull(packedScopeTarget(id, 2))
+            f.real = gunPacketItem(vendor = id, rounds = 1)
+            f.scopes.animateShot(f.player, target.firearm)
+            f.real = gunPacketItem(vendor = id, rounds = 0)
+            f.tick(1) { f.scopes.animateReload(f.player, target, 5) { true } }
+            f.scopes.reloadProgress(f.playerId) shouldBe 0.0
+            f.tick(1)
+            val frames = (1..3).map { packedSightModel(id, "fire_raw_$it") }
+            f.models() shouldBe frames
+            f.observerHands().map { it.modelKey() } shouldBe frames
+            f.tick(1)
+            f.observerHands().last() shouldBe f.real
+            f.tick(2)
+            f.scopes.reloadProgress(f.playerId) shouldBe .8
+            f.tick(1)
+            f.scopes.isReloading(f.playerId) shouldBe false
+            f.models().last() shouldBe packedSightModel(id, "hip")
+            f.pendingTimers() shouldBe 0
+        }
+    }
+
+    "same tick automatic reload keeps the last aimed impulse then starts the mechanism and clears zoom" {
+        ScopeFixture().use { f ->
+            f.baseline()
+            f.laserEnabled = true
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.toggle(f.player, f.target) shouldBe true
+            f.tick(6)
+            f.packets.clear()
+            f.scopes.animateShot(f.player, f.target.firearm)
+            f.scopeAuthorized = false
+            f.scopes.animateReload(f.player, f.target, 42) { true }
+            f.runCancelled()
+            f.tick(2)
+            f.models() shouldBe (1..3).map { "arc:event_sights/vss_vintorez_fire_aim_$it" }
+            f.scopes.projectedZoom(f.playerId) shouldBe 3f
+            f.scopes.reloadProgress(f.playerId) shouldBe 2.0 / 42
+            f.tick(1)
+            f.models().last() shouldBe "arc:event_sights/vss_vintorez_reload_00"
+            f.scopes.projectedZoom(f.playerId) shouldBe null
+            ScopeAbilities.read(f.packets.filterIsInstance<WrapperPlayServerPlayerAbilities>().single()) shouldBe f.native
+            f.tick(38)
+            f.models().last() shouldBe "arc:event_sights/vss_vintorez_reload_39"
+            f.scopeAuthorized = true
+            f.tick(1)
+            f.models().last() shouldBe "arc:event_sights/vss_vintorez_hip"
+            f.pendingTimers() shouldBe 0
+        }
+    }
+
+    "cancelling an automatic reload during recovery removes its queued pose and restores zoom" {
+        ScopeFixture(queued = true).use { f ->
+            f.baseline()
+            f.tracked = true
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.toggle(f.player, f.target) shouldBe true
+            f.runQueued()
+            f.packets.clear()
+            f.observerPackets.clear()
+            f.scopes.animateShot(f.player, f.target.firearm)
+            val handle = f.scopes.animateReload(f.player, f.target, 42) { true }
+            f.tick(1)
+            handle.close()
+            f.runCancelled()
+            f.runQueued()
+            f.pendingTimers() shouldBe 0
+            f.scopes.isReloading(f.playerId) shouldBe false
+            f.scopes.zoom(f.playerId) shouldBe null
+            ScopeAbilities.read(f.packets.filterIsInstance<WrapperPlayServerPlayerAbilities>().single()) shouldBe f.native
+            f.observerHands().single() shouldBe f.real
+        }
+    }
+
+    "a one tick reload still shows the final mechanism and completes on its original tick" {
+        ScopeFixture().use { f ->
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            f.scopes.animateShot(f.player, f.target.firearm)
+            f.scopes.animateReload(f.player, f.target, 1) { true }
+            f.models().last() shouldBe "arc:event_sights/vss_vintorez_reload_39"
+            f.tick(1)
+            f.scopes.isReloading(f.playerId) shouldBe false
+            f.pendingTimers() shouldBe 0
+        }
+    }
+
+    "queued shot frames yield to manual reload, aim, slot invalidation and close" {
+        ScopeFixture(queued = true).use { f ->
+            f.tracked = true
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
+            fun fire() = f.scopes.animateShot(f.player, f.target.firearm)
+            fire()
+            f.scopes.clear(f.playerId) // The manual swap-hand route explicitly interrupts the active pose.
+            f.scopes.animateReload(f.player, f.target, 42) { true }.use {
+                fire()
+                f.runCancelled()
+                f.runQueued()
+                f.models().single() shouldBe "arc:event_sights/vss_vintorez_reload_00"
+                f.observerHands().single().modelKey() shouldBe f.models().last()
+            }
+            fire()
+            f.scopes.toggle(f.player, f.target) shouldBe true
+            f.runCancelled()
+            f.tick(6)
+            f.runQueued()
+            f.models().last() shouldBe "arc:event_sights/vss_vintorez_aim"
+            f.models().none { it.contains("_fire_") } shouldBe true
+            fire()
+            f.heldSlot = 3
+            f.tick(1)
+            f.runQueued()
+            f.observerHands().last() shouldBe f.real
+            f.pendingTimers() shouldBe 0
+            fire()
+            val close = f.scopes.closeAsync()
+            f.runCancelled()
+            f.runQueued()
+            close.join()
+            f.observerHands().last() shouldBe f.real
+            (f.packets.last() as WrapperPlayServerSetPlayerInventory).stack shouldBe f.real
+            f.pendingTimers() shouldBe 0
+        }
+    }
+
     "reload keeps hand sweeps continuous and uses as many distinct frames as the timer permits" {
         for (duration in 1..200) {
             val frames = (0 until duration).map { FirearmReloadAnimation.frame(it, duration) }
@@ -533,6 +861,7 @@ class TttScopesTest : StringSpec({
 
     "rapid lower then raise cancels old settling and retains the newest native transition" {
         ScopeFixture().use { f ->
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
             f.baseline()
             f.scopes.toggle(f.player, f.target)
             f.tick(2)
@@ -576,11 +905,13 @@ class TttScopesTest : StringSpec({
 
     "settled ammo and custom data updates retain the stable model without reentering equip animation" {
         ScopeFixture().use { f ->
+            f.real = gunPacketItem(event = true, id = f.target.firearm)
             f.baseline()
             f.scopes.toggle(f.player, f.target)
             f.tick(6)
-            val data = NBTCompound().also { it.setTag("loaded_rounds", NBTInt(7)) }
-            val native = f.real.copy().also { it.amount = 2; it.setComponent(ComponentTypes.CUSTOM_DATA, data) }
+            val native = firearmClientItem(gunPacketItem(event = true, id = f.target.firearm, rounds = 6),
+                ClientVersion.V_1_21_11.protocolVersion).also { it.amount = 2 }
+            val data = native.getComponent(ComponentTypes.CUSTOM_DATA).get()
             val originalModel = native.getComponent(ComponentTypes.ITEM_MODEL)
             val update = f.filter(WrapperPlayServerSetPlayerInventory(2, native)) as WrapperPlayServerSetPlayerInventory
             update.stack.amount shouldBe 2
@@ -720,6 +1051,7 @@ class TttScopesTest : StringSpec({
         ScopeFixture().use { f ->
             f.baseline()
             f.tracked = true
+            f.real = firearmClientItem(gunPacketItem(event = true, id = f.target.firearm), ClientVersion.V_1_21_11.protocolVersion)
             val original = f.real.copy()
             f.scopes.toggle(f.player, f.target)
             val pose = f.observerPackets.single() as WrapperPlayServerEntityEquipment
@@ -818,20 +1150,26 @@ class TttScopesTest : StringSpec({
 
 })
 
-private fun gunPacketItem(event: Boolean = false, crossbow: Boolean = false): PacketItemStack {
+private fun PacketItemStack.modelKey() = getComponent(ComponentTypes.ITEM_MODEL).get().modelLocation.toString()
+
+private fun gunPacketItem(
+    event: Boolean = false, crossbow: Boolean = false, id: FirearmId = FirearmId.G36, rounds: Int = 7,
+    match: String = "match", vendor: String = if (crossbow) "voxelspawns_megaflintlocks:vs_pistol" else "gold_guns:gold_g36",
+): PacketItemStack {
     val data = NBTCompound()
     if (event) {
         data.setTag("PublicBukkitValues", NBTCompound().also {
             it.setTag("arcevents:event_item", NBTString("FIREARM"))
-            it.setTag("arcevents:firearm", NBTString("G36"))
-            it.setTag("arcevents:loaded_rounds", NBTInt(7))
+            it.setTag("arcevents:firearm", NBTString(id.name))
+            it.setTag("arcevents:match_id", NBTString(match))
+            it.setTag("arcevents:loaded_rounds", NBTInt(rounds))
         })
     } else {
         data.setTag("itemsadder", NBTCompound().also {
-            it.setTag("namespace", NBTString(if (crossbow) "voxelspawns_megaflintlocks" else "gold_guns"))
-            it.setTag("id", NBTString(if (crossbow) "vs_pistol" else "gold_g36"))
+            it.setTag("namespace", NBTString(vendor.substringBefore(':')))
+            it.setTag("id", NBTString(vendor.substringAfter(':')))
         })
-        data.setTag("PublicBukkitValues", NBTCompound().also { it.setTag("arcevents:world_loaded_rounds", NBTInt(7)) })
+        data.setTag("PublicBukkitValues", NBTCompound().also { it.setTag("arcevents:world_loaded_rounds", NBTInt(rounds)) })
     }
     return PacketItemStack.builder().type(if (crossbow) ItemTypes.CROSSBOW else ItemTypes.PAPER).amount(1).build().also {
         it.setComponent(ComponentTypes.CUSTOM_DATA, data)
@@ -892,6 +1230,7 @@ private class ScopeFixture(private val queued: Boolean = false, protocol: Int = 
 
     init {
         every { player.uniqueId } returns playerId
+        every { player.server.currentTick } answers { now.toInt() }
         every { player.isOnline } returns true
         every { player.isDead } answers { dead }
         every { player.gameMode } answers { gameMode }
@@ -931,6 +1270,8 @@ private class ScopeFixture(private val queued: Boolean = false, protocol: Int = 
         it.stack.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation?.toString()?.takeIf { id -> id.startsWith("arc:event_sights/") }
     }
 
+    fun observerHands() = observerPackets.filterIsInstance<WrapperPlayServerEntityEquipment>().map { it.equipment.single().item }
+
     fun filter(packet: PacketWrapper<*>, sourceEntityId: Int = entityId, recipientId: UUID = playerId): PacketWrapper<*> {
         var current = packet
         val event = mockk<PacketSendEvent>(relaxed = true)
@@ -945,8 +1286,9 @@ private class ScopeFixture(private val queued: Boolean = false, protocol: Int = 
         return current
     }
 
-    fun tick(count: Int) = repeat(count) {
+    fun tick(count: Int, beforeTimers: () -> Unit = {}) = repeat(count) {
         now++
+        beforeTimers()
         timers.filter { !it.ran && !it.isCancelled && it.due <= now }.toList().forEach { timer -> timer.ran = true; timer.action() }
     }
 

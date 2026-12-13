@@ -29,50 +29,83 @@ internal class CrownGadgets(
     private val matchId: UUID,
     private val current: () -> ArcadeMatch?,
     private val actor: (UUID) -> LivingEntity?,
-    private val displays: PaperPacketDisplays,
-    private val ui: () -> UiSettings,
+    displays: PaperPacketDisplays,
+    ui: () -> UiSettings,
     private val hit: (Player, UUID, Double) -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
-) : AutoCloseable {
-    private val scenes = linkedSetOf<CrownGadget>()
-    private var timer: ScheduledTask? = null
-    private var closed = false
-    private val audience = displays.createAudienceGroup { player ->
-        active()?.participants?.get(player.uniqueId)?.status.let { it == ParticipantStatus.ALIVE || it == ParticipantStatus.DEAD }
+) : GadgetScenes(displays, ui) {
+    override fun visible(player: Player) = active()?.participants?.get(player.uniqueId)?.status.let {
+        it == ParticipantStatus.ALIVE || it == ParticipantStatus.DEAD
     }
 
     private fun active() = current()?.takeIf {
-        !closed && it.matchId == matchId && it.mode == EventMode.CROWN && it.phase == MatchPhase.ACTIVE
+        it.matchId == matchId && it.mode == EventMode.CROWN && it.phase == MatchPhase.ACTIVE
     }
 
-    private fun eligible(id: UUID, world: World): LivingEntity? {
+    override fun eligible(id: UUID, world: World): LivingEntity? {
         val participant = active()?.participants?.get(id) ?: return null
         if (participant.status != ParticipantStatus.ALIVE || (participant.protectedUntilMs ?: 0L) > clock()) return null
         return actor(id)?.takeIf { it.world === world && it.isValid && !it.isDead && (it !is Player || it.isOnline) }
     }
 
-    fun inUse(ownerId: UUID, kind: EventItemKind): Boolean =
-        scenes.any { it.owner.uniqueId == ownerId && it.mine == (kind == EventItemKind.CROWN_MINE) }
+    override fun candidates(at: Location, radius: Double) = active()?.participants?.keys.orEmpty()
+    override fun affect(owner: Player, id: UUID, target: LivingEntity, amount: Double) = hit(owner, id, amount)
+    override fun viewers(at: Location) = active()?.participants?.values.orEmpty().mapNotNull { p ->
+        if (p.status != ParticipantStatus.ALIVE && p.status != ParticipantStatus.DEAD) return@mapNotNull null
+        (actor(p.playerId) as? Player)?.takeIf { it.isOnline && it.world === at.world && it.location.distanceSquared(at) <= 32 * 32 }
+    }
+
+    private fun gadgetKind(item: EventItemKind) = when (item) {
+        EventItemKind.CROWN_MINE -> GadgetKind.CRYSTAL
+        EventItemKind.CROWN_GRENADE -> GadgetKind.COMET
+        else -> null
+    }
+
+    fun inUse(ownerId: UUID, kind: EventItemKind) = gadgetKind(kind)?.let { inUse(ownerId, it) } ?: false
 
     fun use(owner: Player, kind: EventItemKind): Boolean {
-        val mine = when (kind) {
-            EventItemKind.CROWN_MINE -> true
-            EventItemKind.CROWN_GRENADE -> false
-            else -> return false
-        }
-        if (eligible(owner.uniqueId, owner.world) !== owner || inUse(owner.uniqueId, kind)) return false
+        val gadget = gadgetKind(kind) ?: return false
+        return launch(owner, gadget, ItemStack.of(if (gadget == GadgetKind.CRYSTAL) Material.AMETHYST_CLUSTER else Material.NETHER_STAR))
+    }
+}
+
+/** Packet-only scenes share movement and lifetime. The match and the world resolve actors independently. */
+internal abstract class GadgetScenes(
+    private val displays: PaperPacketDisplays,
+    private val ui: () -> UiSettings,
+) : AutoCloseable {
+    private val scenes = linkedSetOf<CrownGadget>()
+    private var timer: ScheduledTask? = null
+    private var closed = false
+    private val audience = displays.createAudienceGroup { player -> !closed && visible(player) }
+
+    protected abstract fun visible(player: Player): Boolean
+    protected abstract fun viewers(at: Location): List<Player>
+    protected abstract fun eligible(id: UUID, world: World): LivingEntity?
+    protected abstract fun candidates(at: Location, radius: Double): Collection<UUID>
+    protected abstract fun affect(owner: Player, id: UUID, target: LivingEntity, amount: Double): Boolean
+    protected open fun targetAllowed(owner: Player, target: LivingEntity) = true
+    protected open fun allowedAt(at: Location) = true
+
+    fun inUse(ownerId: UUID, kind: GadgetKind): Boolean =
+        scenes.any { it.owner.uniqueId == ownerId && it.kind == kind }
+
+    fun launch(owner: Player, kind: GadgetKind, item: ItemStack): Boolean {
+        if (closed || eligible(owner.uniqueId, owner.world) !== owner || inUse(owner.uniqueId, kind)) return false
+        val mine = kind == GadgetKind.CRYSTAL
         val at = if (mine) owner.location.add(0.0, .15, 0.0) else owner.eyeLocation
         if (!at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
         val scene = if (mine) {
             val floor = at.world.rayTraceBlocks(at, Vector(0, -1, 0), .35, FluidCollisionMode.NEVER, true) ?: return false
             if (floor.hitBlockFace != BlockFace.UP) return false
-            CrownGadget(owner, floor.hitPosition.add(Vector(0.0, .2, 0.0)).toLocation(at.world), null)
+            CrownGadget(owner, kind, floor.hitPosition.add(Vector(0.0, .2, 0.0)).toLocation(at.world), null)
         } else {
             val velocity = at.direction.multiply(.88).add(Vector(0.0, .27, 0.0))
-            CrownGadget(owner, at.toVector().toLocation(at.world), velocity).also { if (!fly(it)) return false }
+            CrownGadget(owner, kind, at.toVector().toLocation(at.world), velocity).also { if (!fly(it)) return false }
         }
+        if (!allowedAt(scene.at)) return false
         try {
-            scene.display = displays.spawnItem(scene.at, ItemStack.of(if (mine) Material.AMETHYST_CLUSTER else Material.NETHER_STAR))
+            scene.display = displays.spawnItem(scene.at, item)
             scene.display.audienceGroup = audience
             scene.display.billboard = Display.Billboard.CENTER
             scene.display.brightness = Display.Brightness(15, 15)
@@ -102,28 +135,30 @@ internal class CrownGadgets(
 
     private fun advance(scene: CrownGadget): Boolean {
         val at = scene.at
-        if (eligible(scene.owner.uniqueId, at.world) !== scene.owner || !at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
+        if (!allowedAt(at) || eligible(scene.owner.uniqueId, at.world) !== scene.owner || !at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
         scene.age++
         when {
             scene.pulse >= 0 -> scene.pulse++
             !scene.mine -> {
-                if (scene.age >= 50 || !fly(scene)) return false
+                if (scene.age >= 50 || !fly(scene) || !allowedAt(scene.at)) return false
                 scene.display.teleport(scene.at)
             }
             scene.age >= 300 -> return false
             scene.age % 2 != 0 -> return true
-            scene.age >= 10 && active()?.participants?.keys?.any { nearby(scene, it, 1.6) != null } == true -> scene.pulse = 0
+            scene.age >= 10 && candidates(at, 1.6).any { nearby(scene, it, 1.6) != null } -> scene.pulse = 0
             scene.age % 8 != 0 -> return true
         }
-        if (scene.pulse < 0 || scene.pulse % 4 == 0 || scene.pulse == CROWN_PULSE_TICKS) draw(scene)
-        if (scene.pulse < CROWN_PULSE_TICKS) return true
-        val radius = if (scene.mine) CROWN_RUNE_RADIUS else CROWN_COMET_RADIUS
-        for (id in active()?.participants?.keys.orEmpty()) {
+        if (scene.pulse < 0 || scene.pulse % 4 == 0 || scene.pulse == scene.kind.delay) draw(scene)
+        if (scene.pulse < scene.kind.delay) return true
+        // Smoke only obscures the view. In ordinary worlds it never applies a debuff through PvP protection.
+        if (scene.kind == GadgetKind.SMOKE) return scene.pulse < 100
+        val radius = scene.kind.radius
+        for (id in candidates(at, radius)) {
             if (scene !in scenes || eligible(scene.owner.uniqueId, at.world) !== scene.owner) break
             val target = nearby(scene, id, radius) ?: continue
-            val amount = if (scene.mine) 6.0 else firearmBlastDamage(8.0, distance(scene, target), radius)
-            if (amount <= 0 || !hit(scene.owner, id, amount)) continue
-            if (scene.mine && scene in scenes && eligible(id, at.world) === target) {
+            val amount = if (scene.mine) scene.kind.power else firearmBlastDamage(scene.kind.power, distance(scene, target), radius)
+            if (amount <= 0 || !affect(scene.owner, id, target, amount)) continue
+            if (scene.mine && scene in scenes && eligible(id, at.world) === target && targetAllowed(scene.owner, target)) {
                 target.addPotionEffect(PotionEffect(PotionEffectType.SLOWNESS, 40, 0, false, false, true))
             }
         }
@@ -154,7 +189,7 @@ internal class CrownGadgets(
         if (id == scene.owner.uniqueId) return null
         val at = scene.at
         val target = eligible(id, at.world) ?: return null
-        if (distance(scene, target) >= radius) return null
+        if (distance(scene, target) >= radius || !targetAllowed(scene.owner, target)) return null
         val ray = target.boundingBox.center.subtract(at.toVector())
         val length = ray.length()
         if (length <= .01) return target
@@ -163,13 +198,7 @@ internal class CrownGadgets(
         return target.takeIf { at.world.rayTraceBlocks(at, ray, length, FluidCollisionMode.NEVER, true) == null }
     }
 
-    private fun draw(scene: CrownGadget) {
-        val players = active()?.participants?.values.orEmpty().mapNotNull { p ->
-            if (p.status != ParticipantStatus.ALIVE && p.status != ParticipantStatus.DEAD) return@mapNotNull null
-            (actor(p.playerId) as? Player)?.takeIf { it.isOnline && it.world === scene.at.world && it.location.distanceSquared(scene.at) <= 32 * 32 }
-        }
-        scene.draw(players, ui())
-    }
+    private fun draw(scene: CrownGadget) = scene.draw(viewers(scene.at), ui())
 
     fun remove(owner: UUID) {
         scenes.removeAll { scene ->
@@ -194,6 +223,6 @@ internal class CrownGadgets(
     }
 
     private fun report(failure: Exception) {
-        Logger.getLogger("Minecraft").log(Level.WARNING, "ArcEvents crown gadget failed for $matchId", failure)
+        Logger.getLogger("Minecraft").log(Level.WARNING, "ArcEvents gadget failed in ${javaClass.simpleName}", failure)
     }
 }

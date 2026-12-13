@@ -449,11 +449,18 @@ class ArcEventsListener(
     @EventHandler fun onInventoryClose(event: InventoryCloseEvent) = clearWeaponState(event.player.uniqueId)
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    fun onGameModeChange(event: PlayerGameModeChangeEvent) = clearWeaponState(event.player.uniqueId)
+    fun onGameModeChange(event: PlayerGameModeChangeEvent) {
+        worldFirearms?.clearGadgets(event.player.uniqueId)
+        clearWeaponState(event.player.uniqueId)
+    }
 
-    @EventHandler fun onDeath(event: PlayerDeathEvent) = clearWeaponState(event.player.uniqueId)
+    @EventHandler fun onDeath(event: PlayerDeathEvent) {
+        worldFirearms?.clearGadgets(event.player.uniqueId)
+        clearWeaponState(event.player.uniqueId)
+    }
 
     @EventHandler fun onChangedWorld(event: PlayerChangedWorldEvent) {
+        worldFirearms?.clearGadgets(event.player.uniqueId)
         clearWeaponState(event.player.uniqueId)
         service.handleChangedWorld(event.player)
     }

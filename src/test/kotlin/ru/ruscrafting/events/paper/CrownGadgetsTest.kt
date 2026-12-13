@@ -7,6 +7,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
+import org.bukkit.Material
+import org.bukkit.inventory.ItemStack
 import org.bukkit.World
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.LivingEntity
@@ -30,6 +32,55 @@ import ru.ruscrafting.events.domain.ParticipantStatus
 import java.util.UUID
 
 class CrownGadgetsTest : StringSpec({
+    "world scenes reject protected actors, stop at arena boundaries, and spare blocks" {
+        withGadgets {
+            every { world.getEntity(owner.uniqueId) } returns owner
+            every { world.getEntity(botId) } returns bot
+            every { bot.uniqueId } returns botId
+            every { world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns listOf(bot)
+            every { world.getNearbyPlayers(any<Location>(), 32.0) } returns listOf(owner)
+            var protected = true
+            var arena = false
+            var active = true
+            var health = 20.0
+            every { bot.health } answers { health }
+            every { bot.damage(6.0, owner) } answers { health -= 6.0 }
+            WorldGadgets(displays, { ui }, { active }, { _, _ -> !protected }, { arena }).use { scenes ->
+                val item = ItemStack.of(Material.PAPER)
+                scenes.launch(owner, GadgetKind.CRYSTAL, item) shouldBe true
+                scheduler.tick(24)
+                health shouldBe 20.0
+                protected = false
+                every { bot.isInvulnerable } returns true
+                scheduler.tick(20)
+                every { bot.isInvulnerable } returns false
+                every { bot.hasMetadata("NPC") } returns true
+                scheduler.tick(20)
+                health shouldBe 20.0
+                every { bot.hasMetadata("NPC") } returns false
+                scheduler.tick(12)
+                health shouldBe 14.0
+                verify(exactly = 1) { bot.addPotionEffect(match { it.type == PotionEffectType.SLOWNESS }) }
+                scenes.launch(owner, GadgetKind.CRYSTAL, item) shouldBe true
+                arena = true
+                scheduler.tick()
+                scheduler.timerCount() shouldBe 0
+                scenes.launch(owner, GadgetKind.COMET, item) shouldBe false
+                arena = false
+                scenes.launch(owner, GadgetKind.SMOKE, item) shouldBe true
+                scheduler.tick(120)
+                scheduler.timerCount() shouldBe 0
+                health shouldBe 14.0
+                verify(atLeast = 1) { owner.spawnParticle(org.bukkit.Particle.LARGE_SMOKE, any<Location>(), 30,
+                    any<Double>(), any<Double>(), any<Double>(), any<Double>()) }
+                scenes.launch(owner, GadgetKind.FRAG, item) shouldBe true
+                active = false
+                scheduler.tick()
+                scheduler.timerCount() shouldBe 0
+            }
+        }
+    }
+
     "a crystal waits for an exposed rival, warns for ten ticks and slows only an accepted hit" {
         withGadgets {
             covered = true
@@ -139,8 +190,8 @@ private class GadgetFixture(val scheduler: TestTaskScheduler) {
     val botId = UUID.randomUUID()
     val world = mockk<World>(relaxed = true)
     val display = mockk<PacketItemDisplay>(relaxed = true)
-    private val displays = mockk<PaperPacketDisplays>(relaxed = true)
-    private val ui = mockk<UiSettings>(relaxed = true)
+    val displays = mockk<PaperPacketDisplays>(relaxed = true)
+    val ui = mockk<UiSettings>(relaxed = true)
     var covered = false
     var floor = true
     var targetZ = 2.0

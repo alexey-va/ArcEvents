@@ -47,6 +47,15 @@ class ScopePreviewItemsTest : StringSpec({
             .forEach { scopePreviewFirearm(it) shouldBe null }
     }
 
+    "catalog supplies retain their exact identity without becoming scoped guns" {
+        for (id in listOf("firearm_ammo", "firearm_ammo_box", "crown_grenade", "crown_mine",
+                "smoke_grenade", "frag_grenade", "fishing_dynamite")) {
+            nativeScopePreviewItemIdentity(itemsAdderCustomData("arc", id)) shouldBe "arc:$id"
+            nativeScopePreviewItemIdentity(itemsAdderCustomData("other", id)) shouldBe null
+            scopePreviewFirearm("arc:$id") shouldBe null
+        }
+    }
+
     "valid operator burst profiles cannot invalidate a smaller packed magazine" {
         packedFirearms.forEach { (_, gun) ->
             val base = ru.ruscrafting.events.domain.TttFirearmCatalog.specs.getValue(gun.profile)

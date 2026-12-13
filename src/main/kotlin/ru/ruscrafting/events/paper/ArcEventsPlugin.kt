@@ -278,6 +278,7 @@ open class ArcEventsPlugin : JavaPlugin() {
             val shotRuntime = FirearmShots(packetDisplays, { settings.ui.particles }, { settings.ui.sounds },
                 scopedModel = scopeRuntime::hasViewmodel, scopeZoom = scopeRuntime::projectedZoom,
                 soundPreset = coordinator::firearmSoundPreset,
+                animateShot = scopeRuntime::animateShot,
                 eventFeedback = { player -> activeService.isParticipant(player.uniqueId) || apocalypse?.isPlaying(player.uniqueId) == true })
             val nameplateRuntime = lifecycle.own(TttNameplateRuntime(
                 locale = locale,
@@ -367,9 +368,11 @@ open class ArcEventsPlugin : JavaPlugin() {
                 allowed = { player -> !preparing && !apocalypseRuntime.isBusy(player.uniqueId) && !escrow.isLocked(player.uniqueId) && player.uniqueId !in escrow.pendingPlayers() &&
                     !activeService.isParticipant(player.uniqueId) && !activeService.withinProtectedArena(player.location) },
                 canTarget = { _, entity -> !activeService.withinProtectedArena(entity.location) &&
+                    !activeService.ownsBuilderZombiesMob(entity) && activeService.practiceActorId(entity) == null &&
                     (entity !is org.bukkit.entity.Player || !apocalypseRuntime.isBusy(entity.uniqueId) && !activeService.isParticipant(entity.uniqueId) &&
                         !escrow.isLocked(entity.uniqueId) && entity.uniqueId !in escrow.pendingPlayers()) },
                 shots = shotRuntime,
+                displays = packetDisplays, ui = { settings.ui }, protectedArena = activeService::withinProtectedArena,
                 reloadSounds = { settings.ui.sounds },
             )
             lifecycle.own(worldFirearms)

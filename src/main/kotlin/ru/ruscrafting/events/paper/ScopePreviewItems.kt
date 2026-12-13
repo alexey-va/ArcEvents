@@ -40,7 +40,10 @@ internal fun nativeScopePreviewItemIdentity(customData: NBTCompound?): String? {
     val identity = customData?.getCompoundTagOrNull("itemsadder") ?: return null
     val namespace = identity.getStringTagValueOrNull("namespace") ?: return null
     val id = identity.getStringTagValueOrNull("id") ?: return null
-    return "$namespace:$id".takeIf { scopePreviewFirearm(it) != null || it == "arc:firearm_ammo" }
+    return "$namespace:$id".takeIf { key ->
+        scopePreviewFirearm(key) != null || key == "arc:firearm_ammo" || key == AMMO_BOX ||
+            GadgetKind.entries.any { it.itemId == key }
+    }
 }
 
 /** The always-loaded listener and service expose no optional ItemsAdder API types. */

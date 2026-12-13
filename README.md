@@ -488,13 +488,33 @@ fires without spending ammunition. It does not impose a reload requirement.
 ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
 
 Accepted hits briefly show a white marker, or an orange marker for a critical
-hit with a bonus. The world rocket starts straight, then curves downward
-gradually at a constant four blocks per tick. Its flame and smoke follow
-the same curved path used for collision checks. At 80 blocks a level shot
-with no spread drops about three blocks below the crosshair. On impact,
+hit with a bonus. The world rocket flies straight for eight blocks and then spirals around
+a descending arc. Its radius eases up to 0.75 blocks at 20 blocks of travel,
+completing one turn every 40 blocks. Each four-block tick uses the same
+segment for collisions, the model and the fiery trail. An obstacle on a turn
+can catch the rocket even if the centre line is clear. On impact,
 native explosion particles bloom on the exposed surface alongside fire and smoke.
 The effect leaves blocks intact. The RPG explosion sounds at the point of
 impact with a 160-block falloff, so it remains audible at the 100-block flight limit.
+
+**Ordinary equipment.** The ItemsAdder category `gold_guns` includes the
+world supplies and melee items alongside the modern models. The two ammo
+items are separate from match reserves. Use a box to unpack 24 ordinary
+rounds. Right-click with a comet, crystal, smoke or frag grenade or fishing
+dynamite. Each kind has at most one active scene per player. Creative keeps
+the gadget. Other game modes spend one after a successful start. The
+five-second smoke cloud is visual. Other effects respect arena isolation,
+native damage cancellation and world PvP. No scene changes blocks. The
+five melee items use ordinary Minecraft melee rules outside matches.
+
+**Shot presentation.** Each accepted shot plays three item poses in the
+original hold, at the hip or through the sight, with matching equipment for
+observers. The resource pack animates separate moving parts where the model
+provides them. Automatic reload preserves the final shot and its zoom before
+transitioning into the reload within the original timer. Manual reload takes
+priority immediately. The item projection restores the current inventory
+state and never spends ammunition.
+Publish the matching resource pack before activating the plugin.
 
 **Weapon controls.** Hold a gun in the main hand. LMB fires, RMB toggles aim and F reloads. Shift+F opens the settings for this item. Select **Main menu** to open the server menu while still holding the gun. Pick a number from one to the magazine capacity or select the whole magazine. Press LMB once to begin a selected burst and again to stop. Changing slots, reloading or leaving also stops the burst. Each round consumes ammunition when it fires. The HUD shows the selected length as ×N. Choosing the default restores the weapon's catalog behaviour, including a single discharge for shotguns.
 

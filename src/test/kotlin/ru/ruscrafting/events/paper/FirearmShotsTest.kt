@@ -64,8 +64,21 @@ class FirearmShotsTest : StringSpec({
             releases shouldBe listOf(0)
             f.until(180) { completed.isNotEmpty() }
             releases.size shouldBe stopAfter
+            f.animations shouldBe releases.map { it to spec.id }
             releases.zipWithNext().all { (a, b) -> b - a >= 2 } shouldBe true
             completed shouldBe listOf(stopAfter == 48)
+        }
+    }
+
+    "a pellet volley plays a single held pose and a rejected trigger plays none" {
+        withShotFixture { f ->
+            val spec = TttFirearmCatalog.specs.getValue(FirearmId.VEPR_12)
+            f.valid = false
+            f.fire(spec) shouldBe false
+            f.animations shouldBe emptyList()
+            f.valid = true
+            f.fire(spec) shouldBe true
+            f.animations shouldBe listOf(0 to spec.id)
         }
     }
 
@@ -96,21 +109,33 @@ class FirearmShotsTest : StringSpec({
             val hit = f.planeHit
             f.removals.single() shouldBe contact + 2
             f.frames.last().position.toVector() shouldBe hit
-            if (z > 64) (aim.y - hit.y in 2.8..3.4) shouldBe true
-            else (aim.distance(hit) < .05) shouldBe true
+            when {
+                ground -> {
+                    hit.y shouldBe (aim.y plusOrMinus 1e-8)
+                    (hit.z in 11.0..13.8) shouldBe true
+                }
+                z > 64 -> {
+                    (aim.y - hit.y in 2.8..3.4) shouldBe true
+                    (hit.x in -0.8..-0.6) shouldBe true
+                }
+                else -> (hit.x in 0.5..0.7) shouldBe true
+            }
             f.rays.zip(f.frames.drop(1)).forEach { (ray, frame) ->
                 val heading = frame.transform.leftRotation.transform(Vector3f(0f, 0f, 1f))
                 heading.distance(ray.direction.toVector3f()).toDouble() shouldBe (0.0 plusOrMinus 1e-6)
             }
-            f.frames.last().transform.scale.x shouldBe .26f
-            f.frames.last().transform.scale.z shouldBe .68f
+            val lastTravel = f.rays.last().origin.toVector().distance(hit)
+            f.frames.last().transform.scale.x shouldBe minOf(.26f, lastTravel.toFloat())
+            f.frames.last().transform.scale.z shouldBe minOf(.68f, lastTravel.toFloat())
             (f.frames[1].transform.scale.z in 1.0f..1.6f) shouldBe true
             f.frames.maxOf { it.transform.scale.z } shouldBe 2.8f
             val (wake, burst) = sparks.partition { it.count == 0 }
             wake.map { it.type }.toSet() shouldBe setOf(Particle.FLAME, Particle.SMALL_FLAME, Particle.SMOKE,
                 Particle.LARGE_SMOKE, Particle.WHITE_SMOKE)
             wake.all { it.at.z < hit.z && it.at.distanceSquared(f.eye.toVector()) >= .64 } shouldBe true
-            wake.map { it.tick }.distinct() shouldBe f.rays.map { it.tick + 1 }
+            // The final fraction of a block can be shorter than the first wake sample and its clearance.
+            val smoking = if (lastTravel <= .30) f.rays.dropLast(1) else f.rays
+            wake.map { it.tick }.distinct() shouldBe smoking.map { it.tick + 1 }
             val segments = f.rays.withIndex().associateBy { it.value.tick + 1 }
             for (puff in wake) {
                 val ray = segments.getValue(puff.tick).value
@@ -150,7 +175,7 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
-    "the packed rocket bends down smoothly after launch and covers its full range at the same speed" {
+    "the packed rocket spirals about its falling arc without changing launch or speed" {
         withShotFixture { f ->
             val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
             f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
@@ -158,14 +183,61 @@ class FirearmShotsTest : StringSpec({
             f.rays.size shouldBe 25
             f.rays.forEach { it.distance shouldBe (4.0 plusOrMinus 1e-8) }
             f.rays[1].direction.distance(f.rays.first().direction) shouldBe (0.0 plusOrMinus 1e-8)
-            f.rays.drop(1).zipWithNext().forEach { (a, b) ->
-                val turn = a.direction.y - b.direction.y
-                (turn > 0.0 && turn < .02) shouldBe true
-                a.direction.getCrossProduct(b.direction).y shouldBe (0.0 plusOrMinus 1e-8)
+            f.rays.zipWithNext().forEach { (a, b) ->
+                (a.direction.distance(b.direction) < .12) shouldBe true
+                val end = a.origin.toVector().add(a.direction.clone().multiply(a.distance))
+                end.distance(b.origin.toVector()) shouldBe (0.0 plusOrMinus 1e-8)
             }
+            // The centre descends between successive turns, while each half turn crosses the sight line.
+            val turns = f.rays.drop(5).filterIndexed { index, _ -> index % 5 == 0 }.map { it.origin }
+            turns.map { it.x > 0.0 } shouldBe listOf(true, false, true, false)
+            (turns[2].y < turns[0].y - 1.0 && turns[3].y < turns[1].y - 2.0) shouldBe true
             val last = f.rays.last()
             val end = last.origin.toVector().add(last.direction.clone().multiply(last.distance))
             (f.eye.y - end.y in 6.0..7.0) shouldBe true
+        }
+    }
+
+    "vertical rockets keep winding around the launch axis in either direction" {
+        for (pitch in listOf(-90f, 90f)) withShotFixture { f ->
+            f.eye.pitch = pitch
+            // A flush obstacle brings the muzzle to the eye so the initial direction is vertical.
+            f.barrelHit = { origin, _, _ -> RayTraceResult(origin.toVector(), f.target) }
+            val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+            f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            f.rays.size shouldBe 25
+            val orbit = f.rays.drop(5).map { Vector(it.origin.x, 0.0, it.origin.z) }
+            orbit.forEach { (it.length() in 0.72..0.78) shouldBe true }
+            orbit.zipWithNext().forEach { (a, b) ->
+                (a.getCrossProduct(b).y * pitch < 0.0) shouldBe true
+                (a.distance(b) in 0.43..0.49) shouldBe true
+            }
+            orbit.first().distance(orbit[10]) shouldBe (0.0 plusOrMinus 1e-6)
+        }
+    }
+
+    "a spiral clips a side block clear of the centre arc and detonates at that face" {
+        withShotFixture { f ->
+            val block = mockk<Block>(relaxed = true)
+            val bounds = BoundingBox(-2.0, 64.0, 36.0, -1.0, 65.0, 37.0)
+            f.ray = { origin, direction, length ->
+                bounds.rayTrace(origin.toVector(), direction, length)?.let { RayTraceResult(it.hitPosition, block, it.hitBlockFace) }
+            }
+            every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
+            val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+            f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            val start = f.rays.first()
+            // Gravity alone leaves the X/Z heading unchanged, entirely on the open side of this block.
+            bounds.rayTrace(start.origin.toVector(), start.direction, 100.0) shouldBe null
+            val last = f.rays.last()
+            val hit = requireNotNull(bounds.rayTrace(last.origin.toVector(), last.direction, last.distance))
+            hit.hitBlockFace shouldBe BlockFace.EAST
+            val blast = hit.hitPosition.subtract(last.direction.clone().multiply(.06))
+            verify(exactly = 1) {
+                f.world.getNearbyEntities(match<Location> { it.toVector().distance(blast) < 1e-8 }, 3.0, 3.0, 3.0)
+            }
         }
     }
 
@@ -224,7 +296,10 @@ class FirearmShotsTest : StringSpec({
                 f.until { f.scheduler.timerCount() == 0 }
                 val hit = f.planeHit
                 hit.z shouldBe (distance plusOrMinus 1e-8)
-                if (item == "gold_rpg_7") (f.eye.y - hit.y in 6.0..7.0) shouldBe true
+                if (item == "gold_rpg_7") {
+                    (f.eye.y - hit.y in 6.0..7.0) shouldBe true
+                    (hit.x in 0.6..0.8) shouldBe true
+                }
                 val blast = hit.clone().subtract(f.rays.last().direction.clone().multiply(.06))
                 verify(exactly = if (enabled) 1 else 0) {
                     f.world.playSound(match<Location> { it.toVector().distance(blast) < 1e-8 },
@@ -1423,7 +1498,9 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     var eventFeedback = false
     var acceptsDamage = true
     private var mockedBukkit = false
-    val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback })
+    val animations = mutableListOf<Pair<Int, FirearmId>>()
+    val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback },
+        animateShot = { _, id -> animations += tick to id })
     val spec: FirearmSpec = TttFirearmCatalog.specs.getValue(FirearmId.VSS_VINTOREZ).copy(spreadDegrees = 0.0)
     var eye = Location(world, 0.0, 64.0, 0.0)
     var valid = true

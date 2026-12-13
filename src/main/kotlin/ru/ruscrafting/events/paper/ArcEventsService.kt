@@ -1293,7 +1293,7 @@ class ArcEventsService(
             target = { entity -> eventFirearmTarget(player, entity, matchId) },
             headshotMultiplier = settings().gameplay.headshotMultiplier,
             withLoaded = { item, rounds -> firearms.updateLoaded(item, player, rounds) },
-            hasReserve = { firearms.reserveAmmo(player, matchId) > 0 }, reload = { reloadFirearm(player) },
+            hasReserve = { firearms.reserveAmmo(player, matchId) > 0 }, reload = { reloadFirearm(player, automatic = true) },
             empty = {
                 player.sendEventActionBar(locale.render("weapon.empty-actionbar", player))
                 if (settings().ui.sounds) player.playSound(player.location, Sound.BLOCK_LEVER_CLICK, 0.7f, 1.7f)
@@ -1302,7 +1302,9 @@ class ArcEventsService(
         )
     }
 
-    override fun reloadFirearm(player: Player): Boolean {
+    override fun reloadFirearm(player: Player): Boolean = reloadFirearm(player, automatic = false)
+
+    private fun reloadFirearm(player: Player, automatic: Boolean): Boolean {
         firearmControls.cancel(player.uniqueId)
         val state = authorizedFirearm(player) ?: return false
         if (player.gameMode == GameMode.CREATIVE) {
@@ -1333,7 +1335,7 @@ class ArcEventsService(
             player.sendEventActionBar(locale.render("weapon.no-ammo-actionbar", player))
             return false
         }
-        clearFirearmScope(player.uniqueId)
+        if (!automatic) clearFirearmScope(player.uniqueId)
         player.sendEventActionBar(locale.render("weapon.reloading-actionbar", player))
         val snapshot = player.inventory.itemInMainHand.clone()
         val slot = player.inventory.heldItemSlot

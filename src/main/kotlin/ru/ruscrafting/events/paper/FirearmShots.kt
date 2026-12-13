@@ -35,9 +35,12 @@ import ru.ruscrafting.events.domain.ShotDirection
 import java.util.UUID
 import java.util.logging.Level
 import java.util.logging.Logger
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.random.Random
 
 data class FirearmHit(val position: Vector, val headshot: Boolean)
@@ -57,6 +60,7 @@ class FirearmShots(
     private val scopeZoom: (UUID) -> Float? = { null },
     private val soundPreset: () -> FirearmSoundPreset = { FirearmSoundPreset.ORIGINAL },
     private val eventFeedback: (Player) -> Boolean = { true },
+    private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private class Shot(
         val shooter: Player,
@@ -365,6 +369,7 @@ class FirearmShots(
             created.forEach { presentBullet(it, it.velocity.clone().normalize(), false, .032) }
         }
         cosmetic(shot, "muzzle") { muzzle(shot, muzzle, direction) }
+        cosmetic(shot, "shot-animation") { animateShot(shot.shooter, shot.spec.id) }
         cosmetic(shot, "recoil") { kick(shot, aiming) }
         return true
     }
@@ -375,7 +380,9 @@ class FirearmShots(
         val velocity = bullet.velocity
         val distance = min(velocity.length(), bullet.remaining)
         if (distance <= .001) return false
+        val travelled = shot.spec.range - bullet.remaining
         val direction = velocity.clone().normalize()
+        if (shot.spec.projectile == FirearmProjectile.ROCKET) spiralRocket(direction, travelled, distance)
         val loaded = firearmLoadedRange(bullet.position, direction, distance, shot.world::isChunkLoaded)
         if (loaded <= .001) return false
         val origin = bullet.position.toLocation(shot.world)
@@ -383,7 +390,6 @@ class FirearmShots(
         val end = result?.hitPosition ?: bullet.position.clone().add(direction.clone().multiply(loaded))
         cosmetic(shot, "flyby") { flyby(bullet, end, direction) }
         val travel = bullet.position.distance(end)
-        val travelled = shot.spec.range - bullet.remaining
         if (bullet.showTrail && shot.spec.projectile == FirearmProjectile.BULLET && travel >= 3.0) {
             cosmetic(shot, "flight-trail") { flightTrail(shot, origin, direction, travel) }
         }
@@ -427,6 +433,22 @@ class FirearmShots(
             return false
         }
         return loaded >= distance && bullet.remaining > .001
+    }
+
+    /** Bend only this sweep. Gravity keeps advancing the centre arc independently of the spiral. */
+    private fun spiralRocket(direction: Vector, travelled: Double, distance: Double) {
+        if (travelled + distance <= 8.0) return
+        val side = Vector(-direction.z, 0.0, direction.x)
+        if (side.isZero) side.x = 1.0 else side.normalize()
+        val down = direction.getCrossProduct(side)
+        fun orbit(at: Double): Vector {
+            val t = ((at - 8.0) / 12.0).coerceIn(0.0, 1.0)
+            val radius = .75 * t * t * (3 - 2 * t)
+            val angle = at * (2 * PI / 40.0)
+            return side.clone().multiply(radius * cos(angle)).add(down.clone().multiply(radius * sin(angle)))
+        }
+        // One constant-length chord drives the loaded-chunk check, collision, model, trail and sound.
+        direction.multiply(distance).add(orbit(travelled + distance)).subtract(orbit(travelled)).normalize()
     }
 
     /** Controller-owned blast: no native explosion, terrain mutation, fire or protection bypass. */

@@ -50,18 +50,22 @@ internal fun firearmScopeZoom(id: FirearmId): Float = when (id) {
     FirearmId.FIVE_SEVEN, FirearmId.G36, FirearmId.M1_GARAND -> 1.15f
 }
 
-/** A null match belongs only to the separately authorized raw-item preview. */
+/** A null match identifies an ordinary world item outside the event inventory. */
 internal data class FirearmScopeTarget(val matchId: String?, val firearm: FirearmId, val heldSlot: Int, val nativeItemId: String? = null)
 
-private val SCOPE_MODEL_FRAMES = listOf("hip", "raise_1", "raise_2", "raise_3", "aim", "equip_hip", "equip_aim")
+private const val SHOT_FRAMES = 3
+private val HAND_FRAMES = listOf("hip", "aim", "equip_hip", "equip_aim")
+private val FIRE_FRAMES = (1..SHOT_FRAMES).flatMap { listOf("fire_raw_$it", "fire_hip_$it", "fire_aim_$it") }
+private val SCOPE_MODEL_FRAMES = HAND_FRAMES + FIRE_FRAMES + listOf("raise_1", "raise_2", "raise_3")
 private val OBSERVER_HOLD_PREFIXES = listOf(FirearmId.DOUBLE_BARREL, FirearmId.HAND_CANNON)
     .map { "arc:event_sights/${it.name.lowercase()}_" }
 private val OBSERVER_MODEL_KEYS = OBSERVER_HOLD_PREFIXES.map { "${it}observer_hold" }.toSet() +
+    OBSERVER_HOLD_PREFIXES.flatMap { prefix -> FIRE_FRAMES.map { "$prefix${it}_observer" } } +
     FirearmReloadAnimation.modelKeys.filter { key -> OBSERVER_HOLD_PREFIXES.any { key.startsWith(it) } }.map { "${it}_observer" }
 private val SCOPE_MODEL_KEYS = FirearmId.entries.flatMap { id ->
     SCOPE_MODEL_FRAMES.map { frame -> "arc:event_sights/${id.name.lowercase()}_$frame" }
 }.toSet() + packedFirearms.filterValues { !it.animated }.keys.flatMap { identity ->
-    listOf("hip", "aim", "equip_hip", "equip_aim").map { frame -> packedSightModel(identity, frame) }
+    (HAND_FRAMES + FIRE_FRAMES).map { frame -> packedSightModel(identity, frame) }
 } + FirearmReloadAnimation.modelKeys + OBSERVER_MODEL_KEYS
 private val FIREARMS_BY_ID = FirearmId.entries.associateBy { it.name }
 
@@ -76,6 +80,23 @@ private fun packetFirearm(item: PacketItemStack): FirearmId? {
         event?.getStringTagValueOrNull("arcevents:event_item") == EventItemKind.FIREARM.name
     ) FIREARMS_BY_ID[event.getStringTagValueOrNull("arcevents:firearm")]
     else FIREARMS_BY_ID[event?.getStringTagValueOrNull("arcevents:world_firearm")]
+}
+
+/** Ammunition and lore can change between the accepted muzzle and its first inventory update. */
+private fun packetTarget(item: PacketItemStack, slot: Int): FirearmScopeTarget? {
+    if (item.isEmpty) return null
+    val data = item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null) ?: return null
+    val tags = data.getCompoundTagOrNull("PublicBukkitValues")
+    val kind = tags?.getStringTagValueOrNull("arcevents:event_item")
+    if (kind != null) {
+        if (kind != EventItemKind.FIREARM.name) return null
+        val match = tags.getStringTagValueOrNull("arcevents:match_id") ?: return null
+        val id = FIREARMS_BY_ID[tags.getStringTagValueOrNull("arcevents:firearm")] ?: return null
+        return FirearmScopeTarget(match, id, slot)
+    }
+    nativeScopePreviewItemIdentity(data)?.let { return packedScopeTarget(it, slot) }
+    val id = FIREARMS_BY_ID[tags?.getStringTagValueOrNull("arcevents:world_firearm")] ?: return null
+    return FirearmScopeTarget(null, id, slot)
 }
 
 /** Raw aliases keep the vendor geometry but disable the separate native equip-height dip. */
@@ -156,14 +177,18 @@ class TttScopes internal constructor(
     private val refreshAbilities: (Player) -> Unit = {},
 ) : PacketListenerAbstract(PacketListenerPriority.HIGHEST) {
     private data class Client(val playerId: UUID, val entityId: Int)
-    private data class Frame(val model: String?, val zoom: Float?, val reloading: Boolean = false)
+    private data class Frame(val model: String?, val zoom: Float?, val reloading: Boolean = false, val shot: Int = 0) {
+        val twoHanded get() = zoom != null || reloading || shot != 0
+    }
     private class Reload(
         val durationTicks: Int,
         val sounds: Boolean,
         val stillCurrent: () -> Boolean,
         val sourceItem: PacketItemStack,
         val cues: List<FirearmReloadAnimation.Cue>,
+        val firstShotFrame: Int,
     ) {
+        val recoveryTicks = if (firstShotFrame == 0) 0 else minOf(durationTicks - 1, SHOT_FRAMES + 1 - firstShotFrame)
         var elapsed = 0
         var lastFrame = -1
         var task: ScheduledTask? = null
@@ -175,16 +200,25 @@ class TttScopes internal constructor(
         val connection: ScopeConnection,
     ) {
         val zoom = firearmScopeZoom(target.firearm)
-        val preview = target.matchId == null
+        @Volatile var shotOnly = false
+        val preview get() = target.matchId == null && !shotOnly
         val worldId = player.world.uid
         var aiming = true
+        var shotTick = 0
         var motion = 0L
         var task: ScheduledTask? = null
-        var settleTask: ScheduledTask? = null
+        var poseTask: ScheduledTask? = null
         var laser: TttScopeLaser? = null
         var laserFailed = false
         @Volatile var reload: Reload? = null
         @Volatile var frame = Frame(model(target, "hip"), null)
+
+        fun matches(item: PacketItemStack): Boolean {
+            val source = reload?.sourceItem
+            return if (source != null) item.type == source.type &&
+                item.getComponent(ComponentTypes.CUSTOM_DATA) == source.getComponent(ComponentTypes.CUSTOM_DATA)
+            else (frame.shot == 0 || item.amount == 1) && packetTarget(item, target.heldSlot) == target
+        }
     }
 
     private val active = ConcurrentHashMap<UUID, Scope>()
@@ -205,11 +239,68 @@ class TttScopes internal constructor(
         it.elapsed.toDouble() / it.durationTicks
     }
     fun isPreview(playerId: UUID): Boolean = active[playerId]?.preview == true
-    fun hasViewmodel(playerId: UUID): Boolean = active[playerId]?.frame?.model != null
+    /** The muzzle solver needs the underlying pose, including the native left-hand offset during a hip burst. */
+    fun hasViewmodel(playerId: UUID): Boolean = active[playerId]?.let { !it.shotOnly && it.frame.model != null } == true
     fun projectedZoom(playerId: UUID): Float? {
         val scope = active[playerId] ?: return null
         val baseline = abilities[Client(playerId, scope.connection.entityId)] ?: return null
         return scope.frame.zoom?.takeIf { baseline.walkingSpeed > 0f }
+    }
+
+    /** One accepted muzzle, independent of pellet count. Borrow the existing aim and its laser. */
+    internal fun animateShot(player: Player, firearm: FirearmId) {
+        drainDisconnected()
+        val playerId = player.uniqueId
+        val current = active[playerId]
+        if (closed || current?.reload != null) return
+        val held = packetItem(player.inventory.itemInMainHand)
+        val target = packetTarget(held, player.inventory.heldItemSlot) ?: return
+        if (target.firearm != firearm || held.amount != 1) return
+        val scope = current?.takeIf { it.target == target } ?: run {
+            val client = connection(player) ?: return
+            if (client.protocol < ClientVersion.V_1_21_4.protocolVersion) return
+            if (current != null) clear(playerId)
+            Scope(playerId, player, target, client).also {
+                it.aiming = false
+                it.shotOnly = true
+                active[playerId] = it
+                entities[client.entityId] = it
+            }
+        }
+        stopPose(scope)
+        // A one-tick burst can arrive before recovery runs. Alternate peak and release in that case.
+        advanceShot(scope, if (scope.frame.shot == 1) 2 else 1, held)
+    }
+
+    private fun advanceShot(scope: Scope, index: Int, first: PacketItemStack? = null) {
+        try {
+            val player = scope.player
+            if ((scope.shotOnly && index > SHOT_FRAMES) || !valid(scope) ||
+                player.inventory.heldItemSlot != scope.target.heldSlot || !authorized(player, scope.target)
+            ) {
+                clear(scope.playerId)
+                return
+            }
+            val held = first ?: packetItem(player.inventory.itemInMainHand)
+            if (held.amount != 1 || !scope.matches(held)) { clear(scope.playerId); return }
+            val shot = if (index <= SHOT_FRAMES) index else 0
+            scope.shotTick = player.server.currentTick
+            showPose(scope, held, shotFrame(scope, shot))
+            if (shot != 0) schedulePose(scope, 1L) { advanceShot(scope, index + 1) }
+        } catch (failure: Exception) {
+            runCatching { clear(scope.playerId) }
+            Bukkit.getLogger().log(Level.WARNING, "ArcEvents shot presentation failed player=${scope.playerId}", failure)
+        }
+    }
+
+    private fun shotFrame(scope: Scope, shot: Int): Frame {
+        val pose = when {
+            scope.shotOnly -> "raw"
+            scope.aiming -> "aim"
+            else -> "hip"
+        }
+        val name = if (shot == 0) pose else "fire_${pose}_$shot"
+        return Frame(model(scope.target, name), scope.zoom.takeIf { scope.aiming }, shot = shot)
     }
 
     /** Cosmetic only: no inventory mutation, ammo authority or gameplay reload timer lives here. */
@@ -226,19 +317,25 @@ class TttScopes internal constructor(
             if (closed || durationTicks <= 0) return AutoCloseable {}
             val client = connection(player) ?: return AutoCloseable {}
             if (client.protocol < ClientVersion.V_1_21_4.protocolVersion) return AutoCloseable {}
-            clear(player.uniqueId)
-            val session = Scope(player.uniqueId, player, target, client).also { scope = it; it.aiming = false }
             val held = packetItem(player.inventory.getItem(target.heldSlot) ?: ItemStack.of(Material.AIR))
+            // Manual reload has already cleared the pose. Auto reload can start on the muzzle tick
+            // or just before the next pose task, so hand off only the frames that are still due.
+            val firing = active[player.uniqueId]?.takeIf {
+                it.player === player && it.connection.entityId == client.entityId && it.target == target &&
+                    it.frame.shot != 0 && it.reload == null && it.matches(held)
+            }
+            if (firing == null) clear(player.uniqueId)
             if (held.isEmpty) return AutoCloseable {}
-            val reload = Reload(durationTicks, sounds, stillCurrent, held.copy(), FirearmReloadAnimation.cues(target.firearm))
+            val session = firing ?: Scope(player.uniqueId, player, target, client).also { it.aiming = false }
+            scope = session
+            val first = if (firing == null) 0 else firing.frame.shot + if (player.server.currentTick == firing.shotTick) 0 else 1
+            val reload = Reload(durationTicks, sounds, stillCurrent, held.copy(), FirearmReloadAnimation.cues(target.firearm), first)
+            if (!validReload(session, reload)) { clear(player.uniqueId); return AutoCloseable {} }
+            stopPose(session)
+            stopLaser(session)
             session.reload = reload
-            if (!validReload(session, reload)) return AutoCloseable {}
             active[session.playerId] = session
             entities[client.entityId] = session
-            refreshMovement(session)
-            dispatch(client) {
-                if (active[session.playerId] === session) abilities[Client(session.playerId, client.entityId)]?.let { client.send(it.packet()) }
-            }
             advanceReload(session, reload)
             return AutoCloseable {
                 if (active[session.playerId] === session && session.reload === reload) finishReloadPresentation(session, reload)
@@ -265,27 +362,10 @@ class TttScopes internal constructor(
         try {
             if (!validReload(scope, reload)) { clear(scope.playerId); return }
             if (reload.elapsed >= reload.durationTicks) { finishReloadPresentation(scope, reload); return }
-            val frame = FirearmReloadAnimation.frame(reload.elapsed, reload.durationTicks)
-            val model = if (scope.target.nativeItemId == null) FirearmReloadAnimation.model(scope.target.firearm, frame) else null
-            val next = Frame(model, null, reloading = true)
-            if (scope.frame != next) {
-                scope.frame = next
-                val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
-                dispatch(scope.connection) {
-                    if (active[scope.playerId] === scope && scope.reload === reload) {
-                        scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, aimedItem(held, scope.frame, scope.connection.protocol)))
-                    }
-                }
-                sendObserverEquipment(scope, held)
-            }
-            if (reload.sounds && reload.elapsed == 0 && reload.durationTicks > 1) {
-                scope.player.playSound(scope.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
-            }
-            // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
-            if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
-                scope.player.playSound(scope.player, cue.sound, SoundCategory.PLAYERS, 1f, cue.pitch)
-            }
-            reload.lastFrame = frame
+            if (reload.elapsed < reload.recoveryTicks) {
+                val shot = reload.firstShotFrame + reload.elapsed
+                if (scope.frame.shot != shot) showPose(scope, reload.sourceItem, shotFrame(scope, shot))
+            } else showReload(scope, reload)
             var task: ScheduledTask? = null
             val accepted = schedule(1L) {
                 task?.let(scheduled::remove)
@@ -303,6 +383,28 @@ class TttScopes internal constructor(
         }
     }
 
+    private fun showReload(scope: Scope, reload: Reload) {
+        val elapsed = reload.elapsed - reload.recoveryTicks
+        val duration = reload.durationTicks - reload.recoveryTicks
+        if (elapsed == 0) {
+            scope.aiming = false
+            scope.shotOnly = false
+            refreshMovement(scope)
+        }
+        val frame = FirearmReloadAnimation.frame(elapsed, duration)
+        val model = if (scope.target.nativeItemId == null) FirearmReloadAnimation.model(scope.target.firearm, frame) else null
+        val next = Frame(model, null, reloading = true)
+        if (scope.frame != next) showPose(scope, reload.sourceItem, next, updateZoom = elapsed == 0)
+        if (reload.sounds && elapsed == 0 && duration > 1) {
+            scope.player.playSound(scope.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
+        }
+        // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
+        if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
+            scope.player.playSound(scope.player, cue.sound, SoundCategory.PLAYERS, 1f, cue.pitch)
+        }
+        reload.lastFrame = frame
+    }
+
     private fun stopReload(scope: Scope) {
         scope.reload?.task?.let { it.cancel(); scheduled.remove(it) }
         scope.reload = null
@@ -312,16 +414,10 @@ class TttScopes internal constructor(
         if (active[scope.playerId] !== scope || scope.reload !== reload) return
         try {
             stopReload(scope)
-            if (!valid(scope) || !authorized(scope.player, scope.target)) { clear(scope.playerId); return }
+            if (scope.frame.shot != 0 || !valid(scope) || !authorized(scope.player, scope.target)) { clear(scope.playerId); return }
             // Preserve the stable physical hip pose, cloning the current authoritative item.
-            scope.frame = Frame(model(scope.target, "hip"), null)
             val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
-            dispatch(scope.connection) {
-                if (active[scope.playerId] === scope && scope.reload == null) {
-                    scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, aimedItem(held, scope.frame, scope.connection.protocol)))
-                }
-            }
-            sendObserverEquipment(scope, held)
+            showPose(scope, held, Frame(model(scope.target, "hip"), null))
         } catch (failure: Exception) {
             runCatching { clear(scope.playerId) }
             Bukkit.getLogger().log(Level.WARNING, "ArcEvents reload restoration failed player=${scope.playerId}", failure)
@@ -335,6 +431,7 @@ class TttScopes internal constructor(
             if (scope.target == target) {
                 if (scope.reload != null) return false
                 if (!valid(scope) || !authorized(player, target)) { clear(playerId); return false }
+                scope.shotOnly = false
                 scope.aiming = !scope.aiming
                 present(scope)
                 return true
@@ -349,7 +446,6 @@ class TttScopes internal constructor(
         active[playerId] = scope
         entities[client.entityId] = scope
         present(scope)
-        if (!abilities.containsKey(Client(playerId, client.entityId))) refreshAbilities(player)
         return true
     }
 
@@ -364,24 +460,22 @@ class TttScopes internal constructor(
         ++scope.motion
         stopLaser(scope)
         scope.laserFailed = false
-        stopSettle(scope)
+        stopPose(scope)
         if (active[scope.playerId] !== scope) return
         // Transition aliases enable vanilla's render-interpolated equip motion between the two poses.
         // Swapping intermediate model transforms is a hard cut, even with one packet every tick.
-        scope.frame = Frame(model(scope.target, if (scope.aiming) "equip_aim" else "equip_hip"), scope.zoom.takeIf { scope.aiming })
+        val frame = Frame(model(scope.target, if (scope.aiming) "equip_aim" else "equip_hip"), scope.zoom.takeIf { scope.aiming })
         refreshMovement(scope)
         val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
-        dispatch(scope.connection) {
-            if (active[scope.playerId] === scope) {
-                val frame = scope.frame
-                abilities[Client(scope.playerId, scope.connection.entityId)]?.let {
-                    scope.connection.send(it.packet(frame.zoom))
-                }
-                scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, aimedItem(held, frame, scope.connection.protocol)))
-            }
+        showPose(scope, held, frame, updateZoom = true)
+        if (!abilities.containsKey(Client(scope.playerId, scope.connection.entityId))) refreshAbilities(scope.player)
+        schedulePose(scope, 6L) {
+            if (!valid(scope) || !authorized(scope.player, scope.target)) { clear(scope.playerId); return@schedulePose }
+            // Same geometry, swap animation disabled: ammo/lore updates must not lower the gun again.
+            val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
+            val pose = if (scope.aiming) "aim" else "hip"
+            showPose(scope, held, Frame(model(scope.target, pose), scope.zoom.takeIf { scope.aiming }))
         }
-        sendObserverEquipment(scope, held)
-        settle(scope, scope.motion)
         syncLaser(scope)
     }
 
@@ -401,32 +495,38 @@ class TttScopes internal constructor(
         }
     }
 
-    private fun settle(scope: Scope, motion: Long) {
+    private fun showPose(scope: Scope, held: PacketItemStack, frame: Frame, updateZoom: Boolean = false) {
+        scope.frame = frame
+        dispatch(scope.connection) {
+            if (active[scope.playerId] !== scope) return@dispatch
+            // A shot can supersede an equip model before Netty runs. Its zoom still belongs to the toggle.
+            if (updateZoom) abilities[Client(scope.playerId, scope.connection.entityId)]?.let {
+                scope.connection.send(it.packet(scope.frame.zoom))
+            }
+            if (scope.frame === frame) {
+                scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, aimedItem(held, frame, scope.connection.protocol)))
+            }
+        }
+        sendObserverEquipment(scope, held)
+    }
+
+    private fun schedulePose(scope: Scope, ticks: Long, action: () -> Unit) {
         var task: ScheduledTask? = null
-        val accepted = schedule(6L) {
+        val accepted = schedule(ticks) {
             task?.let(scheduled::remove)
             drainDisconnected()
-            if (active[scope.playerId] !== scope || scope.motion != motion) return@schedule
-            scope.settleTask = null
-            if (!valid(scope) || !authorized(scope.player, scope.target)) { clear(scope.playerId); return@schedule }
-            // Same geometry, swap animation disabled: ammo/lore updates must not lower the gun again.
-            scope.frame = Frame(model(scope.target, if (scope.aiming) "aim" else "hip"), scope.zoom.takeIf { scope.aiming })
-            val held = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR))
-            dispatch(scope.connection) {
-                if (active[scope.playerId] === scope && scope.motion == motion) {
-                    scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, aimedItem(held, scope.frame, scope.connection.protocol)))
-                }
-            }
-            sendObserverEquipment(scope, held)
+            if (active[scope.playerId] !== scope || scope.poseTask !== task) return@schedule
+            scope.poseTask = null
+            action()
         }
         task = accepted
-        scope.settleTask = accepted
+        scope.poseTask = accepted
         scheduled += accepted
     }
 
-    private fun stopSettle(scope: Scope) {
-        scope.settleTask?.let { it.cancel(); scheduled.remove(it) }
-        scope.settleTask = null
+    private fun stopPose(scope: Scope) {
+        scope.poseTask?.let { it.cancel(); scheduled.remove(it) }
+        scope.poseTask = null
     }
 
     /** A client flight toggle need not produce a server abilities packet. Read its accepted state on Main. */
@@ -450,7 +550,7 @@ class TttScopes internal constructor(
             val client = connection(observer) ?: return@forEach
             dispatch(client) {
                 // A later toggle/clear owns its own restoration; obsolete queued poses must not win.
-                if (active[scope.playerId] === scope && scope.motion == motion && scope.frame == frame) {
+                if (active[scope.playerId] === scope && scope.motion == motion && scope.frame === frame) {
                     client.send(WrapperPlayServerEntityEquipment(scope.connection.entityId, listOf(Equipment(PacketEquipmentSlot.MAIN_HAND, item))))
                 }
             }
@@ -469,7 +569,7 @@ class TttScopes internal constructor(
         val accepted = schedule(1L) {
             task?.let(scheduled::remove)
             drainDisconnected()
-            if (active[scope.playerId] !== scope || scope.motion != motion) return@schedule
+            if (active[scope.playerId] !== scope || scope.motion != motion || scope.reload != null) return@schedule
             scope.task = null
             if (!valid(scope) || !authorized(scope.player, scope.target)) clear(scope.playerId)
             else updateLaser(scope, motion)
@@ -496,7 +596,7 @@ class TttScopes internal constructor(
         while (true) {
             val scope = disconnected.poll() ?: return
             stopLaser(scope)
-            stopSettle(scope)
+            stopPose(scope)
             stopReload(scope)
         }
     }
@@ -507,15 +607,17 @@ class TttScopes internal constructor(
         val scope = active.remove(playerId) ?: return
         entities.remove(scope.connection.entityId, scope)
         stopLaser(scope)
-        stopSettle(scope)
+        stopPose(scope)
         stopReload(scope)
-        refreshMovement(scope)
+        if (!scope.shotOnly) refreshMovement(scope)
         val realHeld = packetItem(scope.player.inventory.getItem(scope.target.heldSlot) ?: ItemStack.of(Material.AIR)).let {
             if (closed) it else firearmClientItem(it, scope.connection.protocol)
         }
         dispatch(scope.connection) {
             val replacement = active[playerId]
-            if (replacement == null) {
+            // A raw hip shot never sends abilities, so it cannot take ownership of a queued zoom reset.
+            if (!scope.shotOnly && (replacement == null ||
+                    (replacement.shotOnly && replacement.connection.entityId == scope.connection.entityId))) {
                 abilities[Client(playerId, scope.connection.entityId)]?.let { scope.connection.send(it.packet()) }
             }
             // A new session in this slot owns its projection. A different held
@@ -602,12 +704,9 @@ class TttScopes internal constructor(
             val source = entities[packet.entityId] ?: return
             if (source.playerId == playerId) return
             val frame = source.frame
-            if (frame.zoom == null && !frame.reloading) return
-            val reload = source.reload
+            if (!frame.twoHanded) return
             packet.equipment = packet.equipment.map {
-                val sameReloadItem = reload == null || (it.item.type == reload.sourceItem.type &&
-                    it.item.getComponent(ComponentTypes.CUSTOM_DATA) == reload.sourceItem.getComponent(ComponentTypes.CUSTOM_DATA))
-                if (it.slot == PacketEquipmentSlot.MAIN_HAND && sameReloadItem) Equipment(it.slot, observerItem(it.item, frame)) else it
+                if (it.slot == PacketEquipmentSlot.MAIN_HAND && source.matches(it.item)) Equipment(it.slot, observerItem(it.item, frame)) else it
             }
             event.markForReEncode(true)
             return
@@ -616,10 +715,7 @@ class TttScopes internal constructor(
         val protocol = event.clientVersion.protocolVersion
         var changed = false
         fun project(item: PacketItemStack, held: Boolean = false): PacketItemStack {
-            val reload = scope?.reload
-            val sameReloadItem = reload == null || (item.type == reload.sourceItem.type &&
-                item.getComponent(ComponentTypes.CUSTOM_DATA) == reload.sourceItem.getComponent(ComponentTypes.CUSTOM_DATA))
-            val projected = if (held && scope != null && sameReloadItem) aimedItem(item, scope.frame, protocol) else firearmClientItem(item, protocol)
+            val projected = if (held && scope != null && scope.matches(item)) aimedItem(item, scope.frame, protocol) else firearmClientItem(item, protocol)
             changed = changed || projected !== item
             return projected
         }
@@ -663,11 +759,11 @@ class TttScopes internal constructor(
             item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model))) }, protocol,
         )
 
-    /** Only remote equipment is a charged crossbow: native two-handed support for aim and reload. */
+    /** Only remote equipment is a charged crossbow: native two-handed support for aim, fire and reload. */
     private fun observerItem(item: PacketItemStack, frame: Frame): PacketItemStack {
-        if (item.isEmpty || frame.model == null || (frame.zoom == null && !frame.reloading)) return item
+        if (item.isEmpty || frame.model == null || !frame.twoHanded) return item
         val prefix = OBSERVER_HOLD_PREFIXES.firstOrNull { frame.model.startsWith(it) }
-        val model = if (prefix == null) frame.model else if (frame.reloading) "${frame.model}_observer" else "${prefix}observer_hold"
+        val model = if (prefix == null) frame.model else if (frame.reloading || frame.shot != 0) "${frame.model}_observer" else "${prefix}observer_hold"
         val displayed = item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(model))) }
         return PacketItemStack.builder().type(ItemTypes.CROSSBOW).amount(displayed.amount)
             .components(displayed.components).version(displayed.version).registryHolder(displayed.registryHolder).build().also {

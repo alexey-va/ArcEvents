@@ -2,6 +2,7 @@ package ru.ruscrafting.events.paper
 
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
 import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Sound
@@ -19,10 +20,14 @@ import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import ru.arc.core.ScheduledTask
 import ru.arc.core.Tasks
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.events.config.ArcEventsLocale
+import ru.ruscrafting.events.config.UiSettings
 import ru.ruscrafting.events.domain.FirearmId
 import java.util.UUID
 import java.util.logging.Level
+
+internal const val AMMO_BOX = "arc:firearm_ammo_box"
 
 internal data class WorldFirearmState(val id: FirearmId, val loaded: Int)
 
@@ -36,6 +41,9 @@ class WorldFirearms(
     private val allowed: (Player) -> Boolean,
     private val canTarget: (Player, Entity) -> Boolean,
     private val shots: FirearmShots,
+    displays: PaperPacketDisplays,
+    ui: () -> UiSettings,
+    protectedArena: (Location) -> Boolean,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val reloadSounds: () -> Boolean = { true },
 ) : AutoCloseable {
@@ -56,11 +64,15 @@ class WorldFirearms(
     private val reloads = mutableMapOf<UUID, Reload>()
     private val controls = FirearmControls(shots, clock)
     private var closed = false
+    private val gadgets = WorldGadgets(displays, ui, ::eligible, canTarget, protectedArena)
 
     /** Air interaction is natively pre-cancelled, so it must still reach the firing path. */
     fun interact(event: PlayerInteractEvent): Boolean {
-        if (closed || event.hand != EquipmentSlot.HAND ||
-            event.action !in setOf(Action.LEFT_CLICK_AIR, Action.LEFT_CLICK_BLOCK) ||
+        if (closed || event.hand != EquipmentSlot.HAND) return false
+        if (event.action == Action.RIGHT_CLICK_AIR || event.action == Action.RIGHT_CLICK_BLOCK) {
+            return useSupply(event)
+        }
+        if (event.action !in setOf(Action.LEFT_CLICK_AIR, Action.LEFT_CLICK_BLOCK) ||
             firearmId(event.player.inventory.itemInMainHand) == null
         ) return false
         val denied = event.action == Action.LEFT_CLICK_BLOCK && event.useItemInHand() == Event.Result.DENY
@@ -68,6 +80,70 @@ class WorldFirearms(
         event.setUseItemInHand(Event.Result.DENY)
         if (!denied) fire(event.player)
         return true
+    }
+
+    private fun useSupply(event: PlayerInteractEvent): Boolean {
+        val player = event.player
+        if (event.clickedBlock?.type?.isInteractable == true && !player.isSneaking) return false
+        val held = player.inventory.itemInMainHand
+        if (held.type != Material.PAPER || held != event.item || held.itemMeta.persistentDataContainer.has(eventItemKey)) return false
+        val key = itemIdentity(held) ?: return false
+        val kind = GadgetKind.entries.firstOrNull { it.itemId == key }
+        if (kind == null && key != AMMO_BOX) return false
+        // A right click in air may be pre-cancelled by vanilla. Respect explicit item-use denials.
+        val denied = event.useItemInHand() == Event.Result.DENY
+        event.setUseInteractedBlock(Event.Result.DENY)
+        event.setUseItemInHand(Event.Result.DENY)
+        if (denied) return true
+        if (!eligible(player)) {
+            feedback(player, "world-unavailable-actionbar")
+        } else if (kind == null) {
+            unpack(player, held)
+        } else if (gadgets.launch(player, kind, held.asOne())) {
+            if (player.gameMode != GameMode.CREATIVE) {
+                player.inventory.setItemInMainHand(if (held.amount == 1) ItemStack.empty() else held.asQuantity(held.amount - 1))
+            }
+        } else {
+            val hint = when {
+                gadgets.inUse(player.uniqueId, kind) -> "arcade.crown-busy"
+                kind == GadgetKind.CRYSTAL -> "arcade.crown-mine-floor"
+                else -> "weapon.world-unavailable-actionbar"
+            }
+            player.sendEventActionBar(locale.render(hint, player))
+        }
+        return true
+    }
+
+    private fun unpack(player: Player, held: ItemStack) {
+        val ammo = firearms.worldAmmunition(player, 24)
+        val inventory = player.inventory
+        val creative = player.gameMode == GameMode.CREATIVE
+        if (!creative && held.amount == 1) {
+            inventory.setItemInMainHand(ammo)
+            return
+        }
+        // Replace individual copies in a detached slot array. No partial grant if the last rounds will not fit.
+        val slots = inventory.storageContents
+        var left = ammo.amount
+        for (index in slots.indices) {
+            val stack = slots[index] ?: continue
+            if (stack.isEmpty || !stack.isSimilar(ammo)) continue
+            val add = minOf(left, stack.maxStackSize - stack.amount)
+            if (add <= 0) continue
+            slots[index] = stack.asQuantity(stack.amount + add)
+            left -= add
+            if (left == 0) break
+        }
+        if (left > 0) {
+            val target = slots.indexOfFirst { it == null || it.isEmpty }
+            if (target < 0) {
+                player.sendEventActionBar(locale.render("debug.reason.inventory-full", player))
+                return
+            }
+            slots[target] = ammo.asQuantity(left)
+        }
+        if (!creative) slots[inventory.heldItemSlot] = held.asQuantity(held.amount - 1)
+        inventory.storageContents = slots
     }
 
     /** A packet attack replaces native melee; synthetic Bukkit damage does not re-enter here. */
@@ -169,7 +245,7 @@ class WorldFirearms(
             { scopes.isAiming(playerId) }, valid, target,
             withLoaded = { item, rounds -> withLoaded(item, state.id, rounds, player) },
             hasReserve = { reserve(player.inventory.storageContents) > 0 },
-            reload = { reload(player) }, empty = {
+            reload = { reload(player, automatic = true) }, empty = {
                 feedback(player, "world-empty-actionbar")
                 if (reloadSounds()) player.playSound(player.location, Sound.BLOCK_LEVER_CLICK, SoundCategory.PLAYERS, .7f, 1.7f)
             },
@@ -180,7 +256,7 @@ class WorldFirearms(
         }
     }
 
-    private fun reload(player: Player): Boolean {
+    private fun reload(player: Player, automatic: Boolean = false): Boolean {
         controls.cancel(player.uniqueId)
         val state = authorizedState(player) ?: return false
         if (player.gameMode == GameMode.CREATIVE) {
@@ -212,7 +288,7 @@ class WorldFirearms(
             feedback(player, "world-no-ammo-actionbar")
             return false
         }
-        scopes.clear(player.uniqueId)
+        if (!automatic) scopes.clear(player.uniqueId)
         val pending = Reload(player.world.uid, player.inventory.heldItemSlot,
             player.inventory.itemInMainHand.clone(), state)
         reloads[player.uniqueId] = pending
@@ -324,13 +400,17 @@ class WorldFirearms(
         scopes.cancelReload(playerId)
     }
 
+    fun clearGadgets(playerId: UUID) = gadgets.remove(playerId)
+
     fun forget(playerId: UUID) {
+        clearGadgets(playerId)
         cancel(playerId)
         controls.forget(playerId)
     }
 
     override fun close() {
         closed = true
+        gadgets.close()
         reloads.values.forEach {
             it.task?.cancel()
             it.presentation?.close()

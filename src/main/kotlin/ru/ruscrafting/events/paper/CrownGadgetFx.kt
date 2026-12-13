@@ -30,7 +30,15 @@ internal const val CROWN_PULSE_TICKS = 10
 internal const val CROWN_RUNE_RADIUS = 2.6
 internal const val CROWN_COMET_RADIUS = 3.5
 
-internal class CrownGadget(val owner: Player, var at: Location, val velocity: Vector?) {
+internal enum class GadgetKind(val itemId: String, val radius: Double, val power: Double, val delay: Int = CROWN_PULSE_TICKS) {
+    COMET("arc:crown_grenade", CROWN_COMET_RADIUS, 8.0),
+    CRYSTAL("arc:crown_mine", CROWN_RUNE_RADIUS, 6.0),
+    FRAG("arc:frag_grenade", 3.0, 8.0),
+    SMOKE("arc:smoke_grenade", 0.0, 0.0, 0),
+    DYNAMITE("arc:fishing_dynamite", 4.0, 8.0, 20),
+}
+
+internal class CrownGadget(val owner: Player, val kind: GadgetKind, var at: Location, val velocity: Vector?) {
     val mine = velocity == null
     var age = 0
     var pulse = -1
@@ -41,6 +49,10 @@ internal class CrownGadget(val owner: Player, var at: Location, val velocity: Ve
     }
 
     fun draw(viewers: List<Player>, ui: UiSettings) {
+        if (kind != GadgetKind.COMET && kind != GadgetKind.CRYSTAL) {
+            drawSupply(viewers, ui)
+            return
+        }
         val burst = pulse == CROWN_PULSE_TICKS
         if (!burst && (age == 0 || pulse >= 0)) {
             val size = when {
@@ -73,6 +85,35 @@ internal class CrownGadget(val owner: Player, var at: Location, val velocity: Ve
             spark(-velocity.x * .35, -velocity.y * .35, -velocity.z * .35, CrownSpark.FLARE)
             spark(-velocity.x * .7, -velocity.y * .7, -velocity.z * .7, CrownSpark.ROSE)
         } else crownGroundSparks(mine, pulse, ::spark)
+    }
+
+    private fun drawSupply(viewers: List<Player>, ui: UiSettings) {
+        val smoke = kind == GadgetKind.SMOKE
+        val burst = pulse == kind.delay
+        if (smoke && burst) display.itemStack = org.bukkit.inventory.ItemStack.empty()
+        for (viewer in viewers) {
+            if (ui.sounds && (burst || age == 0)) {
+                val sound = when {
+                    !burst -> Sound.ENTITY_SNOWBALL_THROW
+                    smoke -> Sound.BLOCK_FIRE_EXTINGUISH
+                    else -> Sound.ENTITY_GENERIC_EXPLODE
+                }
+                viewer.playSound(at, sound, SoundCategory.PLAYERS, if (burst) 1.6f else .65f, .9f)
+            }
+            if (!ui.particles) continue
+            when {
+                smoke && pulse >= 0 -> {
+                    viewer.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, at, 14, 1.25, .26, 1.25, .015)
+                    viewer.spawnParticle(Particle.LARGE_SMOKE, at.clone().add(0.0, 1.0, 0.0), 30, 1.3, .65, 1.3, .018)
+                }
+                burst -> {
+                    viewer.spawnParticle(Particle.EXPLOSION, at, 3, .45, .32, .45, 0.0)
+                    viewer.spawnParticle(Particle.LARGE_SMOKE, at, 16, .6, .3, .6, .06)
+                }
+                kind == GadgetKind.DYNAMITE -> viewer.spawnParticle(Particle.FLAME, at, 1, .02, .08, .02, .01)
+                else -> viewer.spawnParticle(Particle.SMOKE, at, 1, .02, .02, .02, .01)
+            }
+        }
     }
 }
 

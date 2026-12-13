@@ -8,7 +8,9 @@ import io.mockk.verify
 import io.papermc.paper.event.player.PlayerArmSwingEvent
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
 import net.kyori.adventure.text.Component
+import org.bukkit.FluidCollisionMode
 import org.bukkit.GameMode
+import org.bukkit.World
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -32,11 +34,127 @@ import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.config.NodeMode
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmSpec
+import org.bukkit.util.RayTraceResult
 import org.bukkit.util.Vector
 import java.nio.file.Files
 import java.util.UUID
 
 class WorldFirearmsTest : FunSpec({
+    test("ordinary catalog boxes unpack in hand and event boxes cannot be redeemed") {
+        WorldFirearmFixture().use { f ->
+            val box = f.supply("arc:firearm_ammo_box")
+            f.player.inventory.setItemInMainHand(box)
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR, EquipmentSlot.OFF_HAND)) shouldBe false
+            f.actionsAllowed = false
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
+            f.player.inventory.itemInMainHand shouldBe box
+            f.actionsAllowed = true
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
+            f.firearms.isWorldAmmunition(f.player.inventory.itemInMainHand) shouldBe true
+            f.player.inventory.itemInMainHand.amount shouldBe 24
+            val tagged = box.clone().also { it.editMeta { meta ->
+                meta.persistentDataContainer.set(f.eventItemKey, PersistentDataType.STRING, EventItemKind.AMMUNITION.name)
+            } }
+            f.player.inventory.setItemInMainHand(tagged)
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe false
+            f.player.inventory.itemInMainHand shouldBe tagged
+        }
+    }
+
+    test("a full bag keeps a stacked box and an empty slot accepts one unpacked box") {
+        WorldFirearmFixture().use { f ->
+            val inventory = f.player.inventory
+            inventory.storageContents = Array(36) { ItemStack.of(Material.STONE) }
+            val boxes = f.supply("arc:firearm_ammo_box", 2)
+            inventory.setItemInMainHand(boxes)
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
+            inventory.itemInMainHand.amount shouldBe 2
+            inventory.clear(11)
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
+            inventory.itemInMainHand.amount shouldBe 1
+            f.firearms.isWorldAmmunition(inventory.getItem(11)!!) shouldBe true
+            inventory.getItem(11)!!.amount shouldBe 24
+        }
+    }
+
+    test("an ammo box fills compatible slots atomically and creative keeps the box") {
+        WorldFirearmFixture().use { f ->
+            val inventory = f.player.inventory
+            inventory.storageContents = Array(36) { ItemStack.of(Material.STONE) }
+            inventory.setItemInMainHand(f.supply("arc:firearm_ammo_box", 2))
+            inventory.setItem(9, f.firearms.worldAmmunition(f.player, 41))
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
+            inventory.itemInMainHand.amount shouldBe 2
+            inventory.getItem(9)!!.amount shouldBe 41
+            inventory.setItem(10, f.firearms.worldAmmunition(f.player, 63))
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
+            inventory.itemInMainHand.amount shouldBe 1
+            inventory.getItem(9)!!.amount shouldBe 64
+            inventory.getItem(10)!!.amount shouldBe 64
+            f.player.gameMode = GameMode.CREATIVE
+            inventory.setItem(9, f.firearms.worldAmmunition(f.player, 40))
+            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
+            inventory.itemInMainHand.amount shouldBe 1
+            inventory.getItem(9)!!.amount shouldBe 64
+        }
+    }
+
+    test("only accepted primary clicks consume world supplies and creative keeps the item") {
+        WorldFirearmFixture().use { f ->
+            val actor = mockk<Player>(relaxed = true)
+            val world = mockk<World>(relaxed = true)
+            val id = f.player.uniqueId
+            every { actor.uniqueId } returns id
+            every { actor.inventory } returns f.player.inventory
+            every { actor.location } answers { Location(world, 1.0, 64.0, 1.0) }
+            every { actor.eyeLocation } answers { actor.location.add(0.0, 1.62, 0.0) }
+            every { actor.world } returns world
+            every { actor.isValid } returns true
+            every { actor.isOnline } returns true
+            every { actor.gameMode } answers { f.player.gameMode }
+            every { world.getEntity(id) } returns actor
+            every { world.minHeight } returns -64
+            every { world.maxHeight } returns 320
+            every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
+            every { world.getNearbyPlayers(any<Location>(), 32.0) } returns emptyList()
+            var hasFloor = false
+            every { world.rayTraceBlocks(any(), any(), any(), FluidCollisionMode.NEVER, true) } answers {
+                if (hasFloor && secondArg<Vector>().y < 0) RayTraceResult(Vector(1, 64, 1), BlockFace.UP) else null
+            }
+            fun use(denied: Boolean = false): Boolean {
+                val event = PlayerInteractEvent(actor, Action.RIGHT_CLICK_AIR, actor.inventory.itemInMainHand,
+                    null, BlockFace.SELF, EquipmentSlot.HAND)
+                if (denied) event.setUseItemInHand(Event.Result.DENY)
+                return f.runtime.interact(event)
+            }
+            actor.inventory.setItemInMainHand(f.supply("arc:crown_mine", 2))
+            use() shouldBe true
+            actor.inventory.itemInMainHand.amount shouldBe 2
+            hasFloor = true
+            for (kind in GadgetKind.entries) {
+                actor.inventory.setItemInMainHand(f.supply(kind.itemId, 2))
+                use(denied = true) shouldBe true
+                actor.inventory.itemInMainHand.amount shouldBe 2
+                use() shouldBe true
+                actor.inventory.itemInMainHand.amount shouldBe 1
+                use() shouldBe true
+                actor.inventory.itemInMainHand.amount shouldBe 1
+                f.runtime.forget(id)
+                use() shouldBe true
+                actor.inventory.itemInMainHand.isEmpty shouldBe true
+                f.runtime.forget(id)
+                f.player.gameMode = GameMode.CREATIVE
+                val supply = f.supply(kind.itemId)
+                actor.inventory.setItemInMainHand(supply)
+                use() shouldBe true
+                actor.inventory.itemInMainHand shouldBe supply
+                f.runtime.forget(id)
+                f.player.gameMode = GameMode.SURVIVAL
+            }
+            verify(exactly = 15) { f.displays.spawnItem(any(), any()) }
+        }
+    }
+
     test("selected fire debits each live item round and cancellation keeps the last-round cooldown") {
         WorldFirearmFixture().use { f ->
             val base = f.firearms.spec(FirearmId.G36)
@@ -246,6 +364,7 @@ class WorldFirearmsTest : FunSpec({
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.accepted.single().afterFiring(true)
             f.accepted.single().afterFiring(true)
+            verify(exactly = 0) { f.scopes.clear(f.player.uniqueId) }
             verify(exactly = 1) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.vanillaReserve() shouldBe 7
             f.advance(f.firearms.spec(id).reloadTicks.toLong())
@@ -311,6 +430,7 @@ class WorldFirearmsTest : FunSpec({
             f.admission = true
             f.click() shouldBe true
             f.reload() shouldBe true
+            verify(exactly = 1) { f.scopes.clear(f.player.uniqueId) }
             f.accepted.single().afterFiring(true)
             verify(exactly = 1) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.runtime.cancel(f.player.uniqueId)
@@ -794,6 +914,7 @@ private class WorldFirearmFixture : AutoCloseable {
     val runtime: WorldFirearms
     val accepted = mutableListOf<WorldShot>()
     val bursts = mutableListOf<Triple<FirearmSpec, FirearmBurst, (Boolean) -> Unit>>()
+    val displays = mockk<ru.arc.paper.display.PaperPacketDisplays>(relaxed = true)
     val scopes = mockk<TttScopes>(relaxed = true)
     var actionsAllowed = true
     var targetsAllowed = true
@@ -832,7 +953,8 @@ private class WorldFirearmFixture : AutoCloseable {
         }
         runtime = WorldFirearms(plugin, firearms, locale, scopes,
             { it.itemMeta.persistentDataContainer.get(identityKey, PersistentDataType.STRING) },
-            { actionsAllowed }, { _, _ -> targetsAllowed }, shots, { now })
+            { actionsAllowed }, { _, _ -> targetsAllowed }, shots,
+            displays, { settings.ui }, { false }, { now })
         player.teleport(Location(world, 0.0, 64.0, 0.0))
         player.gameMode = GameMode.SURVIVAL
         world.pvp = true
@@ -851,6 +973,10 @@ private class WorldFirearmFixture : AutoCloseable {
                 }
             }
         }
+
+    fun supply(identity: String, amount: Int = 1) = ItemStack.of(Material.PAPER, amount).also { item ->
+        item.editMeta { it.persistentDataContainer.set(identityKey, PersistentDataType.STRING, identity) }
+    }
 
     fun ammoRecipe() = FirearmAmmoRecipe(plugin, firearms)
 
