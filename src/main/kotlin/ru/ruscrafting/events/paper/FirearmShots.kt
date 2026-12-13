@@ -383,21 +383,25 @@ class FirearmShots(
         val end = result?.hitPosition ?: bullet.position.clone().add(direction.clone().multiply(loaded))
         cosmetic(shot, "flyby") { flyby(bullet, end, direction) }
         val travel = bullet.position.distance(end)
+        val travelled = shot.spec.range - bullet.remaining
         if (bullet.showTrail && shot.spec.projectile == FirearmProjectile.BULLET && travel >= 3.0) {
             cosmetic(shot, "flight-trail") { flightTrail(shot, origin, direction, travel) }
         }
         if (bullet.showTrail && shot.spec.projectile == FirearmProjectile.ROCKET && rocketSweeps.size < MAX_ROCKET_SWEEPS) {
             cosmetic(shot, "rocket-animation") {
-                if (particles()) rocketSweeps += shot to RocketSweep(origin, direction, shot.spec.range - bullet.remaining, travel, result)
+                if (particles()) rocketSweeps += shot to RocketSweep(origin, direction, travelled, travel, result)
             }
         }
         bullet.remaining -= travel
         bullet.position.copy(end)
-        // Gravity is in blocks/tick²; retain the same swept segment at every speed, never point-test a bullet.
-        velocity.y -= when (shot.spec.projectile) {
-            FirearmProjectile.BULLET -> BULLET_GRAVITY
-            FirearmProjectile.GRENADE -> .045
-            FirearmProjectile.ROCKET -> 0.0
+        when (shot.spec.projectile) {
+            FirearmProjectile.BULLET -> velocity.y -= BULLET_GRAVITY
+            FirearmProjectile.GRENADE -> velocity.y -= .045
+            FirearmProjectile.ROCKET -> {
+                // Start on the sight line, then turn down progressively without changing the speed.
+                velocity.y -= travelled * ROCKET_DROP_PER_BLOCK
+                velocity.normalize().multiply(shot.profile.speed)
+            }
         }
         cosmetic(shot, "tracer") { presentBullet(bullet, direction, result != null, travel) }
         if (result != null) {
@@ -771,6 +775,7 @@ class FirearmShots(
         private const val TICK_BUDGET_NANOS = 2_000_000L
         private const val MAX_LIFETIME_TICKS = 40L
         private const val BULLET_GRAVITY = .025
+        private const val ROCKET_DROP_PER_BLOCK = .0007
         private const val FLYBY_RADIUS = 2.0
         private const val MIN_FLYBY_TRAVEL = 3.0
         private const val IMPACT_SPACING = 1.5

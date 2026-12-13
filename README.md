@@ -481,8 +481,11 @@ fires without spending ammunition. It does not impose a reload requirement.
 ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
 
 Accepted hits briefly show a white marker, or an orange marker for a critical
-hit with a bonus. The world rocket trails flame and smoke. On impact, native
-explosion particles bloom on the exposed surface alongside fire and smoke.
+hit with a bonus. The world rocket starts straight, then curves downward
+gradually at a constant four blocks per tick. Its flame and smoke follow
+the same curved path used for collision checks. At 80 blocks a level shot
+with no spread drops about three blocks below the crosshair. On impact,
+native explosion particles bloom on the exposed surface alongside fire and smoke.
 The effect leaves blocks intact. The RPG explosion sounds at the point of
 impact with a 160-block falloff, so it remains audible at the 100-block flight limit.
 

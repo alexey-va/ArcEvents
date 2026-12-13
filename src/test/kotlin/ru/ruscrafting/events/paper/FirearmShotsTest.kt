@@ -76,13 +76,8 @@ class FirearmShotsTest : StringSpec({
             every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
             val wall = mockk<Block>(relaxed = true)
             val ground = face == BlockFace.UP
-            val hit = Vector(0.0, if (ground) 61.4 else f.eye.y, z)
-            f.eye.direction = hit.clone().subtract(f.eye.toVector())
-            f.aimHit = RayTraceResult(hit, wall, face)
-            f.ray = { origin, direction, length ->
-                val distance = (hit.z - origin.z) / direction.z
-                if (distance in 0.0..length) RayTraceResult(hit, wall, face) else null
-            }
+            val aim = Vector(0.0, if (ground) 61.4 else f.eye.y, z)
+            f.aimAtPlane(aim, face) { RayTraceResult(it, wall, face) }
             data class Spark(val tick: Int, val type: Particle, val at: Vector, val count: Int, val offsets: Vector, val speed: Double)
             val sparks = mutableListOf<Spark>()
             every { f.world.getNearbyPlayers(any<Location>(), 64.0) } answers {
@@ -98,8 +93,15 @@ class FirearmShotsTest : StringSpec({
             f.particleBirths.map { it.particle }.toSet() shouldBe setOf(Particle.FLAME, Particle.SMALL_FLAME, Particle.SMOKE)
             f.until { f.scheduler.timerCount() == 0 }
             val contact = f.rays.last().tick
+            val hit = f.planeHit
             f.removals.single() shouldBe contact + 2
             f.frames.last().position.toVector() shouldBe hit
+            if (z > 64) (aim.y - hit.y in 2.8..3.4) shouldBe true
+            else (aim.distance(hit) < .05) shouldBe true
+            f.rays.zip(f.frames.drop(1)).forEach { (ray, frame) ->
+                val heading = frame.transform.leftRotation.transform(Vector3f(0f, 0f, 1f))
+                heading.distance(ray.direction.toVector3f()).toDouble() shouldBe (0.0 plusOrMinus 1e-6)
+            }
             f.frames.last().transform.scale.x shouldBe .26f
             f.frames.last().transform.scale.z shouldBe .68f
             (f.frames[1].transform.scale.z in 1.0f..1.6f) shouldBe true
@@ -109,12 +111,20 @@ class FirearmShotsTest : StringSpec({
                 Particle.LARGE_SMOKE, Particle.WHITE_SMOKE)
             wake.all { it.at.z < hit.z && it.at.distanceSquared(f.eye.toVector()) >= .64 } shouldBe true
             wake.map { it.tick }.distinct() shouldBe f.rays.map { it.tick + 1 }
-            wake.all { it.offsets.dot(f.rays.first().direction) < -.99 } shouldBe true
-            wake.groupBy { it.tick }.values.all { it.size <= 19 && it.any { s -> s.type == Particle.FLAME } } shouldBe true
-            val smoke = wake.filter { it.type == Particle.LARGE_SMOKE }
-            smoke.zipWithNext().forEach { (a, b) ->
-                b.at.clone().subtract(a.at).dot(f.rays.first().direction) shouldBe (.4 plusOrMinus .0001)
+            val segments = f.rays.withIndex().associateBy { it.value.tick + 1 }
+            for (puff in wake) {
+                val ray = segments.getValue(puff.tick).value
+                val offset = puff.at.clone().subtract(ray.origin.toVector())
+                (offset.dot(ray.direction) in 0.0..ray.distance) shouldBe true
+                (offset.getCrossProduct(ray.direction).length() <= .116) shouldBe true
+                puff.offsets.dot(ray.direction) shouldBe (-1.0 plusOrMinus 1e-8)
             }
+            wake.groupBy { it.tick }.values.all { it.size <= 19 && it.any { s -> s.type == Particle.FLAME } } shouldBe true
+            val smoke = wake.filter { it.type == Particle.LARGE_SMOKE }.map { puff ->
+                val (index, ray) = segments.getValue(puff.tick)
+                index * 4.0 + puff.at.clone().subtract(ray.origin.toVector()).dot(ray.direction)
+            }
+            smoke.zipWithNext().forEach { (a, b) -> b - a shouldBe (.4 plusOrMinus .0001) }
             burst.map { it.tick }.distinct() shouldBe listOf(contact)
             burst.all { it.count == 1 && it.at.clone().subtract(hit).dot(face.direction) > 0.0 } shouldBe true
             burst.groupingBy { it.type }.eachCount() shouldBe mapOf(
@@ -137,6 +147,25 @@ class FirearmShotsTest : StringSpec({
                 }
                 Files.writeString(path, GsonBuilder().create().toJson(export))
             }
+        }
+    }
+
+    "the packed rocket bends down smoothly after launch and covers its full range at the same speed" {
+        withShotFixture { f ->
+            val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+            f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            f.rays.size shouldBe 25
+            f.rays.forEach { it.distance shouldBe (4.0 plusOrMinus 1e-8) }
+            f.rays[1].direction.distance(f.rays.first().direction) shouldBe (0.0 plusOrMinus 1e-8)
+            f.rays.drop(1).zipWithNext().forEach { (a, b) ->
+                val turn = a.direction.y - b.direction.y
+                (turn > 0.0 && turn < .02) shouldBe true
+                a.direction.getCrossProduct(b.direction).y shouldBe (0.0 plusOrMinus 1e-8)
+            }
+            val last = f.rays.last()
+            val end = last.origin.toVector().add(last.direction.clone().multiply(last.distance))
+            (f.eye.y - end.y in 6.0..7.0) shouldBe true
         }
     }
 
@@ -189,16 +218,16 @@ class FirearmShotsTest : StringSpec({
             val packed = packedFirearms.getValue("gold_guns:$item")
             for (enabled in listOf(true, false)) withShotFixture { f ->
                 f.soundsEnabled = enabled
-                val hit = Vector(0.0, f.eye.y, distance)
-                f.aimHit = RayTraceResult(hit, f.target)
-                f.ray = { origin, direction, length ->
-                    if ((hit.z - origin.z) / direction.z in 0.0..length) f.aimHit else null
-                }
+                f.aimAtPlane(Vector(0.0, f.eye.y, distance), BlockFace.NORTH) { RayTraceResult(it, f.target) }
                 every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
                 f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
                 f.until { f.scheduler.timerCount() == 0 }
+                val hit = f.planeHit
+                hit.z shouldBe (distance plusOrMinus 1e-8)
+                if (item == "gold_rpg_7") (f.eye.y - hit.y in 6.0..7.0) shouldBe true
+                val blast = hit.clone().subtract(f.rays.last().direction.clone().multiply(.06))
                 verify(exactly = if (enabled) 1 else 0) {
-                    f.world.playSound(match<Location> { it.toVector().distance(hit) < .1 },
+                    f.world.playSound(match<Location> { it.toVector().distance(blast) < 1e-8 },
                         Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, volume, .85f)
                 }
                 if (!enabled) verify(exactly = 0) {
@@ -1411,6 +1440,8 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     val particleBirths = mutableListOf<ParticleBirth>()
     val filters = mutableListOf<java.util.function.Predicate<Entity>>()
     var aimHit: RayTraceResult? = null
+    lateinit var planeHit: Vector
+        private set
     var barrelHit: (Location, Vector, Double) -> RayTraceResult? = { _, _, _ -> null }
     private var launchQueries = 0
     val hits = mutableListOf<Pair<Vector, Double>>()
@@ -1451,6 +1482,19 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
                     ray(origin, direction, distance)
                 }
             }
+        }
+    }
+
+    fun aimAtPlane(aim: Vector, face: BlockFace, result: (Vector) -> RayTraceResult) {
+        eye.direction = aim.clone().subtract(eye.toVector())
+        aimHit = result(aim)
+        val normal = face.direction
+        ray = { origin, direction, length ->
+            val distance = aim.clone().subtract(origin.toVector()).dot(normal) / direction.dot(normal)
+            if (distance in 0.0..length) {
+                planeHit = origin.toVector().add(direction.clone().multiply(distance))
+                result(planeHit)
+            } else null
         }
     }
 
