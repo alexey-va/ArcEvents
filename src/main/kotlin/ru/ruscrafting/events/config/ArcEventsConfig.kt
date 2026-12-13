@@ -346,6 +346,7 @@ class ArcEventsConfig(private val config: Config) {
     }
     val playerStateMode: PlayerStateMode
         get() = PlayerStateMode.valueOf(config.string("player-state.mode", "PRESERVE").trim().uppercase())
+    val lobbyWorld: String? get() = config.string("player-state.lobby-world", "").trim().ifEmpty { null }
     val hostServer: String get() = config.string("host-server", "parkour").trim().lowercase()
     val defaultLocale: String get() = config.string("locale.default", "ru").trim().lowercase()
     val useClientLocale: Boolean get() = config.bool("locale.use-client-locale", false)

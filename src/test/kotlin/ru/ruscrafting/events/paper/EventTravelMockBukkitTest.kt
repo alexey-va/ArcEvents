@@ -9,7 +9,10 @@ import org.bukkit.Material
 import org.bukkit.command.CommandSender
 import org.bukkit.command.PluginCommandUtils
 import org.bukkit.entity.Player
+import org.bukkit.event.EventHandler
+import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
+import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.entity.PlayerMock
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
@@ -111,6 +114,44 @@ class EventTravelMockBukkitTest : FunSpec({
                 f.service.handleJoin(player)
                 f.paper.performTicks(2)
                 player.location shouldBe elsewhere
+            }
+        }
+    }
+
+    for (outcome in listOf("available", "cancelled", "already moved")) {
+        test("orphaned login prefers the configured lobby and guards a rejected return ($outcome)") {
+            failOnUnsupportedMockBukkitOperation {
+                TttRoundFixture(disposable = true).use { f ->
+                    val player = f.players.first() as PlayerMock
+                    val lobby = f.paper.addSimpleWorld("ordinary_lobby")
+                    lobby.setSpawnLocation(105, 70, 5)
+                    f.reloadRuntime { it.replace("mode: DISPOSABLE", "mode: DISPOSABLE\n  lobby-world: ordinary_lobby") }
+                    val calls = f.recordTravel(player)
+                    every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                    f.startReservation(EventMode.GUN_GAME)
+                    f.players.forEach { f.arrive(it) shouldBe true }
+                    f.advanceTime(1_000)
+                    f.service.withinArena(player.location) shouldBe true
+                    player.disconnect() shouldBe true
+                    var attempts = 0
+                    f.paper.server.pluginManager.registerEvents(object : Listener {
+                        @EventHandler
+                        fun onTeleport(event: PlayerTeleportEvent) {
+                            if (event.player !== player || event.to != lobby.spawnLocation) return
+                            attempts++
+                            if (outcome != "available") event.isCancelled = true
+                        }
+                    }, f.paper.createSimplePlugin("LobbyTeleportProbe"))
+                    player.reconnect() shouldBe true
+                    f.paper.performTicks(2)
+                    if (outcome == "already moved") player.teleport(org.bukkit.Location(lobby, 140.5, 65.0, 7.0)) shouldBe true
+                    f.paper.performTicks(25)
+                    f.service.isParticipant(player.uniqueId) shouldBe false
+                    attempts shouldBe 1
+                    if (outcome == "available") player.location shouldBe lobby.spawnLocation
+                    calls.map { it.command } shouldBe if (outcome == "cancelled") listOf("spawn") else emptyList()
+                    calls.all { it.sender === player && !it.stillInEvent } shouldBe true
+                }
             }
         }
     }

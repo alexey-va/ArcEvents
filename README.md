@@ -110,7 +110,9 @@ origin backend: for public arcade matches ArcEvents skips snapshots and restores
 temporary gameplay state on exit, and returns to the pre-event host location
 before dispatching travel. A missing home or failed proxy transfer leaves the
 player outside the arena. After a disconnect, a login inside a released arena
-goes to the host spawn. Configure this only on a
+goes to the spawn of `player-state.lobby-world` (the primary world when unset).
+If that teleport fails, a single delayed `/spawn` runs only for the same
+connection still stranded on the arena. Configure this mode only on a
 `HOST`; changing the mode requires a restart.
 
 Public modes use a common FIFO queue; its creator selects the mode at start.

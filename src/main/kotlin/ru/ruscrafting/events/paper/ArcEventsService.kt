@@ -711,9 +711,15 @@ class ArcEventsService(
             }
             // A disconnect can leave the native player file pointing at the match world.
             // Paper rejects teleports in PlayerQuitEvent, so relocate only orphaned arena logins.
-            if (settings().playerStateMode == PlayerStateMode.DISPOSABLE && !isParticipant(player.uniqueId) &&
-                !escrowPending(player.uniqueId) && withinProtectedArena(player.location)) {
-                returnOutsideArena(player, null)
+            if (orphanedArenaLogin(player) && !returnOutsideArena(player, null)) {
+                val arena = player.world
+                Tasks.scheduler.runLater(10L) fallback@{
+                    if (!started || !player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player ||
+                        player.world !== arena || !orphanedArenaLogin(player)) return@fallback
+                    if (!runCatching { player.performCommand("spawn") }.getOrDefault(false)) {
+                        plugin.logger.severe("ArcEvents spawn fallback failed player=${player.uniqueId} world=${arena.name}")
+                    }
+                }
             }
             network.handleJoin(player)
         }
@@ -3371,18 +3377,32 @@ class ArcEventsService(
         }
     }
 
-    private fun returnOutsideArena(player: Player, origin: EventLocation?) {
+    private fun orphanedArenaLogin(player: Player): Boolean {
+        val id = player.uniqueId
+        return settings().playerStateMode == PlayerStateMode.DISPOSABLE && withinProtectedArena(player.location) &&
+            !isParticipant(id) && !independentInventoryOwner(id) && !pendingExit(id) && id !in exitTravel &&
+            reservation?.entries.orEmpty().none { it.playerId == id.toString() }
+    }
+
+    private fun returnOutsideArena(player: Player, origin: EventLocation?): Boolean {
         if (origin != null) {
             runCatching { teleport(player, origin) }
-                .onSuccess { return }
                 .onFailure { plugin.logger.log(Level.WARNING, "ArcEvents host return failed player=${player.uniqueId} world=${origin.world}", it) }
         }
-        if (!withinProtectedArena(player.location)) return
-        // The match lobby can be on the very island being released. Use the normal host spawn.
-        val spawn = plugin.server.worlds.firstOrNull()?.spawnLocation?.takeUnless(::withinProtectedArena)
-        if (spawn == null || !runCatching { authorizedTeleport(player, spawn) }.getOrDefault(false)) {
-            plugin.logger.severe("ArcEvents could not return player=${player.uniqueId} outside arena world=${player.world.name}")
+        if (!withinProtectedArena(player.location)) return true
+        // The first loaded world may be an arena or a world that rejects visitors.
+        val lobby = settings().lobbyWorld
+        val attempt = runCatching {
+            val world = if (lobby != null) plugin.server.getWorld(lobby) else plugin.server.worlds.firstOrNull()
+            val spawn = requireNotNull(world) { "Lobby world is not loaded" }.spawnLocation
+            check(!withinProtectedArena(spawn)) { "Lobby spawn is inside an event arena" }
+            authorizedTeleport(player, spawn) && !withinProtectedArena(player.location)
         }
+        if (attempt.getOrDefault(false)) return true
+        plugin.logger.log(Level.SEVERE,
+            "ArcEvents lobby return failed player=${player.uniqueId} from=${player.world.name} lobby=${lobby ?: "primary"}",
+            attempt.exceptionOrNull())
+        return false
     }
 
     private fun resetDisposablePlayer(player: Player) {
