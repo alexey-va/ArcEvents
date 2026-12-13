@@ -21,6 +21,7 @@ import org.bukkit.event.block.Action
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
+import org.mockbukkit.mockbukkit.entity.PlayerMock
 import ru.ruscrafting.events.config.NodeMode
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmSpec
@@ -139,7 +140,7 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
                 { player.inventory.setItemInMainHand(f.firearms.firearmItem(FirearmId.REVOLVER, player, matchId, 0).also {
                     it.editMeta { meta -> meta.lore(listOf(net.kyori.adventure.text.Component.text("replacement"))) }
                 }) },
-                { player.teleport(org.bukkit.Location(f.paper.addSimpleWorld("event-auto-other"), 0.0, 64.0, 0.0)); Unit },
+                { player.changeWorldForReload(f.paper.addSimpleWorld("event-auto-other")) },
                 { player.gameMode = GameMode.CREATIVE; player.gameMode = GameMode.ADVENTURE },
             )
             for (change in changes) {
@@ -154,6 +155,7 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
                 change()
                 finished.captured(true)
                 f.paper.performTicks(f.firearms.spec(FirearmId.REVOLVER).reloadTicks.toLong())
+                f.service.isParticipant(player.uniqueId) shouldBe true
                 f.firearms.state(player.inventory.getItem(0))?.loaded shouldBe 0
                 f.firearms.reserveAmmo(player, matchId) shouldBe 6
             }
@@ -225,7 +227,7 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
                 { player.inventory.setItemInMainHand(f.firearms.firearmItem(FirearmId.REVOLVER, player, matchId, 0).also {
                     it.editMeta { meta -> meta.lore(listOf(net.kyori.adventure.text.Component.text("changed"))) }
                 }) },
-                { player.teleport(org.bukkit.Location(elsewhere, 0.0, 64.0, 0.0)); Unit },
+                { player.changeWorldForReload(elsewhere) },
                 { f.service.clearFirearmScope(player.uniqueId) },
             )
             for (change in changes) {
@@ -238,6 +240,7 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
                 f.service.reloadFirearm(player) shouldBe true
                 change()
                 f.paper.performTicks(f.firearms.spec(FirearmId.REVOLVER).reloadTicks.toLong())
+                f.service.isParticipant(player.uniqueId) shouldBe true
                 f.firearms.state(player.inventory.getItem(0))?.loaded shouldBe 0
                 f.firearms.reserveAmmo(player, matchId) shouldBe 6
             }
@@ -557,3 +560,10 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
         }
     }
 })
+
+// A PLUGIN teleport out of the arena ends the match for the player. Simulate only
+// the changed world so a stale reload must reject it without travel cleanup.
+private fun Player.changeWorldForReload(destination: World) {
+    (this as PlayerMock).setLocation(destination.spawnLocation)
+    world.uid shouldBe destination.uid
+}
