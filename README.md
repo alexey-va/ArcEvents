@@ -534,14 +534,14 @@ to observers. Off-hand and ordinary sword/tool swings remain native. Gun
 entity attacks are already cancelled by `PrePlayerAttackEntityEvent` before
 vanilla melee damage and attack sounds; there is no global sound filter.
 
-The attack-driven equip-height dip is a separate native transform. Since
-0.5.38, stable sight/reload definitions and twelve private `_raw` aliases use
-`swap_animation_scale: 0`; deliberate `_equip_*` aliases retain scale one.
-Raw aliases preserve the vendor model tree, charged/pull variants and GUI
-properties. They are projected only for recognized packed guns with the
-default item model; portable vanilla fallback and explicit custom item models
-are retained. Publish these pack assets before activating 0.5.38. This change
-does not suppress the separate crossbow whack branch or camera recoil.
+The client uses the incoming item model to decide whether to lower the hand.
+All 36 stable `_raw` aliases disable hand swaps and use `swap_animation_scale: 0`,
+including the 24 packed variants when returning from a shot or entering a reload.
+Deliberate `_equip_*` transitions retain scale one. Raw aliases preserve the
+vendor pose in each hand, charged/pull variants and GUI properties. Projection
+keeps portable vanilla fallbacks and explicit custom item models intact.
+Publish the 24 packed aliases before activating 0.14.11. The native crossbow
+whack branch and camera recoil are independent of this transition.
 
 The twelve animated models use 40 native poses each. The presentation follows
 the existing reload timer and preserves the entrance and return motion on short

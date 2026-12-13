@@ -85,7 +85,10 @@ class TttScopesTest : StringSpec({
             f.baseline()
             f.tracked = true
             val cases = FirearmId.entries.map { f.target.copy(firearm = it) to gunPacketItem(event = true, id = it) } +
-                packedFirearms.filterValues { !it.animated }.keys.map { requireNotNull(packedScopeTarget(it, 2)) to gunPacketItem(vendor = it) }
+                packedFirearms.filterValues { !it.animated }.keys.map { identity ->
+                    val crossbow = identity.startsWith("voxelspawns_megaflintlocks:")
+                    requireNotNull(packedScopeTarget(identity, 2)) to gunPacketItem(vendor = identity, crossbow = crossbow)
+                }
             cases.size shouldBe 36
             val temporary = mutableSetOf<String>()
             for ((target, item) in cases) for (pose in listOf("raw", "hip", "aim")) {
@@ -104,8 +107,8 @@ class TttScopesTest : StringSpec({
                 val local = f.packets.filterIsInstance<WrapperPlayServerSetPlayerInventory>().map { it.stack }
                 local.size shouldBe 4
                 local.take(3).map { it.modelKey() } shouldBe frames
+                local.last().modelKey() shouldBe "arc:event_sights/${prefix}_$pose"
                 if (pose == "raw") local.last() shouldBe firearmClientItem(item, ClientVersion.V_1_21_11.protocolVersion)
-                else local.last().modelKey() shouldBe "arc:event_sights/${prefix}_$pose"
                 val remote = f.observerHands()
                 remote.size shouldBe 4
                 val remoteFrames = if (corrected) frames.map { "${it}_observer" } else frames
@@ -263,6 +266,7 @@ class TttScopesTest : StringSpec({
             f.observerHands().map { it.modelKey() } shouldBe frames
             f.tick(1)
             f.observerHands().last() shouldBe f.real
+            f.models() shouldBe frames + packedSightModel(id, "raw")
             f.tick(2)
             f.scopes.reloadProgress(f.playerId) shouldBe .8
             f.tick(1)
@@ -649,17 +653,23 @@ class TttScopesTest : StringSpec({
 
     "unscoped raw and event guns receive the component in inventory and cursor packets before first use" {
         ScopeFixture().use { f ->
-            for (native in listOf(gunPacketItem(), gunPacketItem(event = true))) {
+            val cases = listOf(gunPacketItem(), gunPacketItem(event = true)).map { it to "arc:event_sights/g36_raw" } +
+                listOf("gold_g3a3", "gold_vsk", "gold_beretta_arx200").map { id ->
+                    gunPacketItem(vendor = "gold_guns:$id") to "arc:event_sights/packed/gold_guns/${id}_raw"
+                }
+            for ((native, idle) in cases) {
+                val original = native.copy()
                 val inventory = f.filter(WrapperPlayServerSetPlayerInventory(2, native)) as WrapperPlayServerSetPlayerInventory
                 val slot = f.filter(WrapperPlayServerSetSlot(0, 11, 38, native)) as WrapperPlayServerSetSlot
                 val window = f.filter(WrapperPlayServerWindowItems(2, 12, listOf(native), native)) as WrapperPlayServerWindowItems
                 val cursor = f.filter(WrapperPlayServerSetCursorItem(native)) as WrapperPlayServerSetCursorItem
                 listOf(inventory.stack, slot.item, window.items.single(), window.carriedItem.get(), cursor.stack).forEach { shown ->
                     shown.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
-                    shown.getComponent(ComponentTypes.ITEM_MODEL).get().modelLocation.toString() shouldBe "arc:event_sights/g36_raw"
+                    shown.modelKey() shouldBe idle
                     shown.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe native.getComponent(ComponentTypes.CUSTOM_DATA)
                     shown.type shouldBe native.type
                 }
+                native shouldBe original
                 slot.stateId shouldBe 11
                 window.stateId shouldBe 12
             }
@@ -816,7 +826,7 @@ class TttScopesTest : StringSpec({
         ScopeFixture().use { f ->
             f.baseline()
             val identity = "gold_guns:gold_beretta_arx200"
-            val native = f.real.copy().also { item ->
+            val native = PacketItemStack.builder().type(ItemTypes.PAPER).build().also { item ->
                 val data = NBTCompound()
                 data.setTag("itemsadder", NBTCompound().also {
                     it.setTag("namespace", NBTString("gold_guns"))
@@ -825,9 +835,16 @@ class TttScopesTest : StringSpec({
                 item.setComponent(ComponentTypes.CUSTOM_DATA, data)
             }
             f.real = native
-            val model = native.getComponent(ComponentTypes.ITEM_MODEL)
-            firearmClientItem(native, ClientVersion.V_1_21_11.protocolVersion)
-                .getComponent(ComponentTypes.ITEM_MODEL) shouldBe model
+            val idle = "arc:event_sights/packed/gold_guns/gold_beretta_arx200_raw"
+            val protocol = ClientVersion.V_1_21_11.protocolVersion
+            val projected = firearmClientItem(native, protocol)
+            projected.modelKey() shouldBe idle
+            (firearmClientItem(projected, protocol) === projected) shouldBe true
+            (firearmClientItem(native, ClientVersion.V_1_21_4.protocolVersion) === native) shouldBe true
+            val custom = native.copy().also {
+                it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation("test:custom")))
+            }
+            firearmClientItem(custom, protocol).modelKey() shouldBe "test:custom"
             val target = requireNotNull(packedScopeTarget(identity, f.target.heldSlot))
             f.scopes.toggle(f.player, target) shouldBe true
             f.tick(6)
@@ -839,7 +856,7 @@ class TttScopesTest : StringSpec({
                 f.tick(2)
                 f.scopes.reloadProgress(f.playerId) shouldBe .2
                 val reloading = f.filter(WrapperPlayServerSetPlayerInventory(target.heldSlot, native)) as WrapperPlayServerSetPlayerInventory
-                reloading.stack.getComponent(ComponentTypes.ITEM_MODEL) shouldBe model
+                reloading.stack.modelKey() shouldBe idle
             }
         }
     }
@@ -1095,10 +1112,13 @@ class TttScopesTest : StringSpec({
     }
 
     "stable raw vendor aliases remain movable through the creative inventory boundary" {
-        for (id in FirearmId.entries) {
+        val raw = FirearmId.entries.map { "event_sights/${it.name.lowercase()}_raw" } +
+            packedFirearms.filterValues { !it.animated }.keys.map { packedSightModel(it, "raw").substringAfter(':') }
+        raw.size shouldBe 36
+        for (key in raw) {
             val item = mockk<ItemStack>()
             every { item.isEmpty } returns false
-            every { item.itemMeta.itemModel } returns org.bukkit.NamespacedKey("arc", "event_sights/${id.name.lowercase()}_raw")
+            every { item.itemMeta.itemModel } returns org.bukkit.NamespacedKey("arc", key)
             isScopeViewmodelItem(item) shouldBe false
         }
     }

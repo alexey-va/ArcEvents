@@ -103,14 +103,18 @@ private fun packetTarget(item: PacketItemStack, slot: Int): FirearmScopeTarget? 
 internal fun firearmClientItem(item: PacketItemStack, protocol: Int): PacketItemStack {
     if (protocol < ClientVersion.V_1_21_11.protocolVersion || item.isEmpty) return item
     val identity = nativeScopePreviewItemIdentity(item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null))
-    val firearm = packetFirearm(item)?.takeIf { identity == null || packedFirearms[identity]?.animated == true }
+    val packed = packedFirearms[identity]
+    val firearm = if (identity == null) packetFirearm(item) else packed?.profile
     val model = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation
-    val vendorModel = nativeScopePreviewItemIdentity(item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null)) != null ||
+    val vendorModel = identity != null ||
         item.getComponent(ComponentTypes.CUSTOM_MODEL_DATA_LISTS).orElse(null)?.floats?.firstOrNull()?.let { it.isFinite() && it > 0f } == true
     // Preserve operator-owned custom models and all temporary scope/reload frames.
     // Bundled event guns without resource-pack model data retain their portable vanilla fallback.
     val displayed = if (firearm != null && vendorModel && (model == null || model == item.type.name)) item.copy().also {
-        it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation("arc:event_sights/${firearm.name.lowercase()}_raw")))
+        // The incoming model controls hand lowering. Keep the vendor pose on the final shot tick.
+        val raw = if (identity != null && packed?.animated == false) packedSightModel(identity, "raw")
+            else "arc:event_sights/${firearm.name.lowercase()}_raw"
+        it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(raw)))
     } else item
     return firearmWithoutSwing(displayed, protocol)
 }
@@ -755,7 +759,7 @@ class TttScopes internal constructor(
     }
 
     private fun aimedItem(item: PacketItemStack, frame: Frame, protocol: Int): PacketItemStack =
-        if (item.isEmpty || frame.model == null) firearmWithoutSwing(item, protocol) else firearmWithoutSwing(
+        if (item.isEmpty || frame.model == null) firearmClientItem(item, protocol) else firearmWithoutSwing(
             item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model))) }, protocol,
         )
 
