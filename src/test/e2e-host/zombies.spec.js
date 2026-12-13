@@ -89,7 +89,17 @@ async function teleport(admin, player, position) {
   await until(() => player.bot.entity.position.distanceTo(position) < .75, `${player.username} did not reach the fixture position`);
 }
 
+function gateCollisionIs(player, window, name) {
+  return [-1, 0, 1].every((offset) => {
+    const position = new Vec3(window.x + window.dz * offset, 65, window.z - window.dx * offset);
+    return player.bot.blockAt(position)?.name === name;
+  });
+}
+
 async function waitForBreach(player, enemy, window) {
+  // The solo queue scenario reaches this point with three intact boards.
+  await until(() => gateCollisionIs(player, window, 'air'),
+    'The three collision blocks did not clear at the assigned window', 12000);
   await until(() => {
     const actor = player.bot.entities[enemy.id];
     return actor && inward(window, actor.position) >= 1.1;
@@ -309,9 +319,8 @@ test('Zombies native window breach and Shift repair lead to one paid physical bo
     assert.ok(window, 'The owned zombie did not spawn at a store window');
     const windowIndex = windows.indexOf(window);
     const center = new Vec3(window.x + .5, 66.2, window.z + .5);
-    const gateCells = [-1, 0, 1].map((offset) => new Vec3(window.x + window.dz * offset, 65, window.z - window.dx * offset));
     const nativeBoards = () => Object.values(player.bot.entities).filter((entity) => entity.name === 'block_display' && entity.position.distanceTo(center) < 2.5).length;
-    const collisionIs = (name) => gateCells.every((position) => player.bot.blockAt(position)?.name === name);
+    const collisionIs = (name) => gateCollisionIs(player, window, name);
     const waitBoards = (count) => until(async () => {
       const state = await readQa(admin);
       return state.zombies_boards?.split(',')[windowIndex] === String(count);
