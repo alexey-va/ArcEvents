@@ -60,6 +60,61 @@ class EventTravelMockBukkitTest : FunSpec({
         }
     }
 
+    for (command in listOf("/home", "/arcevents leave")) {
+        test("remote $command returns to the host arrival point even if no subsequent teleport happens") {
+            failOnUnsupportedMockBukkitOperation {
+                TttRoundFixture(disposable = true).use { f ->
+                    val player = f.players.first()
+                    val hub = f.paper.addSimpleWorld("ordinary_hub")
+                    val origin = org.bukkit.Location(hub, 40.5, 69.0, 62.5)
+                    player.teleport(origin) shouldBe true
+                    val calls = f.recordTravel(player)
+                    every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                    f.startReservation(EventMode.GUN_GAME)
+                    f.players.forEach { f.arrive(it) shouldBe true }
+                    f.advanceTime(1_000)
+                    f.service.withinArena(player.location) shouldBe true
+                    if (command == "/home") {
+                        // Bukkit accepts /home even when HuskHomes reports that no home exists.
+                        f.paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe true
+                    } else f.service.leave(player)
+                    f.paper.performTicks(2)
+                    f.service.isParticipant(player.uniqueId) shouldBe false
+                    player.location shouldBe origin
+                    player.inventory.contents.filterNotNull() shouldBe emptyList()
+                    calls.map { it.command } shouldBe if (command == "/home") listOf("home") else emptyList()
+                }
+            }
+        }
+    }
+
+    test("a disposable host login in a released arena returns to normal spawn once") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture(disposable = true).use { f ->
+                val player = f.players.first() as PlayerMock
+                every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                f.startReservation(EventMode.GUN_GAME)
+                f.players.forEach { f.arrive(it) shouldBe true }
+                f.advanceTime(1_000)
+                f.service.withinArena(player.location) shouldBe true
+                val mainWorld = f.paper.server.worlds.first()
+                mainWorld.setSpawnLocation(105, 70, 5)
+                val spawn = mainWorld.spawnLocation
+                f.service.withinProtectedArena(spawn) shouldBe false
+                player.disconnect() shouldBe true
+                player.reconnect() shouldBe true
+                f.paper.performTicks(3)
+                f.service.isParticipant(player.uniqueId) shouldBe false
+                player.location shouldBe spawn
+                val elsewhere = org.bukkit.Location(mainWorld, 120.5, 70.0, 5.5)
+                player.teleport(elsewhere) shouldBe true
+                f.service.handleJoin(player)
+                f.paper.performTicks(2)
+                player.location shouldBe elsewhere
+            }
+        }
+    }
+
     for (command in listOf("/arcevents leave", "/home BirchHouse", "/spawn")) {
         test("$command during the arrival commit waits for recovery and releases the reservation") {
             failOnUnsupportedMockBukkitOperation {

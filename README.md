@@ -107,8 +107,10 @@ Player-state handling is selected per host with `player-state.mode`. `PRESERVE`
 is the default: arcade modes use durable player-state escrow and origin-server
 return routes. `DISPOSABLE` is for hosts whose inventory is independent of the
 origin backend: for public arcade matches ArcEvents skips snapshots and restores, clears event loadout and
-temporary gameplay state on exit, and keeps a local participant's pre-event
-location when it can return on the same backend. Configure this only on a
+temporary gameplay state on exit, and returns to the pre-event host location
+before dispatching travel. A missing home or failed proxy transfer leaves the
+player outside the arena. After a disconnect, a login inside a released arena
+goes to the host spawn. Configure this only on a
 `HOST`; changing the mode requires a restart.
 
 Public modes use a common FIFO queue; its creator selects the mode at start.

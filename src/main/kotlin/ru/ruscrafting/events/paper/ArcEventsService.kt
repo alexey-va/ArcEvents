@@ -464,7 +464,7 @@ class ArcEventsService(
         ) {
             arrivalPlayers += playerId
             eventRecoveries[playerId] = PlayerRecovery(batch.matchId, entry.originServer)
-            rememberDisposableOrigin(player, entry.originServer, batch.matchId)
+            rememberDisposableOrigin(player, batch.matchId)
             if (disposable) resetDisposablePlayer(player)
             items.clearForEvent(player, practice = batch.practice)
             if (!disposable) player.saveData()
@@ -708,6 +708,12 @@ class ArcEventsService(
                     }
                 }
                 return@runLater
+            }
+            // A disconnect can leave the native player file pointing at the match world.
+            // Paper rejects teleports in PlayerQuitEvent, so relocate only orphaned arena logins.
+            if (settings().playerStateMode == PlayerStateMode.DISPOSABLE && !isParticipant(player.uniqueId) &&
+                !escrowPending(player.uniqueId) && withinProtectedArena(player.location)) {
+                returnOutsideArena(player, null)
             }
             network.handleJoin(player)
         }
@@ -1677,7 +1683,7 @@ class ArcEventsService(
         val matchId = UUID.randomUUID()
         val arena = arenaPool.reserve(matchId, arenaId) ?: return CompletableFuture.completedFuture(DebugMutationResult.ARENA_UNAVAILABLE)
         matchSettings = currentSettings.ttt
-        online.forEach { rememberDisposableOrigin(it, currentSettings.serverId, matchId) }
+        online.forEach { rememberDisposableOrigin(it, matchId) }
         val created = runtime.create(
             matchId,
             online.map { player -> QueuedPlayer(player.uniqueId, player.name, currentSettings.serverId, clock()) },
@@ -2187,7 +2193,7 @@ class ArcEventsService(
         }
         val entries = online.map { QueueEntry(it.uniqueId.toString(), it.name, config.serverId, mode.id,
             joinedAtMs = clock(), expiresAtMs = clock() + 60_000L) }
-        online.forEach { rememberDisposableOrigin(it, config.serverId, id) }
+        online.forEach { rememberDisposableOrigin(it, id) }
         val preparation = runCatching { arcade.start(id, mode, entries, online, rules,
             zombiesPracticeDifficulty = difficulty, builderArea = builderArea) }
             .getOrElse { CompletableFuture.failedFuture(it) }
@@ -2879,13 +2885,8 @@ class ArcEventsService(
                 plugin.logger.log(Level.WARNING, "ArcEvents could not clear disposable state for ${player.uniqueId}", failure)
             }
             val localOrigin = disposableOrigins.remove(player.uniqueId)
-            // Paper rejects teleports during PlayerQuitEvent; never replay this cleanup on a later join.
-            if (!departing && (travel != null || recovery.returnServer == settings().serverId)) {
-                val destination = localOrigin ?: arenaPool.active()?.lobby
-                if (destination != null) runCatching { teleport(player, destination) }.onFailure { failure ->
-                    plugin.logger.log(Level.WARNING, "ArcEvents could not return ${player.uniqueId} to the disposable-host lobby", failure)
-                }
-            }
+            // A successful command dispatch or proxy send does not prove that the player moved.
+            if (!departing) returnOutsideArena(player, localOrigin)
         } else {
             disposableOrigins.remove(player.uniqueId)
         }
@@ -3364,9 +3365,23 @@ class ArcEventsService(
             .thenApply { Unit }
     } catch (failure: Throwable) { CompletableFuture.failedFuture(failure) }
 
-    private fun rememberDisposableOrigin(player: Player, originServer: String, matchId: UUID) {
-        if (disposablePlayerState(matchId) && originServer == settings().serverId) {
-            disposableOrigins[player.uniqueId] = player.location.clone().eventLocation()
+    private fun rememberDisposableOrigin(player: Player, matchId: UUID) {
+        if (disposablePlayerState(matchId) && !withinProtectedArena(player.location)) {
+            disposableOrigins[player.uniqueId] = player.location.eventLocation()
+        }
+    }
+
+    private fun returnOutsideArena(player: Player, origin: EventLocation?) {
+        if (origin != null) {
+            runCatching { teleport(player, origin) }
+                .onSuccess { return }
+                .onFailure { plugin.logger.log(Level.WARNING, "ArcEvents host return failed player=${player.uniqueId} world=${origin.world}", it) }
+        }
+        if (!withinProtectedArena(player.location)) return
+        // The match lobby can be on the very island being released. Use the normal host spawn.
+        val spawn = plugin.server.worlds.firstOrNull()?.spawnLocation?.takeUnless(::withinProtectedArena)
+        if (spawn == null || !runCatching { authorizedTeleport(player, spawn) }.getOrDefault(false)) {
+            plugin.logger.severe("ArcEvents could not return player=${player.uniqueId} outside arena world=${player.world.name}")
         }
     }
 
