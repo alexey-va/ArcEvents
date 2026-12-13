@@ -2,6 +2,7 @@ package ru.ruscrafting.events.paper
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.clearMocks
 import io.mockk.verify
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
@@ -10,7 +11,7 @@ import ru.ruscrafting.events.domain.EventMode
 
 class PrivatePracticeRecoveryTest : FunSpec({
     for ((origin, mode) in listOf("parkour" to EventMode.TTT, "survival" to EventMode.GUN_GAME)) {
-        test("disposable host recovers the seeded practice inventory and $origin return after restart") {
+        test("a new login restores the $origin practice inventory exactly once without redirecting the player") {
             TttRoundFixture(disposable = true).use { fixture ->
                 val owner = fixture.players.first() as PlayerMock
                 val home = owner.location.clone()
@@ -22,6 +23,7 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 inventory.boots = boots.clone()
                 inventory.setItemInOffHand(bread.clone())
                 inventory.heldItemSlot = 5
+                val original = inventory.contents.map { it?.clone() }
 
                 val batch = fixture.startPracticeReservation(mode, origin)
                 fixture.arrive(owner) shouldBe true
@@ -30,6 +32,7 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 inventory.setItem(17, ItemStack.of(Material.PAPER)) // Temporary event item.
 
                 if (origin == "survival") owner.disconnect() shouldBe true
+                clearMocks(fixture.network, answers = false)
                 fixture.restartAfterCrash()
                 fixture.service.matchIdentity() shouldBe null
                 fixture.escrow.pendingPlayers(batch.matchId) shouldBe setOf(owner.uniqueId)
@@ -43,14 +46,19 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 inventory.getItem(17) shouldBe null
                 owner.location shouldBe home
                 fixture.escrow.pendingPlayers() shouldBe emptySet()
-                val recovery = PlayerRecovery(batch.matchId, origin)
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(owner, recovery) }
+                inventory.contents.toList() shouldBe original
+                fixture.service.isParticipant(owner.uniqueId) shouldBe false
+                // The old local journal cannot redirect this new connection or consume a new reservation.
+                verify(exactly = 1) { fixture.network.handleJoin(owner) }
+                verify(exactly = 0) { fixture.network.returnRecoveredPlayer(owner, any()) }
 
                 inventory.setItem(12, ItemStack.of(Material.COPPER_INGOT))
                 fixture.service.handleJoin(owner)
                 fixture.paper.performTicks(2)
                 inventory.getItem(12)?.type shouldBe Material.COPPER_INGOT
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(owner, recovery) }
+                fixture.escrow.pendingPlayers() shouldBe emptySet()
+                verify(exactly = 2) { fixture.network.handleJoin(owner) }
+                verify(exactly = 0) { fixture.network.returnRecoveredPlayer(owner, any()) }
             }
         }
     }
