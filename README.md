@@ -352,9 +352,11 @@ matching Arc sound assets before activating 0.5.41.
 `weapons.sound-preset` selects the server default before a network-wide selection:
 `original`, `sharp`, `heavy` or `echo`. This fallback can change through
 `/arcevents reload`, including during a match.
-The three audition presets use one corresponding rifle clip across the guns
-to compare timbre in actual firing; `original` keeps the individual weapon
-recordings. Each gun retains its own firing pattern, muzzle position and range.
+The three audition presets use one corresponding rifle clip across the catalog
+to compare timbre in actual firing. The packed RPG always uses its own launch
+sound, `arc:weapon_rpg_7_fire`, at the authored pitch. Publish that sound in
+the shared pack before activating 0.14.3. Each gun retains its firing pattern,
+muzzle position and range.
 Administrators and the console can set the shared sound on all ArcEvents servers with
 `/arcevents admin sound <1|2|3|original|default>`: 1 is sharp, 2 is heavy and
 3 is echo. Every shooter and nearby listener uses the same selected preset.
@@ -473,7 +475,8 @@ ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` it
 Accepted hits briefly show a white marker, or an orange marker for a critical
 hit with a bonus. The world rocket trails flame and smoke. On impact, native
 explosion particles bloom on the exposed surface alongside fire and smoke.
-The effect leaves blocks intact.
+The effect leaves blocks intact. The RPG explosion sounds at the point of
+impact with a 160-block falloff, so it remains audible at the 100-block flight limit.
 
 **Weapon controls.** Hold a gun in the main hand. LMB fires, RMB toggles aim and F reloads. Shift+F opens the settings for this item. Select **Main menu** to open the server menu while still holding the gun. Pick a number from one to the magazine capacity or select the whole magazine. Press LMB once to begin a selected burst and again to stop. Changing slots, reloading or leaving also stops the burst. Each round consumes ammunition when it fires. The HUD shows the selected length as ×N. Choosing the default restores the weapon's catalog behaviour, including a single discharge for shotguns.
 

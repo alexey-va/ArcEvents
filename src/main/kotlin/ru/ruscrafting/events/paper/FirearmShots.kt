@@ -78,7 +78,7 @@ class FirearmShots(
         val profile = firearmFlightProfile(spec.id).let { base -> when (spec.projectile) {
             FirearmProjectile.BULLET -> base
             FirearmProjectile.GRENADE -> base.copy(speed = 1.5)
-            FirearmProjectile.ROCKET -> base.copy(speed = 4.0)
+            FirearmProjectile.ROCKET -> base.copy(speed = 4.0, pitch = 1f)
         } }
         val visualFailures = mutableSetOf<String>()
         var nextReportTick = 0L
@@ -164,7 +164,7 @@ class FirearmShots(
         if (reserved + count > MAX_BULLETS) return false
         val eye = shooter.eyeLocation
         if (!eye.world.isChunkLoaded(eye.blockX shr 4, eye.blockZ shr 4)) return false
-        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec.id), eventFeedback(shooter),
+        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec), eventFeedback(shooter),
             valid, target, headshotMultiplier, hit, afterFiring, if (burst == null) pattern.size else 1,
             tick + MAX_LIFETIME_TICKS + (burst?.let { (it.size - 1) * it.intervalTicks } ?: 0), burst)
         // Start the scheduler before accepting anything, so a scheduling failure cannot debit ammo.
@@ -428,11 +428,16 @@ class FirearmShots(
     /** Controller-owned blast: no native explosion, terrain mutation, fire or protection bypass. */
     private fun detonate(round: Round, center: Vector) {
         val shot = round.shot
-        val radius = if (shot.spec.projectile == FirearmProjectile.ROCKET) 3.0 else 2.5
+        val rocket = shot.spec.projectile == FirearmProjectile.ROCKET
+        val radius = if (rocket) 3.0 else 2.5
         val location = center.toLocation(shot.world)
         cosmetic(shot, "blast") {
-            if (particles() && shot.spec.projectile != FirearmProjectile.ROCKET) shot.world.spawnParticle(Particle.EXPLOSION, location, 1)
-            if (sounds() && claimSoundWork()) shot.world.playSound(location, Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, 1f, .85f)
+            if (particles() && !rocket) shot.world.spawnParticle(Particle.EXPLOSION, location, 1)
+            if (sounds() && claimSoundWork()) {
+                // Vanilla attenuation spans 16 blocks per volume unit. Leave headroom at the RPG's 100-block limit.
+                val volume = if (rocket) 160f / 16f else 1f
+                shot.world.playSound(location, Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, volume, .85f)
+            }
         }
         // Keep accepted blast work inside the same per-tick budget, retaining the round until it finishes.
         val targets = shot.world.getNearbyEntities(location, radius, radius, radius).iterator()

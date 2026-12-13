@@ -162,6 +162,53 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "the packed RPG has a distinct launch for both listeners under every shared preset" {
+        val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+        val rocket = packed.spec(TttFirearmCatalog.specs.getValue(packed.profile))
+        for (preset in FirearmSoundPreset.entries) withShotFixture { f ->
+            f.preset = preset
+            f.soundsEnabled = true
+            val listener = mockk<Player>(relaxed = true)
+            every { listener.location } returns f.eye.clone().add(8.0, 0.0, 0.0)
+            every { f.world.players } returns listOf(f.player, listener)
+            f.fire(rocket) shouldBe true
+            f.until { f.rays.isNotEmpty() }
+            verify(exactly = 1) {
+                f.player.playSound(f.player, "arc:weapon_rpg_7_fire", SoundCategory.PLAYERS, 4f, 1f)
+                listener.playSound(any<Location>(), "arc:weapon_rpg_7_fire", SoundCategory.PLAYERS, 4f, 1f)
+            }
+            verify(exactly = 0) {
+                f.player.playSound(f.player, match<String> { it != "arc:weapon_rpg_7_fire" }, any(), any(), any())
+                f.world.playSound(any<Location>(), Sound.ENTITY_GENERIC_EXPLODE, any(), any(), any())
+            }
+        }
+    }
+
+    "RPG blasts reach the shooter from a distant impact while grenades stay local and mute is respected" {
+        for ((item, distance, volume) in listOf(Triple("gold_rpg_7", 100.0, 10f), Triple("gold_m79", 8.0, 1f))) {
+            val packed = packedFirearms.getValue("gold_guns:$item")
+            for (enabled in listOf(true, false)) withShotFixture { f ->
+                f.soundsEnabled = enabled
+                val hit = Vector(0.0, f.eye.y, distance)
+                f.aimHit = RayTraceResult(hit, f.target)
+                f.ray = { origin, direction, length ->
+                    if ((hit.z - origin.z) / direction.z in 0.0..length) f.aimHit else null
+                }
+                every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
+                f.fire(packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)) shouldBe true
+                f.until { f.scheduler.timerCount() == 0 }
+                verify(exactly = if (enabled) 1 else 0) {
+                    f.world.playSound(match<Location> { it.toVector().distance(hit) < .1 },
+                        Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, volume, .85f)
+                }
+                if (!enabled) verify(exactly = 0) {
+                    f.player.playSound(f.player, any<String>(), any(), any(), any())
+                    f.world.playSound(any<Location>(), Sound.ENTITY_GENERIC_EXPLODE, any(), any(), any())
+                }
+            }
+        }
+    }
+
     "launcher blasts use radial falloff and respect both target admission and cover" {
         for (covered in listOf(false, true)) withShotFixture { f ->
             val contact = Vector(0.0, 65.0, 2.0)
@@ -826,7 +873,7 @@ class FirearmShotsTest : StringSpec({
             f.eventFeedback = true
             f.soundsEnabled = true
             val gun = requireNotNull(firearmTriggerSpec(TttFirearmCatalog.specs.getValue(id), 1))
-            val cue = FirearmSoundPreset.ORIGINAL.soundKey(id)
+            val cue = FirearmSoundPreset.ORIGINAL.soundKey(gun)
             val muzzle = f.eye.clone().add(firearmMuzzleOffset(id, f.eye.direction, f.eye.yaw,
                 aiming = false, leftHand = false))
             val inside = mockk<Player>(relaxed = true)
@@ -1015,7 +1062,7 @@ class FirearmShotsTest : StringSpec({
             FirearmSoundPreset.HEAVY to "arc:weapon_preset_heavy_fire",
             FirearmSoundPreset.ECHO to "arc:weapon_preset_echo_fire",
         )) {
-            FirearmId.entries.forEach { preset.soundKey(it) shouldBe key }
+            TttFirearmCatalog.specs.values.forEach { preset.soundKey(it) shouldBe key }
             for (id in listOf(FirearmId.VSS_VINTOREZ, FirearmId.AEK_971, FirearmId.DOUBLE_BARREL)) withShotFixture { f ->
                 f.enableVisuals()
                 f.soundsEnabled = true
@@ -1065,7 +1112,7 @@ class FirearmShotsTest : StringSpec({
                     afterFiring = { if (it) completed++ }) { _, _, _ -> false } shouldBe true
                 f.until { completed == 2 }
                 for (owner in listOf(f.player, other)) verify(exactly = 1) {
-                    owner.playSound(owner, preset.soundKey(f.spec.id), SoundCategory.PLAYERS, any<Float>(), 1f)
+                    owner.playSound(owner, preset.soundKey(f.spec), SoundCategory.PLAYERS, any<Float>(), 1f)
                 }
             }
         }
