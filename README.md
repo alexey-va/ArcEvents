@@ -49,7 +49,9 @@ blocks use explicit native replacements. Proximity guards, supply containers
 run inside ArcEvents, without executing Forge code.
 Its hordes and infection rules are derived from the pinned Cursed Walking v3.3
 pack. This mode always journals separate origin/expedition inventories, including
-on a DISPOSABLE arcade host; leaving and reentering resumes the expedition.
+on a DISPOSABLE arcade host. Disconnecting saves the expedition and pauses an
+empty world. A regular login restores the original inventory. Only an explicit
+request to enter a world resumes the saved expedition.
 It does not consume the public match slot or its queue. A queued/active arcade
 player must leave that activity before entering survival.
 
@@ -125,7 +127,11 @@ new round starts with fresh roles, weapons and scores. Below the minimum, the
 queue creator can start TTT to fill the available seats on that arena.
 `/arcevents leave` or the event menu returns a player to their original
 backend and inventory according to the host's player-state policy. The last
-departure releases the public match slot.
+departure releases the public match slot. While a match is starting, the same
+command or **Leave event** cancels the reservation. A failed transfer gets one
+retry. The host logs missing arrivals and closes a match that can no longer start.
+Players can also use `/home [name]` or `/spawn`. ArcEvents restores their ordinary
+inventory before running the requested command as that player.
 
 Administrators can open a mode card and select the solo test, or run
 `/arcevents admin solo <ttt|gungame|crown|breach|disasters|fishing|zombies|apocalypse>`.
@@ -135,7 +141,9 @@ Gun Game, Crown Hunt and Breach have practice opponents, Disasters has a rival, 
 angler, and Zombies uses its usual waves. Apocalypse opens the shared persistent
 world with the player's normal expedition save. Private matches journal the
 human participant's host inventory under `data/practice-recovery` on either
-host type and restore it before the return transfer, including after a restart.
+host type and restore it before the return transfer. On disconnect, a private
+snapshot on Parkour stays in its own journal until the next visit. The player
+can stay on their chosen backend without being sent back into practice.
 
 Arcade wins contribute to shared match/win statistics without changing TTT karma
 or role-specific wins. Old-round projectiles cannot affect a later match.
@@ -661,7 +669,7 @@ available, with no Vault, premium-token or item reward.
 On the ArcEvents host, run `/events admin zombies start <difficulty>`
 with `arcevents.admin`. The existing dedicated Store arena hosts the practice
 and ArcEvents restores the original inventory and position on exit.
-On Spawn, the same admin command starts a private practice in `builder_flat`.
+Inside `builder_flat` on Spawn or Parkour, the command starts a private practice in that world.
 For two players, stand near each other on clear, level ground. The partner runs
 `/events zombies ready`, then an administrator runs
 `/events admin zombies start hardcore PartnerName`. The sidebar in this world

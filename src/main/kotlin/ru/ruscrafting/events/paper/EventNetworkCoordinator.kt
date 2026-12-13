@@ -84,6 +84,9 @@ class EventNetworkCoordinator(
     initialFirearmSoundPreset: FirearmSoundPreset? = null,
     private val tttRefill: () -> TttRefill? = { null },
     private val localPracticeActive: (UUID) -> Boolean = { false },
+    private val parkedPractice: (QueueEntry) -> Boolean = { false },
+    private val currentReservation: () -> ReservationBatch? = { null },
+    private val reconcileReservation: (ReservationBatch, List<QueueEntry>) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     @Volatile
     var queueSize: Int = 0
@@ -96,10 +99,11 @@ class EventNetworkCoordinator(
     private var maintenanceTask: ScheduledTask? = null
     private var maintenancePeriodTicks = 0L
     private val statistics = ConcurrentHashMap<UUID, PlayerEventStats>()
-    private val recoveredReturnRetries = ConcurrentHashMap<UUID, PlayerRecovery>()
+    private data class ReturnRetry(val player: Player, val recovery: PlayerRecovery, val deadlineMs: Long)
+    private val recoveredReturnRetries = ConcurrentHashMap<UUID, ReturnRetry>()
     private data class RecoveredReturnAttempt(val player: Player, val recovery: PlayerRecovery)
     private data class ReservationTransferRetry(
-        val player: Player, val matchId: UUID, val destinationServer: String, val recovery: Boolean,
+        val player: Player, val matchId: UUID, val destinationServer: String, val recovery: Boolean, val deadlineMs: Long,
     )
     private val reservationTransferRetries = ConcurrentHashMap<UUID, ReservationTransferRetry>()
     private val reservationTransferAttempts = ConcurrentHashMap.newKeySet<UUID>()
@@ -108,7 +112,8 @@ class EventNetworkCoordinator(
     /** Main-thread only. A receipt belongs to the exact Bukkit connection that sent the packet. */
     private val submittedTransfers = IdentityHashMap<Player, SubmittedTransfer>()
     private val startInFlight = AtomicBoolean(false)
-    private val joinAttempts = mutableMapOf<UUID, Any>()
+    private class JoinAttempt(var cancelled: Boolean = false)
+    private val joinAttempts = mutableMapOf<UUID, JoinAttempt>()
     private val firearmSoundLock = Any()
     private var firearmSoundRefresh = 0L
     private var firearmSoundLifecycle = Any()
@@ -271,9 +276,10 @@ class EventNetworkCoordinator(
     }
 
     fun leave(player: Player) {
+        revokeTransfers(player)
         repository.leaveQueue(player.uniqueId, clock()).whenComplete { result, failure ->
             Tasks.scheduler.runSync {
-                if (!started || !player.isOnline) return@runSync
+                if (!started || !player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player) return@runSync
                 if (failure != null) {
                     player.sendEventMessage(locale.render("command.failed", player, mapOf("reason" to locale.render("reason.network", player))))
                     return@runSync
@@ -284,12 +290,70 @@ class EventNetworkCoordinator(
                         refresh()
                     }
                     QueueLeaveResult.Missing -> player.sendEventMessage(locale.render("queue.not-queued", player))
-                    is QueueLeaveResult.Reserved -> player.sendEventMessage(locale.render("queue.leave-reserved", player))
+                    is QueueLeaveResult.Reserved -> leaveRoute(player, result.entry)
                     QueueLeaveResult.Contended -> player.sendEventMessage(locale.render("command.failed", player, mapOf("reason" to locale.render("reason.contended", player))))
                     null -> Unit
                 }
             }
         }
+    }
+
+    /** A stale button, delayed leave or failed transfer must never cancel a newer match. */
+    internal fun leaveRoute(player: Player, entry: QueueEntry): CompletableFuture<Unit> {
+        val id = player.uniqueId
+        val matchId = UUID.fromString(requireNotNull(entry.matchId))
+        val current = settings()
+        if (!started || !player.isOnline || plugin.server.getPlayer(id) !== player || id.toString() != entry.playerId)
+            return CompletableFuture.completedFuture(Unit)
+        reservationTransferRetries[id]?.takeIf { it.matchId == matchId }?.let { reservationTransferRetries.remove(id, it) }
+        if (submittedTransfers[player]?.matchId == matchId) submittedTransfers.remove(player)
+        if (entry.state == QueueState.RESERVED) {
+            return repository.cancelUnclaimed(entry).thenApply { cancelled ->
+                Tasks.scheduler.runSync {
+                    if (started && player.isOnline && plugin.server.getPlayer(id) === player) {
+                        player.sendEventMessage(locale.render(if (cancelled) "queue.left" else "queue.leave-reserved", player))
+                        if (cancelled) refresh()
+                    }
+                }
+                Unit
+            }.whenComplete { _, failure ->
+                if (failure != null) plugin.logger.log(Level.SEVERE, "ArcEvents reservation cancellation failed player=$id match=$matchId", failure)
+            }
+        }
+        if (entry.state == QueueState.RETURN_PENDING && current.serverId == entry.originServer) {
+            return acknowledgePresent(entry).thenApply { acknowledged ->
+                Tasks.scheduler.runSync {
+                    if (started && player.isOnline && plugin.server.getPlayer(id) === player && acknowledged)
+                        player.sendEventMessage(locale.render("queue.returned", player))
+                }
+                Unit
+            }
+        }
+        player.sendEventMessage(locale.render("queue.leave-reserved", player))
+        if (entry.state == QueueState.RETURN_PENDING) {
+            if (current.nodeMode == NodeMode.HOST && !recoveryPending(id)) finishPendingReturn(player, entry)
+            else reportReturn(entry)
+        } else if (current.nodeMode == NodeMode.HOST && entry.destinationServer == current.serverId &&
+            !activeMatchParticipant(entry) && !recoveryPending(id)) {
+            recoverOrphanedArrival(player, entry)
+        }
+        // Only the host can release an arrived player. Its next heartbeat also repairs a lost result.
+        return CompletableFuture.completedFuture(Unit)
+    }
+
+    private fun acknowledgePresent(entry: QueueEntry): CompletableFuture<Boolean> {
+        val id = UUID.fromString(entry.playerId)
+        return repository.acknowledgeReturn(id, UUID.fromString(entry.matchId), settings().serverId)
+            .whenComplete { _, failure ->
+                if (failure != null) plugin.logger.log(Level.WARNING, "ArcEvents return acknowledgement failed player=$id match=${entry.matchId}", failure)
+            }
+    }
+
+    /** The player chose a different backend (e.g. /home). The origin still owns the acknowledgement. */
+    private fun reportReturn(entry: QueueEntry) {
+        publish(EventNetworkMessage.create(EventNetworkSignal.RETURN_OBSERVED, nowMs = clock(),
+            matchId = UUID.fromString(entry.matchId), playerId = UUID.fromString(entry.playerId),
+            destinationServer = entry.originServer))
     }
 
     fun reserveNow(requester: Player? = null, preferredArenaId: String? = null, mode: EventMode = EventMode.TTT): CompletableFuture<ReservationStartResult> {
@@ -686,7 +750,7 @@ class EventNetworkCoordinator(
     }
 
     fun handleJoin(player: Player) {
-        val joinAttempt = Any()
+        val joinAttempt = JoinAttempt()
         joinAttempts[player.uniqueId] = joinAttempt
         submittedTransfers.remove(player)
         reservationTransferRetries.remove(player.uniqueId)
@@ -700,15 +764,21 @@ class EventNetworkCoordinator(
         loadStats(player.uniqueId)
         repository.claimReservation(player.uniqueId, current.serverId, clock()).whenComplete { entry, failure ->
             Tasks.scheduler.runSync {
-                if (!started || !player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player || joinAttempts[player.uniqueId] !== joinAttempt) return@runSync
-                if (failure != null) {
-                    plugin.logger.log(Level.WARNING, "ArcEvents reservation claim failed", failure)
+                if (!started) return@runSync
+                if (joinAttempt.cancelled) {
+                    // A claim may have won the Redis race while the player was already leaving.
+                    // No inventory has been captured by this callback.
+                    if (entry?.state == QueueState.ARRIVED && !recoveryPending(player.uniqueId) &&
+                        currentReservation()?.matchId?.toString() == entry.matchId) {
+                        repository.markReturnPending(entry).whenComplete { _, error ->
+                            if (error != null) plugin.logger.log(Level.SEVERE, "ArcEvents cancelled arrival failed player=${entry.playerId}", error)
+                        }
+                    }
                     return@runSync
                 }
-                if (current.nodeMode == NodeMode.RELAY && entry?.practice == true &&
-                    entry.originServer == current.serverId && entry.state in setOf(QueueState.ARRIVED, QueueState.MATCHED)) {
-                    // The host still owns this tester's local snapshot. It must finish restoration before the origin acknowledges.
-                    resumeExistingRoute(player, entry)
+                if (!player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player || joinAttempts[player.uniqueId] !== joinAttempt) return@runSync
+                if (failure != null) {
+                    plugin.logger.log(Level.WARNING, "ArcEvents reservation claim failed", failure)
                     return@runSync
                 }
                 when (entry?.state) {
@@ -722,7 +792,7 @@ class EventNetworkCoordinator(
                                 if (isolationFailure != null) plugin.logger.log(Level.WARNING, "ArcEvents arrival isolation failed", isolationFailure)
                                 if (accepted != true && !recoveryPending(player.uniqueId) &&
                                     !(disposableHost(current) && activeMatchParticipant(entry))) {
-                                    if (disposableHost(current) && !entry.practice) preserveOrphanedRoute(player, entry)
+                                    if (disposableHost(current)) preserveOrphanedRoute(player, entry)
                                     else recoverOrphanedArrival(player, entry)
                                 }
                             }
@@ -730,12 +800,12 @@ class EventNetworkCoordinator(
                     }
                     QueueState.MATCHED -> when {
                         current.nodeMode == NodeMode.HOST && activeMatchParticipant(entry) -> Unit
-                        disposableHost(current) && !entry.practice -> preserveOrphanedRoute(player, entry)
+                        disposableHost(current) -> preserveOrphanedRoute(player, entry)
                         else -> recoverOrphanedArrival(player, entry)
                     }
                     QueueState.RETURN_PENDING -> when {
                         entry.originServer == current.serverId -> finishPendingReturn(player, entry)
-                        disposableHost(current) && !entry.practice -> debug.event(
+                        disposableHost(current) -> debug.event(
                             "stale_return_route_ignored",
                             "player" to player.uniqueId,
                             "match" to entry.matchId,
@@ -757,6 +827,30 @@ class EventNetworkCoordinator(
         }
 
     fun queueState(playerId: UUID): CompletableFuture<QueueState?> = queueEntry(playerId).thenApply { it?.state }
+
+    /** Joining an expedition on a chosen server is also proof of a completed arcade return. */
+    fun queueStateForExpedition(playerId: UUID): CompletableFuture<QueueState?> {
+        val player = plugin.server.getPlayer(playerId) ?: return CompletableFuture.failedFuture(IllegalStateException("Player left"))
+        return queueEntry(playerId).thenCompose { entry ->
+            if (entry?.state != QueueState.RETURN_PENDING) return@thenCompose CompletableFuture.completedFuture(entry?.state)
+            val state = CompletableFuture<QueueState?>()
+            Tasks.scheduler.runSync {
+                if (!started || !player.isOnline || plugin.server.getPlayer(playerId) !== player || activeMatchParticipant(entry)) {
+                    state.complete(entry.state)
+                } else {
+                    revokeTransfers(player)
+                    if (entry.originServer != settings().serverId) {
+                        reportReturn(entry)
+                        state.complete(null)
+                    } else acknowledgePresent(entry).whenComplete { acknowledged, failure ->
+                        if (failure != null) state.completeExceptionally(failure)
+                        else state.complete(if (acknowledged) null else entry.state)
+                    }
+                }
+            }
+            state
+        }
+    }
 
     fun queueControl(playerId: UUID): CompletableFuture<QueueControlSnapshot> = repository.loadQueue(clock()).thenApply { entries ->
         val queued = entries.filter { it.state == QueueState.QUEUED }
@@ -853,6 +947,51 @@ class EventNetworkCoordinator(
         return true
     }
 
+    /** The inventory is already restored. A chosen home or spawn replaces the automatic return. */
+    fun finishTravel(player: Player, recovery: PlayerRecovery) {
+        val id = player.uniqueId
+        forgetRecoveredReturn(id, recovery)
+        recoveredReturnAttempts[id]?.takeIf { it.recovery == recovery }?.let { recoveredReturnAttempts.remove(id, it) }
+        repository.prepareRecoveredReturn(id, recovery.matchId).whenComplete { pending, failure ->
+            if (failure != null) plugin.logger.log(Level.SEVERE, "ArcEvents travel release failed player=$id match=${recovery.matchId}", failure)
+            else if (pending != null) Tasks.scheduler.runSync {
+                if (!started) return@runSync
+                if (pending.originServer == settings().serverId) acknowledgePresent(pending) else reportReturn(pending)
+            }
+        }
+    }
+
+    /** Invalidate pending reads as well as retries. A callback may hold a pre-cancellation snapshot. */
+    private fun revokeTransfers(player: Player) {
+        val id = player.uniqueId
+        joinAttempts.put(id, JoinAttempt())?.cancelled = true
+        reservationTransferRetries[id]?.takeIf { it.player === player }?.let { reservationTransferRetries.remove(id, it) }
+        recoveredReturnRetries[id]?.takeIf { it.player === player }?.let { recoveredReturnRetries.remove(id, it) }
+        recoveredReturnAttempts[id]?.takeIf { it.player === player }?.let { recoveredReturnAttempts.remove(id, it) }
+        submittedTransfers.remove(player)
+    }
+
+    fun handleQuit(player: Player) {
+        revokeTransfers(player)
+        joinAttempts.remove(player.uniqueId)
+    }
+
+    fun cancelPendingTransfer(player: Player) {
+        revokeTransfers(player)
+        val id = player.uniqueId
+        // The player can leave before the proxy even publishes the routing message.
+        repository.loadQueueEntry(id).whenComplete { entry, failure ->
+            if (failure != null) plugin.logger.log(Level.WARNING, "ArcEvents travel cancellation failed player=$id", failure)
+            else if (entry != null && (entry.state == QueueState.QUEUED || entry.state == QueueState.RESERVED)) cancelWaiting(entry)
+        }
+    }
+
+    private fun cancelWaiting(entry: QueueEntry) {
+        repository.cancelUnclaimed(entry).whenComplete { _, failure ->
+            if (failure != null) plugin.logger.log(Level.SEVERE, "ArcEvents could not cancel waiting player=${entry.playerId} match=${entry.matchId}", failure)
+        }
+    }
+
     fun returnRecoveredPlayer(player: Player, recovery: PlayerRecovery) {
         attemptRecoveredReturn(player, recovery)
     }
@@ -902,19 +1041,19 @@ class EventNetworkCoordinator(
                         plugin.server.getPlayer(player.uniqueId) !== player || !player.isOnline
                     ) return@runSync
                     if (failure != null) {
-                        rememberRecoveredReturn(player.uniqueId, recovery)
+                        rememberRecoveredReturn(player, recovery)
                         plugin.logger.log(Level.SEVERE, "ArcEvents could not preserve recovered return ${player.uniqueId}", failure)
                         return@runSync
                     }
                     if (pending == null) {
                         // The exact route has already been acknowledged, removed, or replaced.
-                        recoveredReturnRetries.remove(player.uniqueId, recovery)
+                        forgetRecoveredReturn(player.uniqueId, recovery)
                         return@runSync
                     }
                     val current = settings()
                     val originServer = pending.originServer
                     if (!current.network.returnToOrigin || originServer == current.serverId) {
-                        recoveredReturnRetries.remove(player.uniqueId, recovery)
+                        forgetRecoveredReturn(player.uniqueId, recovery)
                         repository.acknowledgeReturn(player.uniqueId, recovery.matchId).whenComplete { acknowledged, acknowledgeFailure ->
                             if (acknowledgeFailure != null || acknowledged != true) {
                                 plugin.logger.log(
@@ -928,7 +1067,7 @@ class EventNetworkCoordinator(
                     }
                     // SENT confirms packet submission, not a completed proxy transfer. A return
                     // requested during backend join may be ignored until that connection is ready.
-                    rememberRecoveredReturn(player.uniqueId, recovery)
+                    rememberRecoveredReturn(player, recovery)
                     returnPlayer(player, recovery.matchId, originServer)
                 } finally {
                     recoveredReturnAttempts.remove(player.uniqueId, attempt)
@@ -937,19 +1076,32 @@ class EventNetworkCoordinator(
         }
     }
 
-    private fun rememberRecoveredReturn(playerId: UUID, recovery: PlayerRecovery) {
-        if (recoveredReturnRetries.containsKey(playerId) || recoveredReturnRetries.size < MAX_PENDING_RECOVERY_RETURNS) {
-            recoveredReturnRetries[playerId] = recovery
+    /** Allow one retry after a full heartbeat, then respect the player's current server. */
+    private fun transferDeadline() = clock() + settings().network.heartbeatSeconds * 2_000L
+
+    private fun forgetRecoveredReturn(playerId: UUID, recovery: PlayerRecovery) {
+        recoveredReturnRetries[playerId]?.takeIf { it.recovery == recovery }?.let { recoveredReturnRetries.remove(playerId, it) }
+    }
+
+    private fun rememberRecoveredReturn(player: Player, recovery: PlayerRecovery) {
+        val playerId = player.uniqueId
+        val previous = recoveredReturnRetries[playerId]
+        if (previous?.player === player && previous.recovery == recovery) return
+        if (previous != null || recoveredReturnRetries.size < MAX_PENDING_RECOVERY_RETURNS) {
+            recoveredReturnRetries[playerId] = ReturnRetry(player, recovery, transferDeadline())
         } else {
             plugin.logger.log(Level.SEVERE, "ArcEvents recovered return retry limit reached; route remains durable for $playerId")
         }
     }
 
     private fun retryRecoveredReturns() {
-        recoveredReturnRetries.entries.toList().forEach { (playerId, recovery) ->
+        recoveredReturnRetries.entries.toList().forEach { (playerId, retry) ->
             val player = plugin.server.getPlayer(playerId)?.takeIf(Player::isOnline)
-            if (player == null) recoveredReturnRetries.remove(playerId, recovery)
-            else attemptRecoveredReturn(player, recovery)
+            if (player !== retry.player) recoveredReturnRetries.remove(playerId, retry)
+            else if (clock() >= retry.deadlineMs) {
+                recoveredReturnRetries.remove(playerId, retry)
+                plugin.logger.severe("ArcEvents return timed out player=$playerId match=${retry.recovery.matchId}")
+            } else attemptRecoveredReturn(player, retry.recovery)
         }
     }
 
@@ -988,6 +1140,12 @@ class EventNetworkCoordinator(
                 EventNetworkSignal.FIREARM_SOUND_CHANGED -> refreshFirearmSound()
                 EventNetworkSignal.ROUTE_PLAYER -> route(message)
                 EventNetworkSignal.RETURN_PLAYER -> routeReturn(message)
+                EventNetworkSignal.RETURN_OBSERVED -> if (message.destinationServer == current.serverId) {
+                    repository.acknowledgeReturn(UUID.fromString(message.playerId), UUID.fromString(message.matchId), current.serverId)
+                        .whenComplete { _, failure ->
+                            if (failure != null) plugin.logger.log(Level.WARNING, "ArcEvents return receipt failed for ${message.playerId}", failure)
+                        }
+                }
                 EventNetworkSignal.START_REQUEST -> handleStartRequest(message, origin)
                 EventNetworkSignal.START_RESULT -> Unit
                 EventNetworkSignal.NODE_PROBE -> publish(
@@ -1039,9 +1197,12 @@ class EventNetworkCoordinator(
         val playerId = message.playerId?.let(UUID::fromString) ?: return
         val matchId = message.matchId?.let(UUID::fromString) ?: return
         val destination = message.destinationServer ?: return
+        val player = plugin.server.getPlayer(playerId) ?: return
+        val attempt = joinAttempts[playerId]
         repository.loadQueueEntry(playerId).whenComplete { entry, failure ->
             Tasks.scheduler.runSync {
-                if (!started || localPracticeActive(playerId)) return@runSync
+                if (!started || localPracticeActive(playerId) || joinAttempts[playerId] !== attempt ||
+                    !player.isOnline || plugin.server.getPlayer(playerId) !== player) return@runSync
                 if (failure != null) {
                     plugin.logger.log(Level.WARNING, "ArcEvents route authorization failed for $playerId", failure)
                     return@runSync
@@ -1050,7 +1211,6 @@ class EventNetworkCoordinator(
                     debug.event("route_rejected", "player" to playerId, "match" to matchId, "destination" to destination)
                     return@runSync
                 }
-                val player = plugin.server.getPlayer(playerId) ?: return@runSync
                 player.sendEventMessage(locale.render("queue.reserved", player))
                 if (settings().serverId == destination) {
                     handleJoin(player)
@@ -1070,9 +1230,10 @@ class EventNetworkCoordinator(
         val playerId = message.playerId?.let(UUID::fromString) ?: return
         val matchId = message.matchId?.let(UUID::fromString) ?: return
         val origin = message.destinationServer ?: return
+        val attemptAtRead = joinAttempts[playerId]
         repository.loadQueueEntry(playerId).whenComplete { entry, failure ->
             Tasks.scheduler.runSync {
-                if (!started) return@runSync
+                if (!started || joinAttempts[playerId] !== attemptAtRead) return@runSync
                 if (failure != null) {
                     plugin.logger.log(Level.WARNING, "ArcEvents return authorization failed for $playerId", failure)
                     return@runSync
@@ -1083,18 +1244,22 @@ class EventNetworkCoordinator(
                 }
                 val current = settings()
                 val player = plugin.server.getPlayer(playerId) ?: return@runSync
+                if (current.serverId != origin && current.serverId != entry?.destinationServer) {
+                    reportReturn(requireNotNull(entry))
+                    return@runSync
+                }
                 if (disposableHost(current) && current.serverId != origin) {
                     val attempt = recoveredReturnAttempts[playerId]
                     if (attempt == null || attempt.player !== player ||
                         attempt.recovery != PlayerRecovery(matchId, origin) ||
-                        recoveredReturnRetries[playerId] != attempt.recovery
+                        recoveredReturnRetries[playerId]?.recovery != attempt.recovery
                     ) {
                         debug.event("stale_return_message_ignored", "player" to playerId, "match" to matchId, "origin" to origin)
                         return@runSync
                     }
                 }
                 if (current.serverId == origin || !current.network.returnToOrigin) {
-                    if (current.serverId == origin && submittedTransfers[player]?.matchId == matchId) {
+                    if (current.serverId == origin && transferInFlight(player, matchId)) {
                         debug.event("return_waiting_for_transfer", "player" to playerId, "match" to matchId)
                         return@runSync
                     }
@@ -1180,14 +1345,19 @@ class EventNetworkCoordinator(
     private fun maintain() {
         if (!started) return
         val now = clock()
-        submittedTransfers.keys.removeIf { player -> plugin.server.getPlayer(player.uniqueId) !== player || !player.isOnline }
+        submittedTransfers.entries.removeIf { (player, sent) ->
+            now >= sent.retryAtMs || plugin.server.getPlayer(player.uniqueId) !== player || !player.isOnline
+        }
         repository.expireReservations(now).whenComplete { expired, failure ->
             Tasks.scheduler.runSync {
                 if (!started) return@runSync
                 if (failure != null) {
                     plugin.logger.log(Level.WARNING, "ArcEvents expired reservation recovery failed", failure)
                 } else {
-                    expired.orEmpty().forEach(::publishReturnRoute)
+                    expired.orEmpty().forEach {
+                        plugin.logger.warning("ArcEvents arrival timed out match=${it.matchId} player=${it.playerId} from=${it.originServer} to=${it.destinationServer}")
+                        publishReturnRoute(it)
+                    }
                 }
             }
         }
@@ -1195,14 +1365,14 @@ class EventNetworkCoordinator(
         if (!redis.isSubscriptionActive()) redis.init()
         retryReservationTransfers()
         retryRecoveredReturns()
-        refresh()
+        refresh(reconcile = true)
         heartbeat()
     }
 
     private fun rememberReservationTransferRetry(player: Player, matchId: UUID, destinationServer: String, recovery: Boolean = false) {
         val playerId = player.uniqueId
         if (reservationTransferRetries.containsKey(playerId) || reservationTransferRetries.size < MAX_PENDING_RESERVATION_TRANSFERS) {
-            reservationTransferRetries[playerId] = ReservationTransferRetry(player, matchId, destinationServer, recovery)
+            reservationTransferRetries[playerId] = ReservationTransferRetry(player, matchId, destinationServer, recovery, transferDeadline())
         } else {
             plugin.logger.log(Level.SEVERE, "ArcEvents reservation transfer retry limit reached; route remains durable for $playerId")
         }
@@ -1230,6 +1400,12 @@ class EventNetworkCoordinator(
                             reservationTransferRetries.remove(playerId, retry)
                             return@runSync
                         }
+                        if (clock() >= retry.deadlineMs) {
+                            reservationTransferRetries.remove(playerId, retry)
+                            plugin.logger.severe("ArcEvents transfer timed out player=$playerId match=${retry.matchId} destination=${retry.destinationServer}")
+                            if (!retry.recovery) cancelWaiting(requireNotNull(entry))
+                            return@runSync
+                        }
                         // SENT only submitted a proxy packet. This same connection still owns the exact route.
                         runCatching { transferSent(player, retry.matchId, retry.destinationServer) }
                             .onFailure { plugin.logger.log(Level.WARNING, "ArcEvents reservation transfer retry failed for $playerId", it) }
@@ -1250,18 +1426,50 @@ class EventNetworkCoordinator(
         maintenancePeriodTicks = periodTicks
     }
 
-    private fun refresh() {
-        refreshQueue(announce = true)
+    private fun refresh(reconcile: Boolean = false) {
+        refreshQueue(announce = true, reconcile = reconcile)
         refreshNodes()
         refreshFirearmSound()
     }
 
-    private fun refreshQueue(announce: Boolean) {
+    private fun transferInFlight(player: Player, matchId: UUID): Boolean =
+        submittedTransfers[player]?.let { it.matchId == matchId && clock() < it.retryAtMs } == true
+
+    private fun refreshQueue(announce: Boolean, reconcile: Boolean = false) {
+        val batch = if (reconcile) currentReservation() else null
+        val generation = eventChannel
         repository.loadQueue(clock()).whenComplete { queue, failure ->
+            if (reconcile && failure == null && queue != null) Tasks.scheduler.runSync {
+                if (!started || eventChannel !== generation) return@runSync
+                if (batch != null) reconcileReservation(batch, queue)
+                reconcileRoutes(queue)
+            }
             if (failure == null && queue != null) {
                 queueSize = queue.count { it.state == ru.ruscrafting.events.network.QueueState.QUEUED }
                 if (announce && started) {
                     publish(EventNetworkMessage.create(EventNetworkSignal.QUEUE_CHANGED, queueSize = queueSize))
+                }
+            }
+        }
+    }
+
+    /** Reuse the regular queue read. Lost pub/sub messages and restarts must not strand an online player. */
+    private fun reconcileRoutes(queue: List<QueueEntry>) {
+        val current = settings()
+        for (entry in queue) {
+            if (entry.state == QueueState.QUEUED || entry.state == QueueState.RESERVED) continue
+            val id = UUID.fromString(entry.playerId)
+            val matchId = UUID.fromString(entry.matchId)
+            if (entry.state == QueueState.RETURN_PENDING) {
+                val player = plugin.server.getPlayer(id)?.takeIf(Player::isOnline) ?: continue
+                if (transferInFlight(player, matchId) || recoveredReturnAttempts.containsKey(id) ||
+                    recoveredReturnRetries.containsKey(id) || recoveryPending(id) || activeMatchParticipant(entry)) continue
+                if (entry.originServer == current.serverId) acknowledgePresent(entry) else reportReturn(entry)
+            } else if (current.nodeMode == NodeMode.HOST && entry.destinationServer == current.serverId &&
+                !activeMatchParticipant(entry) && (!recoveryPending(id) || parkedPractice(entry))) {
+                repository.markReturnPending(entry).whenComplete { pending, failure ->
+                    if (failure != null) plugin.logger.log(Level.SEVERE, "ArcEvents stale match cleanup failed player=$id match=$matchId", failure)
+                    else if (pending != null) plugin.logger.warning("ArcEvents closed orphaned ${entry.state} player=$id match=$matchId")
                 }
             }
         }

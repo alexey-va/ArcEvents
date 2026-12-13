@@ -387,9 +387,10 @@ class ArcadeSession(
         }
         zombies?.disconnect(player)
         // PlayerQuitEvent still exposes the departing player as online; restoring there rejects teleport.
-        val departingMatchId = current?.takeIf { it.phase == MatchPhase.CANCELLED }?.matchId
+        val departingMatchId = current?.takeIf { it.phase == MatchPhase.CANCELLED || it.phase == MatchPhase.RESOLVING }?.matchId
         if (departingMatchId != null) Tasks.scheduler.runLater(1L) {
-            if (current?.matchId == departingMatchId && current?.phase == MatchPhase.CANCELLED) beginRestoration()
+            val live = current?.takeIf { it.matchId == departingMatchId } ?: return@runLater
+            if (live.phase == MatchPhase.CANCELLED || live.phase == MatchPhase.RESOLVING && online().isEmpty()) beginRestoration()
         }
     }
 
@@ -787,10 +788,12 @@ class ArcadeSession(
                     .onFailure { plugin.logger.log(Level.SEVERE, "ArcEvents arcade recovery failed for ${player.uniqueId}", it) }
             }
         }
-        val pending = runCatching { escrow.pendingPlayers(match.matchId) }.getOrElse { return }
         val onlineIds = match.participants.keys.filterTo(mutableSetOf()) { plugin.server.getPlayer(it)?.isOnline == true }
-        val restoredIds = requireNotNull(current).participants.values.filter { it.status == ParticipantStatus.RESTORED }.mapTo(mutableSetOf()) { it.playerId }
-        if (EventRecoveryGate.blocked(onlineIds, pending, restoredIds)) return
+        if (onlineIds.isNotEmpty()) {
+            val pending = runCatching { escrow.pendingPlayers(match.matchId) }.getOrElse { return }
+            val restoredIds = requireNotNull(current).participants.values.filter { it.status == ParticipantStatus.RESTORED }.mapTo(mutableSetOf()) { it.playerId }
+            if (EventRecoveryGate.blocked(onlineIds, pending, restoredIds)) return
+        }
         arenaPool.release(match.matchId)
         runtime.release()
         practiceRoster = null

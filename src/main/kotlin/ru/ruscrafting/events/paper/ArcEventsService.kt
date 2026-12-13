@@ -161,7 +161,8 @@ class ArcEventsService(
     private var arcadeRules: ArcadeRules? = null
     private var nextDebugZombiesDifficulty = ZombiesDifficulty.CLASSIC
     private var reservation: ReservationBatch? = null
-    private var refillTimeout: ScheduledTask? = null
+    private val lostReservations = mutableSetOf<UUID>()
+    private var reservationTimeout: ScheduledTask? = null
     private var practice: PracticeRoster? = null
     private var practiceFighters: PracticeFighters? = null
     private var pendingPracticeAttack: Pair<UUID, UUID>? = null
@@ -169,6 +170,7 @@ class ArcEventsService(
     private var matchSettings: TttSettings? = null
     private val arrivals = linkedMapOf<UUID, QueueEntry>()
     private val arrivalOperations = mutableMapOf<UUID, CompletableFuture<Boolean>>()
+    private val leaveOnArrival = mutableMapOf<UUID, Player>()
     private var preparingPlayers: UUID? = null
     private val eventRecoveries = mutableMapOf<UUID, PlayerRecovery>()
     private val disposableOrigins = mutableMapOf<UUID, EventLocation>()
@@ -247,22 +249,21 @@ class ArcEventsService(
     fun queueControl(playerId: UUID): CompletableFuture<QueueControlSnapshot> = network.queueControl(playerId)
     fun modeUnavailable(mode: EventMode): ReservationStartResult? = network.startUnavailable(mode)
 
-    /** A status button may outlive the route it displayed. It can only retry that exact match. */
-    fun retryRoute(player: Player, matchId: String): CompletableFuture<Unit> =
+    /** A menu can outlive its match. Never let a stale click cancel the next one. */
+    fun leaveRoute(player: Player, matchId: String): CompletableFuture<Unit> =
         network.queueEntry(player.uniqueId).thenCompose { entry -> onMain {
             val id = player.uniqueId
             if (!started || !player.isOnline || plugin.server.getPlayer(id) !== player || entry?.matchId != matchId || entry.playerId != id.toString() ||
-                independentInventoryOwner(id) || isParticipant(id) || escrow.isLocked(id)) return@onMain
+                independentInventoryOwner(id) || isParticipant(id) || escrow.isLocked(id)) return@onMain CompletableFuture.completedFuture(Unit)
             if (hasPendingRecovery(id)) {
                 if (id in pendingPlayers(UUID.fromString(matchId)).orEmpty()) {
                     recoverPlayer(player) { result -> result.onSuccess { recovery ->
                         if (recovery != null) completeRecovery(player, recovery)
                     }.onFailure { plugin.logger.log(Level.WARNING, "ArcEvents entry recovery failed for $id", it) } }
                 }
-            } else check(network.resumeExistingRoute(player, entry, retryOnHost = true) != ReservationStartResult.NETWORK_FAILURE) {
-                "ArcEvents could not resume match $matchId for $id"
-            }
-        } }
+                CompletableFuture.completedFuture(Unit)
+            } else network.leaveRoute(player, entry)
+        }.thenCompose { it } }
     fun selectableArenaIds(): List<String> = network.selectableArenaIds()
     fun selectableArenaIds(mode: EventMode): List<String> = network.selectableArenaIds(mode)
     fun defaultArenaId(mode: EventMode = EventMode.TTT): String? = network.defaultArenaId(mode)
@@ -361,11 +362,7 @@ class ArcEventsService(
                 batch.mode != EventMode.TTT || batch.practice || batch.entries.size !in available.seats ||
                 batch.entries.any { isParticipant(UUID.fromString(it.playerId)) } ||
                 batch.preferredArenaId !in setOf(null, "auto", available.arenaId)) return false
-            reservation = batch
-            arrivals.clear()
-            refillTimeout = Tasks.scheduler.runLater(settings().network.reservationSeconds * 20L) {
-                if (reservation === batch) startReservedRoster()
-            }
+            awaitArrivals(batch)
             return true
         }
         if (!started || settings().nodeMode != NodeMode.HOST || match != null || arcade.current != null || reservation != null) {
@@ -379,13 +376,57 @@ class ArcEventsService(
         practice = if (batch.practice) PracticeRoster.create(batch.matchId, batch.entries.single().queuedPlayer(), batch.mode,
             maxOf(ttt.minimumPlayers, minOf(ttt.detectiveMinimumPlayers, ttt.maximumPlayers, 6))) else null
         arcadeRules = batch.mode.takeUnless { it == EventMode.TTT }?.let { settings().arcade.rules(it) }
+        awaitArrivals(batch)
+        debug.event("reservation_created", "match" to batch.matchId, "players" to batch.entries.size)
+        return true
+    }
+
+    private fun awaitArrivals(batch: ReservationBatch) {
         reservation = batch
         arrivals.clear()
-        debug.event("reservation_created", "match" to batch.matchId, "players" to batch.entries.size)
-        sessionTasks += Tasks.scheduler.runLater(settings().network.reservationSeconds * 20L) {
-            if (reservation?.matchId == batch.matchId) startReservedRoster()
+        lostReservations.clear()
+        reservationTimeout?.cancel()
+        reservationTimeout = Tasks.scheduler.runLater(settings().network.reservationSeconds * 20L) {
+            if (reservation === batch) startReservedRoster(timedOut = true)
         }
-        return true
+    }
+
+    fun currentReservation(): ReservationBatch? = reservation
+
+    fun reconcileReservation(batch: ReservationBatch, routes: List<QueueEntry>) {
+        if (reservation !== batch) return
+        val routed = routes.asSequence()
+            .filter { it.matchId == batch.matchId.toString() && it.state != QueueState.RETURN_PENDING }
+            .mapTo(mutableSetOf(), QueueEntry::playerId)
+        batch.entries.filterNot { it.playerId in routed }.forEach(::reservationLost)
+    }
+
+    fun reservationLost(entry: QueueEntry) {
+        val batch = reservation ?: return
+        if (entry.matchId != batch.matchId.toString() || entry.mode != batch.mode.id || batch.entries.none {
+                it.playerId == entry.playerId && it.originServer == entry.originServer && it.destinationServer == entry.destinationServer
+            }) return
+        val id = UUID.fromString(entry.playerId)
+        if (id in arrivals || id in arrivalOperations || !lostReservations.add(id)) return
+        plugin.logger.severe("ArcEvents route lost before arrival match=${batch.matchId} mode=${batch.mode.id} player=$id origin=${entry.originServer}")
+        checkReservationRoster(batch)
+    }
+
+    private fun departReservation(playerId: UUID) {
+        arrivals.remove(playerId)
+        val batch = reservation ?: return
+        if (batch.entries.none { it.playerId == playerId.toString() } || !lostReservations.add(playerId)) return
+        checkReservationRoster(batch)
+    }
+
+    private fun checkReservationRoster(batch: ReservationBatch) {
+        val remaining = batch.entries.size - lostReservations.size
+        val minimum = when {
+            batch.practice || batch.continuingSessionId != null -> 1
+            batch.mode == EventMode.TTT -> activeTtt().minimumPlayers
+            else -> requireNotNull(arcadeRules).minimumPlayers
+        }
+        if (remaining < minimum || arrivals.size == remaining) startReservedRoster()
     }
 
     /** Compatibility for synchronous adapters; production awaits onArrivalAsync. */
@@ -400,6 +441,7 @@ class ArcEventsService(
         val batch = reservation ?: return rejected()
         if (entry.matchId != batch.matchId.toString() || entry.mode != batch.mode.id) return rejected()
         val playerId = UUID.fromString(entry.playerId)
+        if (playerId in lostReservations) return rejected()
         if (batch.entries.none { it.playerId == entry.playerId && it.originServer == entry.originServer }) return rejected()
         val player = plugin.server.getPlayer(playerId)?.takeIf(Player::isOnline) ?: return rejected()
         if (batch.practice && !player.hasPermission("arcevents.admin")) return rejected()
@@ -415,9 +457,10 @@ class ArcEventsService(
         }
         val disposable = disposablePlayerState(batch.matchId)
         val result = CompletableFuture<Boolean>()
+        exitTravel.remove(playerId)
         arrivalOperations[playerId] = result
         commitPlayerMutation(batch.matchId, listOf(player), mapOf(playerId to entry.originServer), clock(),
-            isCurrent = { started && reservation === batch && player.isOnline && !independentInventoryOwner(playerId) },
+            isCurrent = { started && reservation === batch && playerId !in lostReservations && player.isOnline && !independentInventoryOwner(playerId) },
         ) {
             arrivalPlayers += playerId
             eventRecoveries[playerId] = PlayerRecovery(batch.matchId, entry.originServer)
@@ -428,6 +471,8 @@ class ArcEventsService(
             CompletableFuture.completedFuture(Unit)
         }.whenComplete { _, failure -> onMain {
             arrivalOperations.remove(playerId, result)
+            val requestedExit = leaveOnArrival.remove(playerId) === player && started && player.isOnline &&
+                plugin.server.getPlayer(playerId) === player
             if (failure != null) {
                 plugin.logger.log(Level.SEVERE, "ArcEvents could not isolate arrival $playerId", failure)
                 if (disposable) {
@@ -436,11 +481,25 @@ class ArcEventsService(
                     eventRecoveries.remove(playerId)
                     disposableOrigins.remove(playerId)
                 } else if (hasPendingRecovery(playerId)) arrivalPlayers += playerId
-                result.complete(playerId in arrivalPlayers)
-            } else if (reservation === batch && player.isOnline) {
+                if (requestedExit && playerId !in arrivalPlayers) {
+                    departReservation(playerId)
+                    val request = exitTravel[playerId]
+                    if (request != null) {
+                        network.finishTravel(player, PlayerRecovery(batch.matchId, entry.originServer))
+                        resumeTravel(player, request)
+                    }
+                    result.complete(request != null)
+                } else {
+                    if (requestedExit) leave(player)
+                    result.complete(requestedExit || playerId in arrivalPlayers)
+                }
+            } else if (requestedExit) {
+                leave(player)
+                result.complete(true)
+            } else if (reservation === batch && playerId !in lostReservations && player.isOnline) {
                 arrivals[playerId] = entry
                 debug.event("reservation_arrival", "match" to batch.matchId, "player" to playerId, "arrived" to arrivals.size)
-                if (arrivals.size == batch.entries.size) startReservedRoster()
+                checkReservationRoster(batch)
                 result.complete(true)
             } else result.complete(playerId in arrivalPlayers || hasPendingRecovery(playerId))
         }.exceptionally { result.completeExceptionally(it); null } }
@@ -455,12 +514,43 @@ class ArcEventsService(
         return network.join(player, mode)
     }
 
+    private data class ExitTravel(val player: Player, val action: () -> Boolean)
+    private val exitTravel = mutableMapOf<UUID, ExitTravel>()
+
+    override fun pendingExit(playerId: UUID): Boolean = !independentInventoryOwner(playerId) &&
+        (playerId in arrivalOperations || escrow.isLocked(playerId) || !isParticipant(playerId) && hasPendingRecovery(playerId))
+
+    override fun cancelPendingTransfer(player: Player) {
+        // Some dispatchers also fire PlayerCommandPreprocessEvent for the resumed /home or /spawn.
+        if (exitTravel[player.uniqueId]?.player !== player) network.cancelPendingTransfer(player)
+    }
+
+    override fun leaveForTravel(player: Player, travel: () -> Boolean) {
+        val id = player.uniqueId
+        if (!started || independentInventoryOwner(id) || !isParticipant(id) && !pendingExit(id)) return
+        val request = ExitTravel(player, travel)
+        if (exitTravel.putIfAbsent(id, request) != null) return
+        leave(player)
+    }
+
     fun leaveQueue(player: Player) = network.leave(player)
 
-    fun leave(player: Player) {
+    override fun leave(player: Player) {
+        val id = player.uniqueId
+        if (id in arrivalOperations) {
+            leaveOnArrival[id] = player
+            return
+        }
+        escrow.currentOperation(id)?.let { pending ->
+            pending.whenComplete { _, _ -> onMain {
+                if (started && player.isOnline && plugin.server.getPlayer(id) === player && (isParticipant(id) || hasPendingRecovery(id))) leave(player)
+            } }
+            return
+        }
         clearWeaponState(player.uniqueId)
-        if (player.uniqueId in arrivalPlayers && participant(player.uniqueId) == null && !arcade.isParticipant(player.uniqueId)) {
-            arrivals.remove(player.uniqueId)
+        if ((id in arrivalPlayers || !isParticipant(id) && hasPendingRecovery(id)) &&
+            participant(id)?.status in setOf(null, ParticipantStatus.RESTORED) && !arcade.isParticipant(id)) {
+            departReservation(id)
             recoverPlayer(player) { recoveryResult -> recoveryResult.onSuccess { recovery ->
                 if (recovery != null) completeRecovery(player, recovery, "match.evacuated")
             }.onFailure { plugin.logger.log(Level.SEVERE, "ArcEvents arrival evacuation failed player=${player.uniqueId}", it) } }
@@ -611,7 +701,7 @@ class ArcEventsService(
             if (recoveryAtJoin && hasPendingRecovery(player.uniqueId)) {
                 recoverPlayer(player) { result ->
                     result.onSuccess { recovery ->
-                        if (recovery != null) completeRecovery(player, recovery) else network.handleJoin(player)
+                        if (recovery != null) completeRecovery(player, recovery, joining = true) else network.handleJoin(player)
                     }.onFailure {
                         plugin.logger.log(Level.SEVERE, "ArcEvents could not restore ${player.uniqueId} on join", it)
                         player.sendEventMessage(locale.render("match.restore-pending", player))
@@ -624,12 +714,15 @@ class ArcEventsService(
     }
 
     override fun handleQuit(player: Player) {
+        leaveOnArrival.remove(player.uniqueId)
+        exitTravel.remove(player.uniqueId)
+        network.handleQuit(player)
         builderReady.remove(player.uniqueId)
         builderGuide?.hide(player.uniqueId)
         clearWeaponState(player.uniqueId)
         val quitRecovery = disposableRecovery(player.uniqueId)
         if (quitRecovery != null) resetDisposablePlayer(player)
-        arrivals.remove(player.uniqueId)
+        departReservation(player.uniqueId)
         if (player.uniqueId in arrivalPlayers && !arcade.isParticipant(player.uniqueId) && participant(player.uniqueId) == null) {
             recoverPlayer(player) { recoveryResult -> recoveryResult.onSuccess { recovery ->
                 if (recovery != null) completeRecovery(player, recovery, departing = true)
@@ -657,14 +750,14 @@ class ArcEventsService(
         if (current.sessionId != null) arrivalPlayers += player.uniqueId
         val (changed, outcome) = runtime.disconnect(player.uniqueId)
         debug.event("participant_disconnected", "match" to current.matchId, "player" to player.uniqueId, "phase" to current.phase)
-        if (outcome is MatchOutcome.Finished) {
-            resolve(changed)
-            quitRecovery?.takeIf { it.matchId == changed.recoveryId(player.uniqueId) }?.let { completeRecovery(player, it, departing = true) }
-        } else if (isPracticeMatch(changed.matchId)) {
+        if (isPracticeMatch(changed.matchId)) {
             // Paper refuses recovery teleports during quit. The durable snapshot is reapplied on join.
             sessionTasks += Tasks.scheduler.runLater(1L) {
                 if (match?.matchId == changed.matchId) cancel(MatchEndReason.ADMIN)
             }
+        } else if (outcome is MatchOutcome.Finished) {
+            resolve(changed)
+            quitRecovery?.takeIf { it.matchId == changed.recoveryId(player.uniqueId) }?.let { completeRecovery(player, it, departing = true) }
         } else if (changed.phase in setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN) && !preRoundRosterViable(changed)) {
             quitRecovery?.takeIf { it.matchId == changed.recoveryId(player.uniqueId) }?.let { completeRecovery(player, it, departing = true) }
             cancel(MatchEndReason.INSUFFICIENT_PLAYERS)
@@ -800,7 +893,14 @@ class ArcEventsService(
         return available
     }
 
-    fun escrowPending(playerId: UUID): Boolean = hasPendingRecovery(playerId)
+    fun escrowPending(playerId: UUID): Boolean = escrow.isLocked(playerId) || hasPendingRecovery(playerId)
+
+    fun parkedPractice(entry: QueueEntry): Boolean {
+        if (!entry.practice || settings().playerStateMode != PlayerStateMode.DISPOSABLE) return false
+        val id = UUID.fromString(entry.playerId)
+        return plugin.server.getPlayer(id) == null && !escrow.isLocked(id) &&
+            pendingPlayers(UUID.fromString(entry.matchId))?.contains(id) == true
+    }
 
     override fun recordAttack(victimId: UUID, attackerId: UUID?) {
         if (arcade.current != null) {
@@ -1885,9 +1985,14 @@ class ArcEventsService(
 
     private fun updateBuilderGuide(player: Player) {
         val guide = builderGuide ?: return
-        if (isBuilderZombiesWorld(player)) {
-            guide.update(player, ready = player.uniqueId in builderReady, playing = isBuilderZombiesParticipant(player.uniqueId))
-        } else guide.hide(player.uniqueId)
+        try {
+            if (isBuilderZombiesWorld(player)) {
+                guide.update(player, ready = player.uniqueId in builderReady, playing = isBuilderZombiesParticipant(player.uniqueId))
+            } else guide.hide(player.uniqueId)
+        } catch (failure: LinkageError) {
+            builderGuide = null
+            plugin.logger.log(Level.SEVERE, "ArcEvents builder sidebar API unavailable; disabling the guide", failure)
+        }
     }
 
     internal fun startZombiesPractice(player: Player, difficulty: ZombiesDifficulty): CompletableFuture<DebugMutationResult> =
@@ -1897,7 +2002,7 @@ class ArcEventsService(
         fun done(result: DebugMutationResult) = CompletableFuture.completedFuture(result)
         if (!player.hasPermission("arcevents.admin")) return done(DebugMutationResult.PRECONDITION_FAILED)
         val config = settings()
-        if (config.nodeMode == NodeMode.HOST) {
+        if (config.nodeMode == NodeMode.HOST && !isBuilderZombiesWorld(player)) {
             if (guest != null) return done(DebugMutationResult.WRONG_NODE)
             return startLocalArcadeAsync(listOf(player), null, EventMode.ZOMBIES, adminPracticeDifficulty = difficulty)
         }
@@ -2015,7 +2120,9 @@ class ArcEventsService(
             releaseRestoredReservation(batch)
             return
         }
-        arcade.start(batch.matchId, batch.mode, entries, online, rules, solo).whenComplete { _, failure -> onMain {
+        val preparation = runCatching { arcade.start(batch.matchId, batch.mode, entries, online, rules, solo) }
+            .getOrElse { CompletableFuture.failedFuture(it) }
+        preparation.whenComplete { _, failure -> onMain {
             if (failure != null) {
                 plugin.logger.log(Level.SEVERE, "ArcEvents could not prepare arcade match", failure)
                 if (arcade.current?.matchId == batch.matchId) arcade.cancel(MatchEndReason.SHUTDOWN) else arenaPool.release(batch.matchId)
@@ -2100,14 +2207,25 @@ class ArcEventsService(
         } }
     }
 
-    private fun startReservedRoster() {
+    private fun startReservedRoster(timedOut: Boolean = false) {
         val batch = reservation ?: return
+        if (timedOut) {
+            val missing = batch.entries.filter { entry ->
+                val id = UUID.fromString(entry.playerId)
+                id !in lostReservations && (id !in arrivals || plugin.server.getPlayer(id)?.isOnline != true)
+            }
+            if (missing.isNotEmpty()) plugin.logger.severe("ArcEvents arrival timeout match=${batch.matchId} mode=${batch.mode.id} " +
+                "missing=${missing.joinToString { "${it.playerId}@${it.originServer}" }}")
+        }
         if (batch.continuingSessionId != null) { finishRefill(batch); return }
+        reservationTimeout?.cancel()
+        reservationTimeout = null
         reservation = null
         val online = arrivals.values.mapNotNull { entry -> plugin.server.getPlayer(UUID.fromString(entry.playerId)) }
             .filter(Player::isOnline).distinctBy(Player::getUniqueId)
         arrivals.clear()
-        cleanupOfflineDisposableArrivals(batch, online.mapTo(mutableSetOf(), Player::getUniqueId))
+        // Departures still finish their own recovery in leave/handleQuit.
+        cleanupOfflineDisposableArrivals(batch, online.mapTo(mutableSetOf(), Player::getUniqueId) + lostReservations)
         val currentSettings = settings()
         val matchTtt = activeTtt()
         if (batch.mode != EventMode.TTT) { startReservedArcade(batch, online); return }
@@ -2186,8 +2304,8 @@ class ArcEventsService(
 
     private fun finishRefill(batch: ReservationBatch) {
         if (preparingPlayers == batch.matchId) return
-        refillTimeout?.cancel()
-        refillTimeout = null
+        reservationTimeout?.cancel()
+        reservationTimeout = null
         val candidates = arrivals.toMap()
         val ids = candidates.keys.filter { plugin.server.getPlayer(it)?.isOnline == true }
         if (ids.isEmpty()) { cancelRefill(); return }
@@ -2223,8 +2341,8 @@ class ArcEventsService(
         val batch = reservation?.takeIf { it.continuingSessionId != null } ?: return
         reservation = null
         if (preparingPlayers == batch.matchId) preparingPlayers = null
-        refillTimeout?.cancel()
-        refillTimeout = null
+        reservationTimeout?.cancel()
+        reservationTimeout = null
         val admitted = arrivals.keys.mapNotNull(plugin.server::getPlayer)
         arrivals.clear()
         restoreReservationArrivals(batch, admitted)
@@ -2251,7 +2369,7 @@ class ArcEventsService(
 
     private fun releaseRestoredReservation(batch: ReservationBatch, retained: Set<UUID> = emptySet()): CompletableFuture<Int> {
         val pending = pendingPlayers(batch.matchId) ?: return CompletableFuture.completedFuture(0)
-        val safe = batch.entries.map { UUID.fromString(it.playerId) }.filterNot { it in pending || it in retained }
+        val safe = batch.entries.map { UUID.fromString(it.playerId) }.filterNot { it in pending || it in retained || escrow.isLocked(it) }
         return network.releaseReservation(batch, safe)
     }
 
@@ -2650,42 +2768,51 @@ class ArcEventsService(
         radarTasks.values.forEach { task -> runCatching(task::cancel) }
         radarTasks.clear()
         preparingPlayers = null
-        val restoredOnline = mutableSetOf<UUID>()
-        current.participants.values.forEach { participant ->
-            if (participant.status == ParticipantStatus.RESTORED) return@forEach
-            val player = plugin.server.getPlayer(participant.playerId) ?: return@forEach
-            recoverPlayer(player) { recoveryResult -> recoveryResult
-                .onSuccess { recovery ->
-                    if (recovery != null) {
-                        restoredOnline += player.uniqueId
-                        completeRecovery(player, recovery)
-                    }
-                }
-                .onFailure {
-                    plugin.logger.log(Level.SEVERE, "ArcEvents could not restore ${player.uniqueId}", it)
-                    player.sendEventMessage(locale.render("match.restore-pending", player))
-                } }
-        }
+        val restoredOnline = restoreOnlineTtt(current)
         val currentPending = allPendingPlayers()?.count(current.participants::containsKey) ?: -1
         debug.event(
             "match_restoration",
             "match" to current.matchId,
-            "restored" to restoredOnline.size,
+            "restored" to restoredOnline,
             "pending" to currentPending,
             "pending_total" to totalPendingCount(),
         )
-        if (onlineRecoveryBlocked(requireNotNull(match))) {
-            sessionTasks += Tasks.scheduler.runLater(20L) { finishCleanup() }
-        } else {
-            finishCleanup()
+        finishCleanup()
+    }
+
+    private fun restoreOnlineTtt(current: TttMatch): Int {
+        var restored = 0
+        current.participants.values.forEach { participant ->
+            if (participant.status == ParticipantStatus.RESTORED) return@forEach
+            val player = plugin.server.getPlayer(participant.playerId)?.takeIf(Player::isOnline) ?: return@forEach
+            if (escrow.isLocked(player.uniqueId) || escrow.pendingAnotherMatch(player.uniqueId, requireNotNull(current.recoveryId(player.uniqueId)))) return@forEach
+            recoverPlayer(player) { recoveryResult -> recoveryResult
+                .onSuccess { recovery ->
+                    if (recovery != null) {
+                        restored++
+                        completeRecovery(player, recovery)
+                    }
+                }
+                .onFailure {
+                    if (recoveryReadFailures.add(player.uniqueId)) {
+                        plugin.logger.log(Level.SEVERE, "ArcEvents could not restore ${player.uniqueId}", it)
+                        player.sendEventMessage(locale.render("match.restore-pending", player))
+                    }
+                } }
         }
+        return restored
     }
 
     private fun finishCleanup() {
         val current = match ?: return
         if (onlineRecoveryBlocked(current)) {
             cleanupRetryTask?.cancel()
-            cleanupRetryTask = Tasks.scheduler.runLater(20L) { finishCleanup() }
+            cleanupRetryTask = Tasks.scheduler.runLater(20L) {
+                val restoring = match?.takeIf { it.matchId == current.matchId } ?: return@runLater
+                // A quit can cancel preparation while escrow is still writing the roster.
+                restoreOnlineTtt(restoring)
+                finishCleanup()
+            }
             return
         }
         cleanupRetryTask = null
@@ -2715,16 +2842,34 @@ class ArcEventsService(
         runtime.markRecoveryApplied(playerId)
     }
 
+    /** Never replay a command from a previous connection or inside another teleport event. */
+    private fun resumeTravel(player: Player, travel: ExitTravel) {
+        Tasks.scheduler.runLater(1L) {
+            val id = player.uniqueId
+            if (exitTravel[id] !== travel) return@runLater
+            try {
+                if (!started || !player.isOnline || plugin.server.getPlayer(id) !== player || isParticipant(id) ||
+                    escrowPending(id) || independentInventoryOwner(id)) return@runLater
+                if (!runCatching(travel.action).getOrDefault(false))
+                    player.sendEventMessage(locale.render("command.failed", player, mapOf("reason" to locale.render("reason.transfer", player))))
+            } finally {
+                exitTravel.remove(id, travel)
+            }
+        }
+    }
+
     private fun completeRecovery(
         player: Player,
         recovery: PlayerRecovery,
         messageKey: String = "match.restored",
         departing: Boolean = false,
+        joining: Boolean = false,
     ) {
         if (disposablePlayerState(recovery.matchId) && !ownsDisposableRecovery(player.uniqueId, recovery)) {
             debug.event("stale_disposable_recovery_ignored", "player" to player.uniqueId, "match" to recovery.matchId)
             return
         }
+        val travel = exitTravel[player.uniqueId]?.takeIf { !departing && it.player === player }
         arrivalPlayers.remove(player.uniqueId)
         arrivals.remove(player.uniqueId)
         recoveryReadFailures.remove(player.uniqueId)
@@ -2735,7 +2880,7 @@ class ArcEventsService(
             }
             val localOrigin = disposableOrigins.remove(player.uniqueId)
             // Paper rejects teleports during PlayerQuitEvent; never replay this cleanup on a later join.
-            if (!departing && recovery.returnServer == settings().serverId) {
+            if (!departing && (travel != null || recovery.returnServer == settings().serverId)) {
                 val destination = localOrigin ?: arenaPool.active()?.lobby
                 if (destination != null) runCatching { teleport(player, destination) }.onFailure { failure ->
                     plugin.logger.log(Level.WARNING, "ArcEvents could not return ${player.uniqueId} to the disposable-host lobby", failure)
@@ -2748,7 +2893,18 @@ class ArcEventsService(
             plugin.logger.log(Level.SEVERE, "ArcEvents could not record recovery for ${player.uniqueId}", failure)
         }
         if (!departing) runCatching { player.sendEventMessage(locale.render(messageKey, player)) }
-        val localBuilderRecovery = recovery.returnServer == settings().serverId && settings().builderZombiesWorld != null &&
+        if (travel != null) {
+            network.finishTravel(player, recovery)
+            resumeTravel(player, travel)
+            return
+        }
+        // Parkour has its own inventory. A restored snapshot from a previous connection
+        // must never redirect this join or consume its new reservation.
+        if (joining && settings().playerStateMode == PlayerStateMode.DISPOSABLE && QueueEntry.isPracticeMatch(recovery.matchId)) {
+            network.handleJoin(player)
+            return
+        }
+        val localBuilderRecovery = settings().nodeMode == NodeMode.RELAY && recovery.returnServer == settings().serverId && settings().builderZombiesWorld != null &&
             QueueEntry.isPracticeMatch(recovery.matchId)
         if (localBuilderRecovery) {
             if (started && !departing && arcade.builderZombiesArea == null) network.handleJoin(player)
@@ -2761,10 +2917,11 @@ class ArcEventsService(
     }
 
     private fun onlineRecoveryBlocked(current: TttMatch): Boolean {
-        val pending = allPendingPlayers() ?: return true
         val online = current.participants.keys.filterTo(mutableSetOf()) { playerId ->
             plugin.server.getPlayer(playerId)?.isOnline == true
         }
+        if (online.isEmpty()) return false
+        val pending = allPendingPlayers() ?: return true
         val recovered = current.participants.values.filter { it.status == ParticipantStatus.RESTORED }
             .mapTo(mutableSetOf(), TttParticipant::playerId)
         return EventRecoveryGate.blocked(online, pending, recovered)
@@ -3304,6 +3461,8 @@ class ArcEventsService(
     }
 
     override fun close() {
+        exitTravel.clear()
+        leaveOnArrival.clear()
         if (!started) return
         started = false
         var failure: Throwable? = null
@@ -3323,8 +3482,8 @@ class ArcEventsService(
                 if (failure != null) plugin.logger.log(Level.SEVERE, "Could not preserve reservation returns for ${pending.matchId}", failure)
             }
         } }
-        detach { refillTimeout?.cancel() }
-        refillTimeout = null
+        detach { reservationTimeout?.cancel() }
+        reservationTimeout = null
         detach { arenaPool.clear() }
         reservation = null
         matchSettings = null

@@ -19,10 +19,11 @@ class ApocalypseJoinRecoveryTest : StringSpec({
         ApocalypseStorage(root).load(id) shouldBe next
     }
 
-    "accepted craft resumes only its applied native generation" {
-        apocalypseJoinRecovery(ApocalypsePlayerPhase.ACTIVE, true, "new", "new") shouldBe ApocalypseJoinRecovery.RESUME
+    "only an applied native craft generation can replace the expedition snapshot before origin recovery" {
+        apocalypseJoinRecovery(ApocalypsePlayerPhase.ACTIVE, true, "new", "new") shouldBe ApocalypseJoinRecovery.SAVE_EXPEDITION
         apocalypseJoinRecovery(ApocalypsePlayerPhase.ACTIVE, true, "new", "old") shouldBe ApocalypseJoinRecovery.ORIGIN
         apocalypseJoinRecovery(ApocalypsePlayerPhase.RETURNING, true, "new", "new") shouldBe ApocalypseJoinRecovery.ORIGIN
+        apocalypseJoinRecovery(ApocalypsePlayerPhase.ACTIVE, false, "new", "new") shouldBe ApocalypseJoinRecovery.QUARANTINE
     }
     "parked native receipt recovers origin while ordinary joins remain unrelated" {
         apocalypseJoinRecovery(ApocalypsePlayerPhase.PARKED, true, "new", "old") shouldBe ApocalypseJoinRecovery.ORIGIN

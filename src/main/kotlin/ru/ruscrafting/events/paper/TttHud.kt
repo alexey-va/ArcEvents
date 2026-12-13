@@ -97,6 +97,7 @@ class TttHud(
         sidebar.show(player, ArcSidebarFrame(
             title = locale.render("arcade.fishing-name", player),
             rows = locale.lore("fishing.sidebar.rows", player, values).take(ArcSidebarFrame.MAX_ROWS),
+            hiddenNameEntries = emptySet(),
         ))
     }
 

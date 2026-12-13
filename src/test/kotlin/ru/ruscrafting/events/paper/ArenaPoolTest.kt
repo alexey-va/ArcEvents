@@ -24,6 +24,14 @@ class ArenaPoolTest : StringSpec({
             val arena = ArenaSettings("builder-zombies", true, anchor.world, "", anchor, anchor, null, listOf(anchor), emptyList())
             val id = QueueEntry.newPracticeMatchId()
             ArenaPool({ default }) { _, _ -> true }.reserveBuilderPractice(id, arena) shouldBe null
+            Files.writeString(file, Files.readString(file).replace("server-id: spawn", "server-id: parkour")
+                .replace("node-mode: RELAY", "node-mode: HOST"))
+            val host = ArcEventsConfig.inspect(root)
+            val parkour = ArenaPool({ host }) { _, _ -> true }
+            val original = parkour.readyIds()
+            parkour.reserveBuilderPractice(id, arena) shouldBe arena
+            parkour.release(id)
+            parkour.readyIds() shouldBe original
             pool.reserveBuilderPractice(UUID.randomUUID(), arena) shouldBe null
             pool.reserveBuilderPractice(id, arena.copy(world = "build_flat")) shouldBe null
             pool.reserveBuilderPractice(id, arena) shouldBe arena

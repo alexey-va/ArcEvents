@@ -289,6 +289,15 @@ internal class ArcEventsDialogMenu(
                 add(button(player, "apocalypse.campaign.own-name", "apocalypse.campaign.own-tip", EventsView.Apocalypse, APOCALYPSE_OWN_SLOT))
                 add(button(player, "apocalypse.campaign.friend-name", "apocalypse.campaign.friend-tip", EventsView.Apocalypse, APOCALYPSE_FRIEND_SLOT))
             }
+            if (inMatch) {
+                val match = service.activeMatchId()
+                add(checkButton(player, EventsView.Apocalypse, EventEntryStatus(QueueState.MATCHED)) {
+                    if (match != null && service.activeMatchId() == match && service.isParticipant(player.uniqueId)) {
+                        runtime.close(player)
+                        service.leave(player)
+                    }
+                })
+            }
             add(rulesButton(player, CatalogMode.APOCALYPSE))
             addAdminPanel(player, EventsView.Apocalypse)
         }
@@ -560,7 +569,8 @@ internal class ArcEventsDialogMenu(
         nameKey == "apocalypse.campaign.common-name" || nameKey == "apocalypse.campaign.own-name" -> NativeButtonRole.COMMIT
         nameKey.contains("unavailable") -> NativeButtonRole.UNAVAILABLE
         nameKey in NATIVE_DESTINATIONS -> NATIVE_DESTINATIONS.getValue(nameKey)
-        nameKey.contains("leave") || nameKey.contains("evacuate") || nameKey.contains("stop") -> NativeButtonRole.DESTRUCTIVE
+        nameKey == "menu.event.check-route-name" || nameKey.contains("leave") || nameKey.contains("evacuate") ||
+            nameKey.contains("stop") -> NativeButtonRole.DESTRUCTIVE
         nameKey.contains("join") || nameKey.contains("start") || nameKey.contains("recover") || nameKey == "arcade.zombies-solo-name" -> NativeButtonRole.COMMIT
         else -> NativeButtonRole.ORDINARY
     }

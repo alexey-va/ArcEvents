@@ -107,6 +107,7 @@ enum class EventNetworkSignal {
     FIREARM_SOUND_CHANGED,
     ROUTE_PLAYER,
     RETURN_PLAYER,
+    RETURN_OBSERVED,
     MATCH_STARTED,
     MATCH_ENDED,
     START_REQUEST,
@@ -165,7 +166,8 @@ data class EventNetworkMessage(
                     requesterId == null && preferredArenaId == null && !adminBypass,
             )
             EventNetworkSignal.ROUTE_PLAYER -> require(matchId != null && playerId != null && destinationServer != null)
-            EventNetworkSignal.RETURN_PLAYER -> require(matchId != null && playerId != null && destinationServer != null)
+            EventNetworkSignal.RETURN_PLAYER, EventNetworkSignal.RETURN_OBSERVED ->
+                require(matchId != null && playerId != null && destinationServer != null)
             EventNetworkSignal.MATCH_STARTED -> require(matchId != null)
             EventNetworkSignal.MATCH_ENDED -> require(matchId != null && endReason != null)
             EventNetworkSignal.START_REQUEST -> {

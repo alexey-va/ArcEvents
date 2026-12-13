@@ -66,10 +66,7 @@ internal class ApocalypseCampaignControl(
     }
 
     fun mayEnter(player: Player, owner: UUID): Boolean = isReady() && player.isOnline && player.hasPermission("arcevents.play") &&
-        access?.canEnter(owner, player.uniqueId, ownerPresent(owner)) == true
-
-    fun mayReopen(player: Player, owner: UUID): Boolean = isReady() && player.hasPermission("arcevents.play") &&
-        access?.canEnter(owner, player.uniqueId, ownerPresent = false) == true
+        (access?.canEnter(owner, player.uniqueId, ownerPresent(owner)) == true || runtime().interruptedCampaign(player.uniqueId) == owner)
 
     fun admitted(player: Player, owner: UUID) { access?.consumeInvite(owner, player.uniqueId) }
 
@@ -78,7 +75,8 @@ internal class ApocalypseCampaignControl(
     private fun friends(id: UUID, name: String): Map<UUID, CampaignFriend> {
         val acl = access ?: return emptyMap()
         val companions = acl.companionCampaigns(id)
-        return (acl.pendingInvites(id, name).filter(::ownerPresent) + companions).mapNotNull { owner ->
+        val visits = acl.pendingInvites(id, name).filter(::ownerPresent) + listOfNotNull(runtime().interruptedCampaign(id))
+        return (visits + companions).mapNotNull { owner ->
             val ownerName = plugin.server.getPlayer(owner)?.name ?: acl.companionOwnerName(owner) ?: return@mapNotNull null
             owner to CampaignFriend(ownerName, owner in companions)
         }.distinctBy { it.second.name.lowercase() }.sortedBy { it.second.name.lowercase() }.toMap()

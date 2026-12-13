@@ -298,7 +298,7 @@ class RedisEventNetworkRepository(
                     RedisHashDecision.Write(entry.copy(state = QueueState.ARRIVED, expiresAtMs = Long.MAX_VALUE).validated())
                 } else RedisHashDecision.Reject
                 QueueState.ARRIVED, QueueState.MATCHED -> if (
-                    entry.destinationServer == currentServer || entry.practice && entry.originServer == currentServer
+                    entry.destinationServer == currentServer
                 ) RedisHashDecision.Write(entry) else RedisHashDecision.Reject
                 QueueState.RETURN_PENDING -> if (
                     currentServer == entry.originServer || currentServer == entry.destinationServer
@@ -329,11 +329,17 @@ class RedisEventNetworkRepository(
     fun prepareRecoveredReturn(playerId: UUID, matchId: UUID): CompletableFuture<QueueEntry?> =
         markReturnPending(playerId, matchId)
 
-    fun acknowledgeReturn(playerId: UUID, matchId: UUID): CompletableFuture<Boolean> =
+    /** A cancellation can never win after the destination has claimed the player. */
+    fun cancelUnclaimed(entry: QueueEntry): CompletableFuture<Boolean> =
+        queue.consume(entry.playerId) { it == entry && (it.state == QueueState.QUEUED || it.state == QueueState.RESERVED) }
+            .thenApply { it is RedisHashConsumeResult.Consumed }
+
+    fun acknowledgeReturn(playerId: UUID, matchId: UUID, origin: String? = null): CompletableFuture<Boolean> =
         queue.update(playerId.toString()) { entry ->
             when {
                 entry == null -> RedisHashDecision.Reject
-                entry.state == QueueState.RETURN_PENDING && entry.matchId == matchId.toString() -> RedisHashDecision.Delete
+                entry.state == QueueState.RETURN_PENDING && entry.matchId == matchId.toString() &&
+                    (origin == null || entry.originServer == origin) -> RedisHashDecision.Delete
                 else -> RedisHashDecision.Reject
             }
         }.thenApply { result ->

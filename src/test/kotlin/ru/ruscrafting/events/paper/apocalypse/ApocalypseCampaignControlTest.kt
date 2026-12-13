@@ -59,6 +59,11 @@ class ApocalypseCampaignControlTest : StringSpec({
             host.control.admitted(guest, owner.uniqueId)
             host.control.resolve(guest, destination) shouldBe null
             survival.lookup() shouldBe emptyList()
+            host.interrupted = owner.uniqueId
+            survival.lookup() shouldBe listOf(CampaignFriend("Owner", false))
+            host.control.resolve(guest, destination) shouldBe owner.uniqueId
+            host.interrupted = null
+            host.control.resolve(guest, destination) shouldBe null
             val sent = host.redis.getPublishedMessages().size
             invite()
             received.size shouldBe 2
@@ -206,8 +211,10 @@ private class CampaignNodes : AutoCloseable {
             every { network } returns NetworkSettings(true, setOf("spawn", "survival", "parkour"), 300, 45, 5, 20, true, true)
         }
         private val ownerId = owner.uniqueId
+        var interrupted: UUID? = null
         private val runtime = mockk<ApocalypseRuntime> {
             every { campaignOwnerOf(ownerId) } returns ownerId
+            every { interruptedCampaign(any()) } answers { interrupted }
             every { isBusy(any()) } returns false
             every { campaignProgress(setOf(ownerId)) } answers { progress }
         }

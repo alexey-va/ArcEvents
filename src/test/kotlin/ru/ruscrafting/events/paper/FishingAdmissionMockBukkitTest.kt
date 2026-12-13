@@ -11,7 +11,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class FishingAdmissionMockBukkitTest : FunSpec({
-    test("a transfer check only resumes the same player's displayed match without reserving") {
+    test("a leave button only cancels the same player's displayed match without reserving") {
         TttRoundFixture().use { fixture ->
             val player = fixture.players.first()
             val id = player.uniqueId
@@ -21,17 +21,17 @@ class FishingAdmissionMockBukkitTest : FunSpec({
                 1_000, Long.MAX_VALUE, matchId, "parkour")
             fixture.service.start()
             every { fixture.network.queueEntry(id) } returns CompletableFuture.completedFuture(null)
-            fixture.service.retryRoute(player, matchId).join()
+            fixture.service.leaveRoute(player, matchId).join()
             every { fixture.network.queueEntry(id) } returns CompletableFuture.completedFuture(route.copy(matchId = UUID.randomUUID().toString()))
-            fixture.service.retryRoute(player, matchId).join()
+            fixture.service.leaveRoute(player, matchId).join()
             every { fixture.network.queueEntry(id) } returns CompletableFuture.completedFuture(route)
             fixture.service.independentInventoryOwner = { true }
-            fixture.service.retryRoute(player, matchId).join()
-            verify(exactly = 0) { fixture.network.resumeExistingRoute(any(), any(), any()) }
+            fixture.service.leaveRoute(player, matchId).join()
+            verify(exactly = 0) { fixture.network.leaveRoute(any(), any()) }
             fixture.service.independentInventoryOwner = { false }
-            every { fixture.network.resumeExistingRoute(player, route, true) } returns ReservationStartResult.RECOVERY_PENDING
-            fixture.service.retryRoute(player, matchId).join()
-            verify(exactly = 1) { fixture.network.resumeExistingRoute(player, route, true) }
+            every { fixture.network.leaveRoute(player, route) } returns CompletableFuture.completedFuture(Unit)
+            fixture.service.leaveRoute(player, matchId).join()
+            verify(exactly = 1) { fixture.network.leaveRoute(player, route) }
             verify(exactly = 0) { fixture.network.join(any(), any()) }
             verify(exactly = 0) { fixture.network.reserveNow(any(), any(), any()) }
             player.inventory.contents.toList() shouldBe initial

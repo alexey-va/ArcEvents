@@ -61,7 +61,21 @@ import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.MatchPhase
 import java.util.UUID
 
+/** Only replay travel that was explicitly requested by this player, with the original home name. */
+internal fun eventTravelCommand(input: String): String? {
+    val command = input.removePrefix("/").trim()
+    return when (command.substringBefore(' ').lowercase()) {
+        "spawn", "arc:spawn" -> "spawn".takeIf { ' ' !in command }
+        "home", "huskhomes:home" -> command
+        else -> null
+    }
+}
+
 interface ArcEventsGameplayBoundary {
+    fun pendingExit(playerId: UUID): Boolean = false
+    fun leave(player: Player) = Unit
+    fun leaveForTravel(player: Player, travel: () -> Boolean) = Unit
+    fun cancelPendingTransfer(player: Player) = Unit
     fun handleJoin(player: Player)
     fun handleQuit(player: Player)
     fun handleChangedWorld(player: Player) = Unit
@@ -630,10 +644,40 @@ class ArcEventsListener(
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBreachTeleport(event: PlayerTeleportEvent) = onBreachMove(event)
 
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    fun onTravel(event: PlayerCommandPreprocessEvent) {
+        val player = event.player
+        val command = eventTravelCommand(event.message)
+        if (command == null) {
+            val label = event.message.removePrefix("/").substringBefore(' ')
+            if (isArcEventsCommandLabel(label) && event.message.substringAfter(' ', "").trim().equals("leave", true) &&
+                service.pendingExit(player.uniqueId)) {
+                // Capture only the exit intent. Inventory protection remains in force until the commit finishes.
+                event.isCancelled = true
+                service.leave(player)
+            }
+            return
+        }
+        if (!service.isParticipant(player.uniqueId) && !service.pendingExit(player.uniqueId)) {
+            service.cancelPendingTransfer(player)
+            return
+        }
+        event.isCancelled = true
+        service.leaveForTravel(player) { player.performCommand(command) }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onTeleport(event: PlayerTeleportEvent) {
         clearWeaponState(event.player.uniqueId)
         if (service.isInternalTeleport(event.player.uniqueId, event.to)) return
+        if (service.isParticipant(event.player.uniqueId) && !service.withinArena(event.to) &&
+            !service.withinProtectedArena(event.to) && event.cause in setOf(PlayerTeleportEvent.TeleportCause.COMMAND, PlayerTeleportEvent.TeleportCause.PLUGIN)) {
+            event.isCancelled = true
+            val destination = event.to.clone()
+            val cause = event.cause
+            service.leaveForTravel(event.player) { event.player.teleport(destination, cause) }
+            return
+        }
         if (service.isBuilderZombiesParticipant(event.player.uniqueId) && !service.withinArena(event.to)) {
             event.isCancelled = true
             return

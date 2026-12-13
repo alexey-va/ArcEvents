@@ -152,6 +152,59 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
         }
     }
 
+    test("a missing route ends only its own unplayable reservation and restores the admitted player") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.startReservation()
+                val batch = requireNotNull(f.service.currentReservation())
+                val player = f.players.first()
+                f.arrive(player) shouldBe true
+                f.service.reservationLost(batch.entries.last().copy(matchId = UUID.randomUUID().toString()))
+                f.service.reservationLost(batch.entries.last().copy(playerId = UUID.randomUUID().toString()))
+                f.service.reservationLost(batch.entries.first())
+                f.service.currentReservation() shouldBe batch
+                f.escrow.pendingCount() shouldBe 1
+
+                f.service.reconcileReservation(batch, batch.entries.dropLast(1))
+                f.service.matchState().first shouldBe null
+                f.arenaPool.active() shouldBe null
+                f.escrow.pendingCount() shouldBe 0
+                player.inventory.itemInMainHand.type shouldBe Material.DIAMOND
+                verify(exactly = 1) { f.network.returnRecoveredPlayer(player, PlayerRecovery(batch.matchId, "spawn")) }
+
+                f.startReservation()
+                val fresh = f.reservationMatchId()
+                f.service.reconcileReservation(batch, emptyList())
+                f.service.reservationLost(batch.entries.last())
+                f.service.matchState().first shouldBe fresh
+            }
+        }
+    }
+
+    test("TTT retries blocked restoration after a quit during preparation and keeps the offline journal") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.startPreparingRound().join() shouldBe DebugMutationResult.APPLIED
+                val id = requireNotNull(f.service.currentMatch()).matchId
+                val player = f.players.first() as org.mockbukkit.mockbukkit.entity.PlayerMock
+                f.rejectRecovery = true
+                player.disconnect() shouldBe true
+                f.service.phase() shouldBe MatchPhase.RESTORING
+                f.escrow.pendingCount(id) shouldBe 4
+                f.rejectRecovery = false
+                f.paper.performTicks(21)
+                f.service.matchState().first shouldBe null
+                f.arenaPool.active() shouldBe null
+                f.escrow.pendingPlayers(id) shouldBe setOf(player.uniqueId)
+                f.players[1].inventory.itemInMainHand.type shouldBe Material.EMERALD
+                player.reconnect() shouldBe true
+                f.paper.performTicks(2)
+                player.inventory.itemInMainHand.type shouldBe Material.DIAMOND
+                f.escrow.pendingCount() shouldBe 0
+            }
+        }
+    }
+
     test("departing reserved arrival restores escrow and prepares durable return") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { fixture ->
@@ -189,7 +242,8 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
 
                 mockPlayer.reconnect() shouldBe true
                 fixture.paper.performTicks(2)
-                fixture.service.stopByAdmin() shouldBe AdminStopResult.RESERVATION
+                fixture.service.matchState().first shouldBe null
+                fixture.arenaPool.active() shouldBe null
                 fixture.startReservation()
                 val freshMatchId = fixture.reservationMatchId()
                 fixture.arrive(player) shouldBe true
@@ -254,6 +308,8 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
                 player.inventory.itemInMainHand.type shouldBe Material.DIAMOND
                 fixture.service.isParticipant(player.uniqueId) shouldBe false
                 fixture.service.handlesMatchChat(player.uniqueId) shouldBe false
+                fixture.service.currentReservation() shouldBe null
+                fixture.arenaPool.active() shouldBe null
             }
         }
     }
@@ -564,6 +620,7 @@ internal class TttRoundFixture(
     private val scopePreviewItemId: (ItemStack) -> String? = { null },
     private val shots: FirearmShots? = null,
     spawnXs: List<Double> = listOf(0.5),
+    private val escrowWork: EventWork? = null,
 ) : AutoCloseable {
     var rejectRecovery = false
     var clientProtocolVersion = MIN_DIALOG_PROTOCOL
@@ -646,7 +703,7 @@ internal class TttRoundFixture(
         }
     }
 
-    private fun openEscrow() = PlayerStateEscrow(RecoveryBatchStore(dataRoot, mode = settings.playerStateMode))
+    private fun openEscrow() = PlayerStateEscrow(RecoveryBatchStore(dataRoot, mode = settings.playerStateMode), work = escrowWork)
 
     /** Discard the old process's match and callbacks, leaving its committed journal and native players in place. */
     fun restartAfterCrash() {
@@ -764,7 +821,7 @@ internal class TttRoundFixture(
         paper.performTicks(20)
     }
 
-    fun startReservation() {
+    fun startReservation(mode: EventMode = EventMode.TTT) {
         if (!started) {
             started = true
             service.start()
@@ -777,13 +834,14 @@ internal class TttRoundFixture(
                 playerId = player.uniqueId.toString(),
                 playerName = player.name,
                 originServer = if (index == 0) "spawn" else "survival",
+                mode = mode.id,
                 state = QueueState.ARRIVED,
                 joinedAtMs = nowMs - 1_000,
                 expiresAtMs = Long.MAX_VALUE,
                 matchId = matchId.toString(),
                 destinationServer = "parkour",
             )
-        })
+        }, mode = mode)
         service.onReservation(requireNotNull(reservationBatch)) shouldBe true
     }
 

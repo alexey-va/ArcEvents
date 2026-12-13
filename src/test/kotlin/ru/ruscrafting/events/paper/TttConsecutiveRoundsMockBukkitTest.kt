@@ -124,6 +124,34 @@ class TttConsecutiveRoundsMockBukkitTest : FunSpec({
         }
     }
 
+    test("a failed refill keeps the public warmup until the last human disconnects") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val session = f.startPublicTtt()
+                f.finishPublicTttRound()
+                f.service.leave(f.players.first())
+                f.paper.performTicks(80)
+                val refill = UUID.randomUUID()
+                val entry = QueueEntry(UUID.randomUUID().toString(), "Absent", "spawn", state = QueueState.RESERVED,
+                    joinedAtMs = 1_787_730_000_000L, expiresAtMs = 1_787_730_045_000L, matchId = refill.toString(), destinationServer = "parkour")
+                val batch = ReservationBatch(refill, listOf(entry), continuingSessionId = session)
+                f.service.onReservation(batch) shouldBe true
+                f.service.reconcileReservation(batch, emptyList())
+                f.service.currentReservation() shouldBe null
+                f.service.tttRefill()?.seats shouldBe 1..1
+                f.service.matchState() shouldBe (session to MatchPhase.INTERMISSION)
+                f.arenaPool.inUse("test") shouldBe true
+                f.escrow.pendingCount(session) shouldBe 3
+
+                f.players.drop(1).forEach { (it as org.mockbukkit.mockbukkit.entity.PlayerMock).disconnect() shouldBe true }
+                f.paper.performTicks(21)
+                f.service.matchState().first shouldBe null
+                f.arenaPool.active() shouldBe null
+                f.escrow.pendingPlayers(session).contains(f.players[1].uniqueId) shouldBe true
+            }
+        }
+    }
+
     test("quit during warmup retains the origin snapshot until the same player reconnects") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->

@@ -65,16 +65,28 @@ internal class ApocalypseNetwork(
             val pending = old?.let { raw -> ticket(raw)?.takeIf { it.receipt(raw).isFresh(clock()) } }
             require(pending == null || pending.playerId == id && pending.origin == ticket.origin && pending.host == ticket.host &&
                 sameDestination(pending.destination, ticket.destination)) { "arrival already pending" }
-            issued.issue(old)
+            // A cancelled queue check must not replace a newer request from this connection.
+            work.onMain(currentConnection).thenCompose { current ->
+                if (!current) CompletableFuture.completedFuture(false)
+                else issued.issue(old).thenApply { saved -> check(saved) { "arrival changed" }; true }
+            }
         }.thenCompose { saved ->
-            check(saved) { "arrival changed" }
-            issued.send {
+            if (!saved) CompletableFuture.completedFuture(null)
+            else issued.send {
                 work.onMain {
                     currentConnection() && issued.isFresh(clock()) &&
                         transfer.connect(player, issued.destination) == BackendTransferResult.SENT
                 }
             }.thenApply { sent -> encoded.takeIf { sent } }
         }
+    }
+
+    /** A late cancellation can only retire this relay's exact, still unclaimed attempt. */
+    fun cancelEntry(playerId: UUID, issued: String): CompletableFuture<Boolean> {
+        val route = ticket(issued)
+        if (route == null || route.playerId != playerId.toString() || route.origin != settings().serverId ||
+            route.host != settings().hostServer) return CompletableFuture.completedFuture(false)
+        return redis.compareAndSetMapEntry(key, route.playerId, issued, null)
     }
 
     fun retryEntry(player: Player, issued: String, currentConnection: () -> Boolean): CompletableFuture<Boolean> {
@@ -149,6 +161,13 @@ internal class ApocalypseNetwork(
     fun clearAcknowledgedReturn(playerId: UUID, origin: String, nonce: String): CompletableFuture<Boolean> =
         redis.compareAndSetMapEntry(returns, playerId.toString(), gson.toJson(ReturnTicket(origin, settings().serverId, nonce, true)), null)
 
+    fun cancelReturn(playerId: UUID, origin: String, nonce: String): CompletableFuture<Boolean> {
+        val issued = gson.toJson(ReturnTicket(origin, settings().serverId, nonce))
+        return redis.compareAndSetMapEntry(returns, playerId.toString(), issued, null).thenCompose { removed ->
+            if (removed) CompletableFuture.completedFuture(true) else clearAcknowledgedReturn(playerId, origin, nonce)
+        }
+    }
+
     /** Only the recorded origin, observing the player on its current connection, can acknowledge this nonce. */
     fun acknowledgeReturn(playerId: UUID, currentConnection: () -> Boolean): CompletableFuture<Boolean> {
         val id = playerId.toString()
@@ -195,8 +214,8 @@ internal class ApocalypseNetwork(
     private fun sameDestination(first: ApocalypseDestination?, second: ApocalypseDestination?): Boolean =
         if (first == null || second == null) first == second else first.ownerName.equals(second.ownerName, ignoreCase = true)
 
-    private companion object {
-        const val CAMPAIGN_NONCE = "campaign:"
+    companion object {
+        private const val CAMPAIGN_NONCE = "campaign:"
         const val TICKET_LIFETIME_MS = 30_000L
     }
 }

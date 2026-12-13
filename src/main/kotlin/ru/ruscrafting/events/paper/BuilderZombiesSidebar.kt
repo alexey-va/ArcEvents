@@ -26,7 +26,8 @@ class BuilderZombiesSidebar(
             }
             addAll(locale.lore("$GUIDE.$action", player))
         }
-        sidebar.show(player, ArcSidebarFrame(locale.render("$GUIDE.title", player), rows.take(ArcSidebarFrame.MAX_ROWS)))
+        // ARC and ArcEvents load Kotlin separately. Use the public three-argument constructor.
+        sidebar.show(player, ArcSidebarFrame(locale.render("$GUIDE.title", player), rows.take(ArcSidebarFrame.MAX_ROWS), emptySet()))
     }
 
     fun hide(playerId: UUID) = sidebar.hide(playerId)

@@ -2,6 +2,7 @@ package ru.ruscrafting.events.paper.apocalypse
 
 import com.destroystokyo.paper.event.player.PlayerSetSpawnEvent
 import com.google.gson.Gson
+import net.kyori.adventure.text.event.ClickEvent
 import org.bukkit.*
 import org.bukkit.attribute.Attribute
 import org.bukkit.attribute.AttributeModifier
@@ -51,6 +52,7 @@ import ru.ruscrafting.events.paper.ARENA_TEMPLATE_MARKER
 import ru.ruscrafting.events.paper.TttFirearms
 import ru.ruscrafting.events.paper.canManageEventMenus
 import ru.ruscrafting.events.paper.isArcEventsCommandLabel
+import ru.ruscrafting.events.paper.eventTravelCommand
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -109,7 +111,7 @@ class ApocalypseRuntime internal constructor(
     private val onCampaignAdmitted: (Player, UUID) -> Unit = { _, _ -> },
     private val campaignsReady: () -> Boolean = { false },
     private val openCampaign: (Player) -> Unit = {},
-    private val mayReopenCampaign: (Player, UUID) -> Boolean = { player, owner -> player.uniqueId == owner },
+    private val onInventoryReleased: (Player) -> Unit = {},
     private val parent: ApocalypseRuntime? = null,
     private val campaignOwner: UUID? = null,
 ) : Listener, AutoCloseable {
@@ -124,22 +126,26 @@ class ApocalypseRuntime internal constructor(
     private val moving: MutableSet<UUID> = parent?.moving ?: linkedSetOf()
     private val playerOperations: MutableSet<UUID> = parent?.playerOperations ?: linkedSetOf()
     private val recoveryOperations: MutableSet<UUID> = parent?.recoveryOperations ?: linkedSetOf()
-    private val returnOperations: MutableMap<UUID, Any> = parent?.returnOperations ?: mutableMapOf()
+    private class ReturnOperation(var nonce: String? = null, var cancelled: Boolean = false)
+    private val returnOperations: MutableMap<UUID, ReturnOperation> = parent?.returnOperations ?: mutableMapOf()
+    private val returnWindows = mutableMapOf<UUID, Any>()
     private val returnReceipts: MutableSet<UUID> = parent?.returnReceipts ?: linkedSetOf()
     private val playerSaves: MutableMap<UUID, CompletableFuture<Unit>> = parent?.playerSaves ?: mutableMapOf()
     private val joining: MutableSet<UUID> = parent?.joining ?: mutableSetOf()
     private val admissions: MutableMap<UUID, ApocalypseRuntime> = parent?.admissions ?: mutableMapOf()
+    private val cancelledAdmissions: MutableSet<UUID> = parent?.cancelledAdmissions ?: mutableSetOf()
+    private class PendingEntry(var ticket: String? = null, var cancelled: Boolean = false)
+    private val pendingEntries = mutableMapOf<UUID, PendingEntry>()
+    private val travelCommands: MutableMap<UUID, String> = parent?.travelCommands ?: mutableMapOf()
     private val campaigns = linkedMapOf<UUID, ApocalypseRuntime>()
     private val loaded = CompletableFuture<Unit>()
     private var idleTicks = 0
     private val active = linkedSetOf<UUID>()
-    private val guestReconnect = mutableMapOf<UUID, String>()
+    private val guestReconnect = mutableSetOf<UUID>()
     private val unacknowledgedJoins = mutableSetOf<UUID>()
     private val compasses = mutableMapOf<UUID, ApocalypseCompass>()
     private val guideRequests = mutableSetOf<UUID>()
     private val pendingGuideOpen = mutableSetOf<UUID>()
-    private val waitingForWorld = mutableSetOf<UUID>()
-    private val waitingForCampaign = linkedSetOf<UUID>()
     private val guideSnapshots = mutableMapOf<UUID, ApocalypseGuideSnapshot>()
     private val trackedGuides = mutableMapOf<UUID, GuideTarget>()
     private val automaticGuides = mutableSetOf<UUID>()
@@ -256,11 +262,18 @@ class ApocalypseRuntime internal constructor(
     private fun atCapacity(): Boolean = active.size + campaigns.values.sumOf { it.active.size } +
         admissions.keys.count { !isPlaying(it) } >= options.maximumPlayers
 
-    private fun leaveRoster(id: UUID, reconnectSession: String? = null) {
-        active.remove(id)
-        if (active.isEmpty()) guestReconnect.clear()
-        else if (reconnectSession != null) guestReconnect[id] = reconnectSession
-        else guestReconnect.remove(id)
+    /** A disconnected guest may explicitly rejoin the same visit until its last survivor leaves. */
+    internal fun interruptedCampaign(id: UUID): UUID? {
+        val owner = players[id]?.campaignOwner?.let(UUID::fromString) ?: return null
+        return owner.takeIf { campaigns[it]?.guestReconnect?.contains(id) == true }
+    }
+
+    private fun leaveRoster(id: UUID, interrupted: Boolean = false) {
+        if (!active.remove(id)) return
+        if (active.isEmpty()) {
+            guestReconnect.clear()
+            if (journal != null) checkpoint()
+        } else if (interrupted && campaignOwner != null && id != campaignOwner) guestReconnect += id
     }
 
     private fun realm(owner: UUID?): ApocalypseRuntime? {
@@ -272,7 +285,7 @@ class ApocalypseRuntime internal constructor(
         }
         val child = ApocalypseRuntime(plugin, config, locale, firearms, work, redis, transfer, occupied, queued,
             returnToOrigin, sourceLayout, packetDisplays, chunkTickets, internalTeleport, dialogRuntime, openAdmin,
-            resolveCampaign, admitCampaign, onCampaignAdmitted, campaignsReady, openCampaign, mayReopenCampaign, this, owner)
+            resolveCampaign, admitCampaign, onCampaignAdmitted, campaignsReady, openCampaign, onInventoryReleased, this, owner)
         child.opened = true
         campaigns[owner] = child
         plugin.server.pluginManager.registerEvents(child, plugin)
@@ -307,9 +320,12 @@ class ApocalypseRuntime internal constructor(
         return true
     }
     fun allowsRecoveryCommand(player: Player, command: String): Boolean {
-        if (!isBusy(player.uniqueId) || player.uniqueId in joining || player.uniqueId in playerOperations || player.uniqueId in recoveryOperations) return false
+        if (!isBusy(player.uniqueId)) return false
         val parts = command.removePrefix("/").trim().lowercase().split(Regex("\\s+"))
         if (!isArcEventsCommandLabel(parts.firstOrNull())) return false
+        if (player.uniqueId in pendingEntries || player.uniqueId in admissions || player.uniqueId in joining)
+            return parts.drop(1) in listOf(listOf("leave"), listOf("apocalypse", "leave"))
+        if (player.uniqueId in joining || player.uniqueId in playerOperations || player.uniqueId in recoveryOperations) return false
         return parts.drop(1) == listOf("leave") || parts.drop(1) in listOf(listOf("apocalypse", "leave"), listOf("apocalypse", "recover"))
     }
 
@@ -338,14 +354,6 @@ class ApocalypseRuntime internal constructor(
         tasks.runTimer(1, 100) {
             if (host) {
                 network.advertise(ready, campaignsReady()).exceptionally { failure -> log("heartbeat", failure); null }
-                waitingForCampaign.take(8).forEach { id ->
-                    waitingForCampaign.remove(id)
-                    val player = plugin.server.getPlayer(id) ?: return@forEach
-                    players[id]?.takeIf { ownsNativeInventory(player, it) }?.let { resumeRecorded(player, it) }
-                }
-                plugin.server.onlinePlayers.forEach { player ->
-                    players[player.uniqueId]?.takeIf { it.returnPending }?.let { attemptReturn(player, it) }
-                }
                 // A successful proxy transfer normally leaves the host before the origin acknowledges it.
                 returnReceipts.take(16).forEach { id ->
                     returnReceipts.remove(id)
@@ -427,6 +435,17 @@ class ApocalypseRuntime internal constructor(
     fun command(player: Player, arguments: List<String>): Boolean {
         if (parent == null) currentCampaignRuntime(player.uniqueId).takeIf { it !== this }?.let { return it.command(player, arguments) }
         val action = arguments.firstOrNull()?.lowercase()
+        if (action == "leave" || action == "apocalypse" && arguments.getOrNull(1).equals("leave", true)) {
+            val id = player.uniqueId
+            if (id in joining || id in admissions && !isPlaying(id)) {
+                cancelledAdmissions += id
+                // An ordinary login may also be leaving an unrelated arcade queue.
+                if (!isBusy(id) && action == "leave") return false
+                message(player, "entry-cancelled")
+                return true
+            }
+            if (cancelEntry(id)) { message(player, "entry-cancelled"); return true }
+        }
         if (action != "apocalypse" && !isPlaying(player.uniqueId) && !isBusy(player.uniqueId)) return false
         if (player.uniqueId in joining) { message(player, "pending"); return true }
         if (isBusy(player.uniqueId)) {
@@ -579,6 +598,7 @@ class ApocalypseRuntime internal constructor(
         } }.whenComplete { _, failure -> work.onMain {
             if (!currentPlayer(player)) return@onMain
             playerOperations -= id
+            if (failure == null && id in travelCommands) leave(player)
             if (failure != null) {
                 log("workbench-craft player=$id recipe=$recipeId", failure)
                 if (plugin.server.getPlayer(id) === player && player.isOnline) message(player, "restore-pending")
@@ -867,14 +887,16 @@ class ApocalypseRuntime internal constructor(
     internal fun enterDestination(player: Player, destination: ApocalypseDestination?, originServer: String = config().serverId,
         queueChecked: Boolean = false) {
         if (parent != null) return parent.enterDestination(player, destination, originServer, queueChecked)
-        if (player.uniqueId in joining || isBusy(player.uniqueId)) { message(player, "pending"); return }
+        if (player.uniqueId in joining || isBusy(player.uniqueId) || player.uniqueId in pendingEntries) { message(player, "pending"); return }
         if (isPlaying(player.uniqueId)) { currentCampaignRuntime(player.uniqueId).openGuide(player); return }
         if (!ready) { message(player, "unavailable"); rejectArrival(player, originServer); return }
         if (!queueChecked) {
             if (!busy.add(player.uniqueId)) { message(player, "pending"); return }
+            val attempt = PendingEntry()
+            pendingEntries[player.uniqueId] = attempt
             playerOperations += player.uniqueId
             queued(player.uniqueId).whenComplete { queueState, failure -> work.onMain {
-                if (!currentPlayer(player)) return@onMain
+                if (!currentPlayer(player) || !pendingEntries.remove(player.uniqueId, attempt)) return@onMain
                 playerOperations -= player.uniqueId
                 busy -= player.uniqueId
                 if (failure != null) log("queue-check", failure)
@@ -885,7 +907,13 @@ class ApocalypseRuntime internal constructor(
                     else -> null
                 }
                 if (reason == null) enterDestination(player, destination, originServer, queueChecked = true)
-                else { message(player, reason); rejectArrival(player, originServer) }
+                else {
+                    message(player, reason)
+                    if (reason == "route-pending") player.sendMessage(
+                        locale.render("menu.event.check-route-name", player).clickEvent(ClickEvent.runCommand("/arcevents leave"))
+                    )
+                    rejectArrival(player, originServer)
+                }
             } }
             return
         }
@@ -898,12 +926,25 @@ class ApocalypseRuntime internal constructor(
         }
         if (denied != null) { message(player, denied); rejectArrival(player, originServer); return }
         if (!host) {
-            busy += player.uniqueId
-            network.enter(player, destination) { currentPlayer(player) }.whenComplete { ticket, failure -> work.onMain {
-                if (!currentPlayer(player)) return@onMain
-                busy -= player.uniqueId
-                if (failure != null) log("transfer", failure)
-                if (failure != null || ticket == null) message(player, "unavailable")
+            val id = player.uniqueId
+            val attempt = PendingEntry()
+            pendingEntries[id] = attempt
+            busy += id
+            network.enter(player, destination) { currentPlayer(player) && pendingEntries[id] === attempt }.whenComplete { ticket, failure -> work.onMain {
+                if (ticket != null) {
+                    attempt.ticket = ticket
+                    if (attempt.cancelled) retireEntry(id, ticket)
+                    // A relay quit is also a normal proxy handoff. Give the receiver the full
+                    // ticket lifetime, then retire only this nonce even if the player is offline.
+                    else tasks.runLater(ApocalypseNetwork.TICKET_LIFETIME_MS / 50 + 1) {
+                        pendingEntries.remove(id, attempt)
+                        if (!attempt.cancelled) retireEntry(id, ticket)
+                    }
+                }
+                if (failure != null) log("transfer player=$id", failure)
+                if (!currentPlayer(player) || pendingEntries[id] !== attempt) return@onMain
+                busy -= id
+                if (failure != null || ticket == null) { pendingEntries.remove(id); message(player, "unavailable") }
                 else { message(player, "pending"); retryEntry(player, ticket) }
             } }
             return
@@ -939,7 +980,8 @@ class ApocalypseRuntime internal constructor(
 
     private fun enterLocal(player: Player, originServer: String, previous: ApocalypsePlayerRecord?) {
         val id = player.uniqueId
-        fun allowed() = campaignOwner == null || campaignsReady() && admitCampaign(player, campaignOwner)
+        fun allowed() = id !in cancelledAdmissions && id !in travelCommands &&
+            (campaignOwner == null || campaignsReady() && admitCampaign(player, campaignOwner))
         val selectedExpedition = if (previous?.campaignOwner == campaignOwner?.toString())
             CompletableFuture.completedFuture(previous?.expedition)
         else work.compute {
@@ -992,6 +1034,7 @@ class ApocalypseRuntime internal constructor(
                         players[player.uniqueId] = record
                         active += player.uniqueId
                         busy -= player.uniqueId
+                        (parent ?: this).campaigns.values.forEach { it.guestReconnect.remove(id) }
                         campaignOwner?.let { onCampaignAdmitted(player, it) }
                         announceArrival(player)
                     } finally { moving -= player.uniqueId }
@@ -1001,25 +1044,55 @@ class ApocalypseRuntime internal constructor(
             if (!currentPlayer(player)) return@onMain
             playerOperations -= id
             admissions.remove(id, this)
+            val cancelled = cancelledAdmissions.remove(id) || id in travelCommands
+            if (failure == null && id in travelCommands) leave(player)
             if (failure != null) {
-                if (allowed()) log("entry player=$id world=${options.world} originWrite=$savingOrigin", failure)
+                if (!cancelled && allowed()) log("entry player=$id world=${options.world} originWrite=$savingOrigin", failure)
                 if (!savingOrigin) {
                     busy -= player.uniqueId
-                    message(player, if (allowed()) "unavailable" else "campaign-control.denied")
-                    rejectArrival(player, originServer)
+                    if (!cancelled) message(player, if (allowed()) "unavailable" else "campaign-control.denied")
+                    if (!performTravel(player)) rejectArrival(player, originServer)
                 } else if (player.uniqueId in busy) {
-                    message(player, "restore-pending")
+                    if (!cancelled) message(player, "restore-pending")
                     retryRecovery(player, originServer)
                 }
             }
         } }
     }
 
+    private fun retireEntry(id: UUID, ticket: String) {
+        network.cancelEntry(id, ticket).whenComplete { removed, failure ->
+            if (failure != null) log("entry-cleanup player=$id", failure)
+            else if (removed) plugin.logger.info("ArcEvents Apocalypse retired unused arrival player=$id")
+        }
+    }
+
+    private fun cancelEntry(id: UUID): Boolean {
+        val attempt = pendingEntries.remove(id) ?: return false
+        attempt.cancelled = true
+        playerOperations -= id
+        busy -= id
+        attempt.ticket?.let { retireEntry(id, it) }
+        return true
+    }
+
+    private fun performTravel(player: Player): Boolean {
+        val command = travelCommands.remove(player.uniqueId) ?: return false
+        val dispatched = runCatching { player.performCommand(command) }.getOrElse { failure ->
+            plugin.logger.log(Level.WARNING, "ArcEvents travel after expedition player=${player.uniqueId}", failure)
+            false
+        }
+        if (!dispatched) message(player, "admin-teleport-failed")
+        return true
+    }
+
     private fun retryEntry(player: Player, ticket: String) {
+        fun current() = currentPlayer(player) && pendingEntries[player.uniqueId]?.ticket == ticket
         tasks.runLater(100) {
-            if (opened && currentPlayer(player)) network.retryEntry(player, ticket) { currentPlayer(player) }
+            if (current()) network.retryEntry(player, ticket, ::current)
                 .whenComplete { pending, failure -> work.onMain {
-                    if (!opened || !currentPlayer(player)) return@onMain
+                    if (!current()) return@onMain
+                    if (pending == false) pendingEntries.remove(player.uniqueId)
                     if (failure != null) { log("transfer-retry player=${player.uniqueId}", failure); message(player, "unavailable") }
                     else if (pending == true) retryEntry(player, ticket)
                 } }
@@ -1029,6 +1102,7 @@ class ApocalypseRuntime internal constructor(
     fun leave(player: Player) = leave(player, null)
 
     private fun leave(player: Player, requestedTeleport: (() -> Boolean)?) {
+        if (cancelEntry(player.uniqueId)) return
         if (parent == null) currentCampaignRuntime(player.uniqueId).takeIf { it !== this }?.let { return it.leave(player, requestedTeleport) }
         val record = players[player.uniqueId] ?: return
         if (record.phase == ApocalypsePlayerPhase.PARKED) {
@@ -1037,7 +1111,7 @@ class ApocalypseRuntime internal constructor(
         }
         if (!isPlaying(player.uniqueId) || record.phase != ApocalypsePlayerPhase.ACTIVE || record.origin == null) return
         if (player.isDead || isBusy(player.uniqueId)) { message(player, "pending"); return }
-        val exiting = try { record.copy(phase = ApocalypsePlayerPhase.RETURNING, expedition = captureExpedition(player)) }
+        val exiting = try { returning(player, record) }
         catch (failure: Throwable) { log("leave-capture player=${player.uniqueId}", failure); message(player, "unavailable"); return }
         if (!busy.add(player.uniqueId)) return
         workbenchMenu.forget(player)
@@ -1052,9 +1126,7 @@ class ApocalypseRuntime internal constructor(
     private fun retryRecovery(player: Player, rejectedOrigin: String? = null) {
         if (!host) { message(player, "restore-pending"); return }
         if (!recoveryOperations.add(player.uniqueId)) return
-        (parent ?: this).waitingForCampaign -= player.uniqueId
-        admissions.remove(player.uniqueId)?.waitingForWorld?.remove(player.uniqueId)
-        waitingForWorld -= player.uniqueId
+        admissions.remove(player.uniqueId)
         val pending = playerSaves[player.uniqueId]
         (pending ?: CompletableFuture.completedFuture(Unit)).handle { _, _ -> Unit }
             .thenCompose { work.compute { storage!!.load(player.uniqueId) } }.whenComplete { record, failure -> work.onMain {
@@ -1067,28 +1139,36 @@ class ApocalypseRuntime internal constructor(
                 when (joinRecovery(player, record)) {
                     ApocalypseJoinRecovery.NONE -> {
                         busy -= player.uniqueId
+                        if (performTravel(player)) return@onMain
                         if (record?.returnPending == true) attemptReturn(player, record)
                         else if (rejectedOrigin != null) rejectArrival(player, rejectedOrigin)
                     }
                     ApocalypseJoinRecovery.QUARANTINE -> message(player, "restore-pending")
                     ApocalypseJoinRecovery.ORIGIN -> recoverOrigin(player, requireNotNull(record))
-                    ApocalypseJoinRecovery.RESUME -> {
-                        // The native expedition still exists after an unacknowledged leave write: capture it again.
-                        val exiting = try { requireNotNull(record).copy(phase = ApocalypsePlayerPhase.RETURNING, expedition = captureExpedition(player)) }
-                        catch (problem: Throwable) { log("recovery-capture player=${player.uniqueId}", problem); message(player, "restore-pending"); return@onMain }
-                        playerOperations += player.uniqueId
-                        savePlayer(exiting).thenCompose { work.onMain { recoverOrigin(player, exiting) } }.whenComplete { _, problem -> work.onMain {
-                            if (!currentPlayer(player)) return@onMain
-                            playerOperations -= player.uniqueId
-                            if (problem != null) { log("recovery-save", problem); message(player, "restore-pending") }
-                        } }
-                    }
+                    ApocalypseJoinRecovery.SAVE_EXPEDITION -> saveAndRecover(player, requireNotNull(record))
                 }
             }
         } }
     }
 
-    private fun recoverOrigin(player: Player, record: ApocalypsePlayerRecord, requestedTeleport: (() -> Boolean)? = null) {
+    private fun returning(player: Player, record: ApocalypsePlayerRecord) =
+        record.copy(phase = ApocalypsePlayerPhase.RETURNING, expedition = captureExpedition(player))
+
+    private fun saveAndRecover(player: Player, record: ApocalypsePlayerRecord, afterJoin: (() -> Unit)? = null) {
+        if (player.isDead) return // onRespawn retries once native capture is safe.
+        val exiting = try { returning(player, record) }
+        catch (failure: Throwable) { log("recovery-capture player=${player.uniqueId}", failure); message(player, "restore-pending"); return }
+        playerOperations += player.uniqueId
+        savePlayer(exiting).whenComplete { _, failure -> work.onMain {
+            if (!currentPlayer(player)) return@onMain
+            playerOperations -= player.uniqueId
+            if (failure != null) { log("recovery-save player=${player.uniqueId}", failure); message(player, "restore-pending") }
+            else recoverOrigin(player, exiting, afterJoin = afterJoin)
+        } }
+    }
+
+    private fun recoverOrigin(player: Player, record: ApocalypsePlayerRecord, requestedTeleport: (() -> Boolean)? = null,
+        afterJoin: (() -> Unit)? = null) {
         if (!currentPlayer(player)) return
         if (!recoveryOperations.add(player.uniqueId)) return
         if (!player.isOnline || player.isDead) {
@@ -1113,25 +1193,36 @@ class ApocalypseRuntime internal constructor(
             // Retain the root envelope after return: native saveData has no disk acknowledgement.
             // A stale native expedition marker on a later login can replay this exact origin.
             val parked = record.copy(phase = ApocalypsePlayerPhase.PARKED, returnTicket = null,
-                returnPending = requestedTeleport == null && config().network.returnToOrigin && record.originServer != config().serverId)
-            savePlayer(parked).thenCompose { work.onMain {
-                if (!currentPlayer(player)) return@onMain
-                busy -= player.uniqueId
-                recoveryOperations -= player.uniqueId
-                message(player, "returned")
-                if (requestedTeleport == null) attemptReturn(player, parked)
-                else {
-                    val moved = runCatching(requestedTeleport).getOrElse { failure ->
-                        plugin.logger.log(Level.WARNING, "ArcEvents admin teleport after expedition player=${player.uniqueId}", failure)
-                        false
+                returnPending = player.uniqueId !in travelCommands && afterJoin == null && requestedTeleport == null &&
+                    config().network.returnToOrigin && record.originServer != config().serverId)
+            fun acknowledge(saved: ApocalypsePlayerRecord) {
+                savePlayer(saved).thenCompose { work.onMain {
+                    if (!currentPlayer(player)) return@onMain
+                    // Travel may arrive while the normal return receipt is still on the worker.
+                    if (saved.returnPending && player.uniqueId in travelCommands) {
+                        acknowledge(saved.copy(returnPending = false))
+                        return@onMain
                     }
-                    if (!moved) message(player, "admin-teleport-failed")
-                }
-            } }.whenComplete { _, failure -> if (failure != null) work.onMain {
-                if (!currentPlayer(player)) return@onMain
-                recoveryOperations -= player.uniqueId
-                log("return-ack player=${player.uniqueId}", failure); message(player, "restore-pending")
-            } }
+                    busy -= player.uniqueId
+                    recoveryOperations -= player.uniqueId
+                    message(player, "returned")
+                    if (performTravel(player)) return@onMain
+                    if (afterJoin != null) afterJoin()
+                    else if (requestedTeleport == null) attemptReturn(player, saved)
+                    else {
+                        val moved = runCatching(requestedTeleport).getOrElse { failure ->
+                            plugin.logger.log(Level.WARNING, "ArcEvents teleport after expedition player=${player.uniqueId}", failure)
+                            false
+                        }
+                        if (!moved) message(player, "admin-teleport-failed")
+                    }
+                } }.whenComplete { _, failure -> if (failure != null) work.onMain {
+                    if (!currentPlayer(player)) return@onMain
+                    recoveryOperations -= player.uniqueId
+                    log("return-ack player=${player.uniqueId}", failure); message(player, "restore-pending")
+                } }
+            }
+            acknowledge(parked)
         } catch (failure: Throwable) {
             recoveryOperations -= player.uniqueId
             log("restore player=${player.uniqueId}", failure); message(player, "restore-pending")
@@ -1140,6 +1231,10 @@ class ApocalypseRuntime internal constructor(
 
     private fun reconcileJoin(player: Player) {
         if (!currentPlayer(player)) return
+        if (player.isDead && player.uniqueId in busy) {
+            joining -= player.uniqueId
+            return
+        }
         network.arrival(player.uniqueId) { currentPlayer(player) }.whenComplete { arrival, failure -> work.onMain {
             if (!currentPlayer(player)) return@onMain
             if (failure != null) log("arrival player=${player.uniqueId}", failure)
@@ -1160,15 +1255,28 @@ class ApocalypseRuntime internal constructor(
                     if (record == null) players.remove(player.uniqueId) else players[player.uniqueId] = record
                     if (pending.isDone) playerSaves.remove(player.uniqueId, pending)
                     joining -= player.uniqueId
-                    // Arrival was consumed before native resume or origin replay can return early.
+                    val requested = arrival.takeIf { !cancelledAdmissions.remove(player.uniqueId) && failure == null }
+                    // Finish any interrupted inventory swap before admitting a new activity. An
+                    // old expedition, even with a matching native marker, is never an entry request.
+                    val released = {
+                        if (requested != null) enterDestination(player, requested.destination, requested.origin)
+                        else onInventoryReleased(player)
+                    }
                     when (joinRecovery(player, record)) {
-                        ApocalypseJoinRecovery.RESUME -> resumeRecorded(player, requireNotNull(record))
-                        ApocalypseJoinRecovery.ORIGIN -> { busy += player.uniqueId; recoverOrigin(player, requireNotNull(record)) }
+                        ApocalypseJoinRecovery.SAVE_EXPEDITION -> {
+                            busy += player.uniqueId
+                            saveAndRecover(player, requireNotNull(record), released)
+                        }
+                        ApocalypseJoinRecovery.ORIGIN -> {
+                            busy += player.uniqueId
+                            recoverOrigin(player, requireNotNull(record), afterJoin = released)
+                        }
                         ApocalypseJoinRecovery.QUARANTINE -> { busy += player.uniqueId; message(player, "restore-pending") }
                         ApocalypseJoinRecovery.NONE -> {
-                            busy -= player.uniqueId
-                            if (failure == null && arrival != null) enterDestination(player, arrival.destination, arrival.origin)
-                            else if (record?.returnPending == true) attemptReturn(player, record)
+                            val blocked = busy.remove(player.uniqueId)
+                            if (record?.returnPending == true) {
+                                cancelReturn(player, record) { if (requested != null || blocked) released() }
+                            } else if (!performTravel(player) && (requested != null || blocked)) released()
                         }
                     }
                 } }
@@ -1239,73 +1347,6 @@ class ApocalypseRuntime internal constructor(
         updateNavigation(player, supplies)
     }
 
-    /** Only a recorded native session reaches this path. Starting a fresh visit always goes through the HOST ACL. */
-    private fun resumeRecorded(player: Player, record: ApocalypsePlayerRecord) {
-        val id = player.uniqueId
-        val owner = record.campaignOwner?.let(UUID::fromString)
-        busy += id
-        if (owner != null) {
-            if (!campaignsReady()) { waitingForCampaign += id; return }
-            if (!mayReopenCampaign(player, owner) && campaigns[owner]?.continuesVisit(id, record) != true) {
-                message(player, "campaign-control.denied")
-                retryRecovery(player)
-                return
-            }
-        }
-        if (id !in admissions && atCapacity()) { waitingForCampaign += id; return }
-        val selected = realm(owner)
-        if (selected == null) {
-            waitingForCampaign += id
-            return
-        }
-        admissions[id] = selected
-        if (selected.ready) selected.resumeNative(player, record)
-        else if (selected.openingWorld) selected.waitingForWorld += id
-        else retryRecovery(player)
-    }
-
-    private fun continuesVisit(id: UUID, record: ApocalypsePlayerRecord): Boolean =
-        active.isNotEmpty() && record.nativeSession != null && guestReconnect[id] == record.nativeSession
-
-    private fun resumeNative(player: Player, record: ApocalypsePlayerRecord) {
-        player.persistentDataContainer.remove(adminVisit)
-        constrainExpeditionFlight(player)
-        if (player.world == world) {
-            admissions.remove(player.uniqueId, this)
-            guestReconnect.remove(player.uniqueId)
-            busy -= player.uniqueId; active += player.uniqueId; announceArrival(player); return
-        }
-        busy += player.uniqueId
-        playerOperations += player.uniqueId
-        val target = requireNotNull(world)
-        work.onMain {
-            val saved = record.expedition?.let { PaperPlayerStateCodec().decode(it).location }
-            val at = if (saved != null && saved.worldName == target.name && saved.worldId == target.uid)
-                Location(target, saved.x, saved.y, saved.z, saved.yaw, saved.pitch) else location(layout.spawn)
-            target.getChunkAtAsync(at.blockX shr 4, at.blockZ shr 4, true).thenApply { at }
-        }.thenCompose { it }.thenCompose { at -> work.onMain {
-            check(opened && plugin.server.getPlayer(player.uniqueId) === player && player.isOnline && !player.isDead &&
-                players[player.uniqueId] == record && ownsNativeInventory(player, record))
-            if (campaignOwner != null && !mayReopenCampaign(player, campaignOwner) && !continuesVisit(player.uniqueId, record)) {
-                retryRecovery(player)
-                return@onMain
-            }
-            moving += player.uniqueId
-            try {
-                check(player.teleport(at))
-                player.fallDistance = 0f
-                player.saveData()
-                guestReconnect.remove(player.uniqueId)
-                active += player.uniqueId; busy -= player.uniqueId; announceArrival(player)
-            } finally { moving -= player.uniqueId }
-        } }.whenComplete { _, failure -> work.onMain {
-            if (!currentPlayer(player)) return@onMain
-            playerOperations -= player.uniqueId
-            admissions.remove(player.uniqueId, this)
-            if (failure != null) { log("native-resume", failure); message(player, "restore-pending") }
-        } }
-    }
-
     private fun constrainExpeditionFlight(player: Player) {
         if (!player.hasPermission("arcevents.admin") && player.gameMode == GameMode.SURVIVAL) {
             player.isFlying = false
@@ -1322,17 +1363,65 @@ class ApocalypseRuntime internal constructor(
         }
     }
 
-    private fun attemptReturn(player: Player, record: ApocalypsePlayerRecord) = (parent ?: this).reconcileReturn(player.uniqueId, record, player)
+    /** A leave request belongs to this connection. Retry once, then release a stranded player. */
+    private fun attemptReturn(player: Player, record: ApocalypsePlayerRecord) {
+        if (parent != null) return parent.attemptReturn(player, record)
+        val id = player.uniqueId
+        if (!record.returnPending || !currentPlayer(player) || players[id] != record) return
+        val window = Any()
+        if (returnWindows.putIfAbsent(id, window) != null) return
+        reconcileReturn(id, record, player)
+        tasks.runLater(100) {
+            if (returnWindows[id] === window && currentPlayer(player)) players[id]?.let { reconcileReturn(id, it, player) }
+        }
+        tasks.runLater(200) {
+            if (returnWindows.remove(id, window) && currentPlayer(player)) {
+                players[id]?.takeIf { it.returnPending }?.let {
+                    plugin.logger.warning("ArcEvents Apocalypse return timed out player=$id origin=${it.originServer}")
+                    cancelReturn(player, it)
+                }
+            }
+        }
+    }
+
+    private fun retireReturn(id: UUID, origin: String, nonce: String) {
+        network.cancelReturn(id, origin, nonce).whenComplete { _, failure ->
+            if (failure != null) log("return-cleanup player=$id", failure)
+        }
+    }
+
+    /** Fence any outstanding Redis handoff before a new travel command can take effect. */
+    private fun cancelReturn(player: Player, record: ApocalypsePlayerRecord, after: () -> Unit = {}) {
+        val id = player.uniqueId
+        returnWindows.remove(id)
+        val operation = returnOperations.remove(id)?.also { it.cancelled = true }
+        val nonce = operation?.nonce ?: record.returnTicket
+        busy += id
+        recoveryOperations += id
+        savePlayer(record.copy(returnPending = false, returnTicket = null)).whenComplete { _, failure -> work.onMain {
+            if (nonce != null) retireReturn(id, record.originServer, nonce)
+            if (failure != null) log("cancel-return player=$id", failure)
+            if (!currentPlayer(player)) return@onMain
+            recoveryOperations -= id
+            if (failure != null) { message(player, "restore-pending"); return@onMain }
+            busy -= id
+            if (!performTravel(player)) after()
+        } }
+    }
 
     private fun reconcileReturn(id: UUID, record: ApocalypsePlayerRecord, player: Player?) {
         fun idle(): Boolean = (if (player == null) plugin.server.getPlayer(id) == null else currentPlayer(player)) &&
             id !in joining && id !in busy && !isPlaying(id) && !occupied(id)
         if (!record.returnPending || players[id] != record || !idle() || player == null && record.returnTicket == null) return
-        val attempt = Any()
+        val attempt = ReturnOperation(record.returnTicket)
         if (returnOperations.putIfAbsent(id, attempt) != null) return
         val armed = if (record.returnTicket != null || !config().network.returnToOrigin) CompletableFuture.completedFuture(record)
         else network.prepareReturn(id, record.originServer).thenCompose { nonce -> work.onMain {
-            check(returnOperations[id] === attempt && players[id] == record && idle())
+            if (returnOperations[id] !== attempt || players[id] != record || !idle()) {
+                retireReturn(id, record.originServer, nonce)
+                throw java.util.concurrent.CancellationException("Return superseded")
+            }
+            attempt.nonce = nonce
             val next = record.copy(returnTicket = nonce)
             savePlayer(next).thenApply { next }
         }.thenCompose { it } }
@@ -1341,11 +1430,16 @@ class ApocalypseRuntime internal constructor(
             val pending = if (receipt == null || !config().network.returnToOrigin) CompletableFuture.completedFuture(false)
                 else network.returnPending(id, next.originServer, receipt)
             pending.thenCompose { awaiting -> work.onMain {
-                if (returnOperations[id] !== attempt || players[id] != next || !idle()) return@onMain CompletableFuture.completedFuture(Unit)
+                if (returnOperations[id] !== attempt || players[id] != next || !idle()) {
+                    // A concurrent receipt check may have re-armed a missing Redis value.
+                    if (attempt.cancelled && receipt != null) retireReturn(id, next.originServer, receipt)
+                    return@onMain CompletableFuture.completedFuture(Unit)
+                }
                 if (awaiting) {
                     if (player != null) returnToOrigin(player, next.originServer)
                     CompletableFuture.completedFuture(Unit)
                 } else savePlayer(next.copy(returnPending = false, returnTicket = null)).thenCompose {
+                    returnWindows.remove(id)
                     if (receipt == null) CompletableFuture.completedFuture(Unit)
                     else network.clearAcknowledgedReturn(id, next.originServer, receipt).thenApply { Unit }
                 }
@@ -1357,7 +1451,7 @@ class ApocalypseRuntime internal constructor(
 
     private fun acknowledgeReturn(player: Player) {
         val id = player.uniqueId
-        val attempt = Any()
+        val attempt = ReturnOperation()
         if (returnOperations.putIfAbsent(id, attempt) != null) return
         network.acknowledgeReturn(id) { currentPlayer(player) }.whenComplete { _, failure -> work.onMain {
             if (!returnOperations.remove(id, attempt) || !currentPlayer(player)) return@onMain
@@ -1411,13 +1505,6 @@ class ApocalypseRuntime internal constructor(
             runCatching { openWorld(preparation.join()) }
                 .onSuccess { loaded.complete(Unit) }
                 .onFailure { worldOpenFailed = true; loaded.completeExceptionally(it); log("world-start world=${options.world}", it) }
-            waitingForWorld.toList().forEach { id ->
-                waitingForWorld.remove(id)
-                val player = plugin.server.getPlayer(id) ?: return@forEach
-                val record = players[id] ?: return@forEach
-                if (ready && joinRecovery(player, record) == ApocalypseJoinRecovery.RESUME) (parent ?: this).resumeRecorded(player, record)
-                else retryRecovery(player)
-            }
         }
         if (!ready || !host) return
         step++
@@ -1450,10 +1537,9 @@ class ApocalypseRuntime internal constructor(
         objectives?.tick(survivors)
         workbenchDisplays?.refresh(viewers)
         actors.entries.removeIf { (_, id) -> plugin.server.getEntity(id)?.isValid != true }
-        if (if (campaignOwner == null) plugin.server.onlinePlayers.isEmpty() else survivors.isEmpty()) return
+        if (survivors.isEmpty()) return
         state = state.copy(survival = state.survival.copy(worldTick = state.survival.worldTick + 20))
         world!!.time = state.survival.worldTick % 24000
-        if (survivors.isEmpty()) return
         val availableSupplies = availableStarterSupplies()
         var hordeChanged = false
         var soundSiren = false
@@ -1875,33 +1961,39 @@ class ApocalypseRuntime internal constructor(
             tasks.runLater(1) { if (currentPlayer(player)) acknowledgeReturn(player) }
         }
     }
+    private fun interruptedVisit(player: Player): ApocalypsePlayerRecord? {
+        val id = player.uniqueId
+        return players[id]?.takeIf { id in active && id !in busy &&
+            it.phase == ApocalypsePlayerPhase.ACTIVE && ownsNativeInventory(player, it) }
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     fun onQuit(event: PlayerQuitEvent) {
         if (parent != null) return
         val player = event.player
         val id = player.uniqueId
         val session = currentCampaignRuntime(id)
-        // Native playerdata retains the live inventory. Paper may load the player in the default
-        // world next time, so persist the last campaign position while the native world is still bound.
-        val record = players[id]
-        val endingVisit = record?.takeIf { session.campaignOwner != null && id in session.active && id !in busy &&
-            it.phase == ApocalypsePlayerPhase.ACTIVE && session.ownsNativeInventory(player, it) }
-        if (endingVisit != null && !player.isDead) {
-            runCatching { savePlayer(endingVisit.copy(expedition = session.captureExpedition(player))) }
-                .onSuccess { it.whenComplete { _, failure -> if (failure != null) log("campaign-quit player=$id", failure) } }
-                .onFailure { log("campaign-quit player=$id", it) }
+        // Keep native playerdata untouched until the expedition snapshot is durable. If the
+        // connection is already gone, the matching native generation can be saved on login.
+        val endingVisit = session.interruptedVisit(player)
+        if (endingVisit != null && player.isOnline && !player.isDead) {
+            runCatching { savePlayer(session.returning(player, endingVisit)) }
+                .onSuccess { it.whenComplete { _, failure -> if (failure != null) log("quit player=$id", failure) } }
+                .onFailure { log("quit player=$id", it) }
         }
         returnOperations.remove(id)
+        returnWindows.remove(id)
+        cancelledAdmissions.remove(id)
+        pendingEntries.remove(id)
+        travelCommands.remove(id)
         unacknowledgedJoins.remove(id)
         playerOperations -= id
         recoveryOperations -= id
         admissions.remove(id)
-        session.waitingForWorld -= id
-        waitingForCampaign -= id
         joining -= id
         workbenchMenu.forget(player)
         busy -= id
-        session.leaveRoster(id, endingVisit?.nativeSession)
+        session.leaveRoster(id, interrupted = endingVisit != null)
         session.guideSnapshots.remove(id)
         session.guideRequests.remove(id)
         session.pendingGuideOpen.remove(id)
@@ -1932,7 +2024,8 @@ class ApocalypseRuntime internal constructor(
             event.isCancelled = true
         } else if (isPlaying(player.uniqueId) && event.to.world != session.world) {
             event.isCancelled = true
-            if (!player.hasPermission("arcevents.admin")) { message(player, "leave-first"); return }
+            if (!player.hasPermission("arcevents.admin") && event.cause != PlayerTeleportEvent.TeleportCause.COMMAND &&
+                event.cause != PlayerTeleportEvent.TeleportCause.PLUGIN) { message(player, "leave-first"); return }
             val destination = event.to.clone()
             val cause = event.cause
             session.leave(player) { player.teleport(destination, cause) }
@@ -1965,6 +2058,28 @@ class ApocalypseRuntime internal constructor(
         if (parent != null) return
         if (host && event.from.name == options.world) event.player.persistentDataContainer.remove(adminVisit)
     }
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    fun onTravel(event: PlayerCommandPreprocessEvent) {
+        if (parent != null) return
+        val command = eventTravelCommand(event.message) ?: return
+        val player = event.player
+        val id = player.uniqueId
+        if (cancelEntry(id)) return
+        if (id in joining) cancelledAdmissions += id
+        val parked = players[id]
+        if (host && id !in busy && id !in joining && parked?.returnPending == true) {
+            event.isCancelled = true
+            travelCommands[id] = command
+            cancelReturn(player, parked)
+            return
+        }
+        if (!isPlaying(id) && !(host && id in busy && (id in admissions || id in recoveryOperations || pendingApocalypseInventory(player)))) return
+        event.isCancelled = true
+        travelCommands[id] = command
+        if (id !in busy) leave(player)
+        else if (id !in joining && id !in playerOperations && id !in recoveryOperations) currentCampaignRuntime(id).retryRecovery(player)
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onCommand(event: PlayerCommandPreprocessEvent) {
         if (parent != null) return
@@ -2179,6 +2294,8 @@ class ApocalypseRuntime internal constructor(
                 it.name != options.world && !it.name.startsWith(CAMPAIGN_WORLD_PREFIX) }
             event.respawnLocation = lobby.spawnLocation
         }
+        if (id !in session.active && id in busy && id !in joining && id !in playerOperations && id !in recoveryOperations &&
+            pendingApocalypseInventory(event.player)) handleJoin(event.player)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -2224,13 +2341,11 @@ class ApocalypseRuntime internal constructor(
         val snapshot = state
         val pendingWrite = checkpointWrites.stop()
         val openedJournal = journal
-        val lastSessions = if (campaignOwner == null) emptyList() else active.mapNotNull { id ->
+        val lastSessions = active.mapNotNull { id ->
             val player = plugin.server.getPlayer(id) ?: return@mapNotNull null
-            val record = players[id] ?: return@mapNotNull null
-            if (id in busy || player.isDead || record.phase != ApocalypsePlayerPhase.ACTIVE || !ownsNativeInventory(player, record))
-                return@mapNotNull null
-            runCatching { record.copy(expedition = captureExpedition(player)) }
-                .onFailure { log("campaign-stop player=$id", it) }.getOrNull()
+            val record = interruptedVisit(player) ?: return@mapNotNull null
+            if (!player.isOnline || player.isDead) return@mapNotNull null
+            runCatching { returning(player, record) }.onFailure { log("stop player=$id", it) }.getOrNull()
         }
         // Admit this IO action before the runtime seals its executor. Wait for the older write only on that worker.
         if (openedJournal != null) drains += work.compute {

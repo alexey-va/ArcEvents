@@ -156,12 +156,12 @@ class ArcEventsMenuMockBukkitTest : FunSpec({
                     paper.performTicks(2)
                     val center = layouts.slot(view, "center")
                     player.openInventory.topInventory.getItem(center)?.type shouldBe Material.COMPASS
-                    every { service.retryRoute(player, routeId) } returns CompletableFuture.completedFuture(Unit)
+                    every { service.leaveRoute(player, routeId) } returns CompletableFuture.completedFuture(Unit)
                     every { service.modeUnavailable(EventMode.DISASTERS) } returns null
                     every { service.queueControl(player.uniqueId) } returns CompletableFuture.completedFuture(QueueControlSnapshot(null, null))
                     paper.callEvent(InventoryClickEvent(player.openInventory, InventoryType.SlotType.CONTAINER, center, ClickType.LEFT, InventoryAction.PICKUP_ALL))
                     paper.performTicks(3)
-                    verify(exactly = 1) { service.retryRoute(player, routeId) }
+                    verify(exactly = 1) { service.leaveRoute(player, routeId) }
                     verify(exactly = 0) { service.joinQueue(player, any()) }
                     verify(exactly = 0) { service.leaveQueue(player) }
                     verify(exactly = 0) { service.startFromQueue(any(), any(), any()) }

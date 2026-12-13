@@ -53,8 +53,15 @@ async function reconnectFromFallbackWorld(player, admin) {
   parsed.value.Dimension.value='minecraft:overworld';
   parsed.value.Pos.value.value=[.5,-60,.5];
   await writeFile(file,gzipSync(nbt.writeUncompressed(parsed)));
-  await player.rejoin({timeout:30000}); await players(admin,1);
-  const state=await qa(admin); await until(()=>player.bot.entity.position.distanceTo(new Vec3(Number(state.spawn_x)+.5,Number(state.spawn_y),Number(state.spawn_z)+.5))<2,'Fallback login did not resume at the source starter');
+  await player.rejoin({timeout:30000});
+}
+async function resumeAfterLogin(player,admin,origin,expedition,position) {
+  await until(async()=>items(player)===origin && (await qa(admin)).busy==='0','Login did not restore the original inventory');
+  await players(admin,0);
+  player.chat('/arcevents apocalypse');
+  await players(admin,1);
+  await until(()=>items(player)===expedition,'Explicit re-entry changed the expedition inventory');
+  await until(()=>player.bot.entity.position.distanceTo(position)<2,'Explicit re-entry lost the last expedition position');
 }
 test('Apocalypse preserves separate inventories through native loot, reconnect and repeated leave',async({player,createPlayer})=>{
   await ready(); const admin=await createPlayer({username:`ApocQA${Math.floor(Math.random()*100000)}`}); await admin.makeOp();
@@ -89,13 +96,11 @@ test('Apocalypse preserves separate inventories through native loot, reconnect a
     await container.withdraw(supply.type,null,1);
     const remaining=JSON.stringify(container.slots.slice(0,container.inventoryStart).map(itemState)); container.close();
     await pause(200); const expedition=items(player);
-    await player.rejoin({timeout:30000}); await players(admin,1);
-    await until(()=>items(player)===expedition,'Reconnect changed expedition inventory').catch(error=>{
-      const before=JSON.parse(expedition),after=JSON.parse(items(player));
-      console.log('[Apocalypse inventory differences]',JSON.stringify(before.flatMap((item,slot)=>JSON.stringify(item)===JSON.stringify(after[slot])?[]:[{slot,before:item,after:after[slot]}]))); throw error;
-    });
+    const position=player.bot.entity.position.clone();
+    await player.rejoin({timeout:30000});
+    await resumeAfterLogin(player,admin,origin,expedition,position);
     await reconnectFromFallbackWorld(player,admin);
-    await until(()=>items(player)===expedition,'Fallback world reconnect changed expedition items');
+    await resumeAfterLogin(player,admin,origin,expedition,position);
     player.chat('/arcevents leave'); await players(admin,0); await until(()=>items(player)===origin,'Origin inventory was not restored exactly');
     player.chat('/arcevents apocalypse leave'); await pause(300); assert.equal((await qa(admin)).busy,'0','Repeated leave locked player');
     player.chat('/arcevents apocalypse'); await players(admin,1); await until(()=>items(player)===expedition,'Re-entry did not resume saved expedition');
@@ -104,7 +109,7 @@ test('Apocalypse preserves separate inventories through native loot, reconnect a
     const again=await player.bot.openContainer(player.bot.blockAt(at));
     assert.equal(JSON.stringify(again.slots.slice(0,again.inventoryStart).map(itemState)),remaining,'Reopening changed the source container'); again.close();
     player.chat('/arcevents leave'); await players(admin,0); await until(()=>items(player)===origin,'Second exit changed origin inventory');
-    console.log('[Apocalypse native] origin hotbar+armor+offhand restored; finite barrel; reconnect and expedition resume verified');
+    console.log('[Apocalypse native] restored origin and finite supplies verified, including explicit resume after fallback login');
   } finally { player.chat('/arcevents leave'); }
 });
 

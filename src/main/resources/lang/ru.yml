@@ -66,12 +66,12 @@ menu:
     join-name: <#9bd48d>Встать в очередь
     join-lore:
     - <#e8dfd2>Занять место в следующем матче.
-    check-route-name: '<#ffffff>Проверить переход'
+    check-route-name: '<#ff6b61>Выйти из события'
     check-route-lore:
     - ''
-    - '<#e8dfd2>Повторить вход в ваш матч или возврат после него.'
+    - '<#e8dfd2>Отменить вход или выйти из прошлого матча.'
     - ''
-    - '<#9bd48d>[▶] Нажмите для проверки.'
+    - '<#ff6b61>[▶] Нажмите, чтобы выйти.'
     refresh-name: '<#ffffff>Обновить статус'
     refresh-lore:
     - ''
@@ -107,7 +107,7 @@ menu:
     - <#e8dfd2>Выйти из раунда и восстановить прежнее состояние игрока.
     state:
       queued: '<#9bd48d>Вы в общей очереди'
-      reserved: '<#f4d87a>Место в матче есть. Ожидайте перехода.'
+      reserved: '<#e3b341>Матч скоро начнётся.'
       arrived: '<#92bed8>Вход подтверждён. Идёт подготовка матча.'
       matched: '<#7bd88f>в матче'
       return_pending: '<#ff9f0f>возвращение после матча'
@@ -382,7 +382,7 @@ queue:
   already: '<prefix> <#f4d87a>Вы уже в очереди. Меню: <#86dcf1>/arcevents'
   left: <prefix> <#e8dfd2>Вы вышли из очереди.
   not-queued: '<prefix> <#f4d87a>Вы не в очереди. Меню: <#86dcf1>/arcevents'
-  leave-reserved: '<prefix> <#f4d87a>Матч уже запускается. Выйти: <#86dcf1>/arcevents leave'
+  leave-reserved: '<prefix> <#ff9f0f>Вы выходите из события<#8c8c8c>. <#32d6ff>Подождите.'
   unavailable: <prefix> <#ff6b61>Очередь недоступна. Попробуйте позже.
   full: <prefix> <#f4d87a>Очередь заполнена. Дождитесь следующего матча.
   reserved: <prefix> <#9bd48d>Матч запускается.
@@ -391,7 +391,7 @@ queue:
   start-insufficient: <prefix> <#f4d87a>Пока не хватает игроков для старта.
   start-arena-unavailable: <prefix> <#f4d87a>Карта недоступна. Попробуйте позже.
   start-busy: <prefix> <#f4d87a>Другой матч ещё идёт.
-  start-recovery-pending: '<prefix> <#f4d87a>Дождитесь перехода или восстановления снаряжения.'
+  start-recovery-pending: '<prefix> <#ff9f0f>Идёт вход в матч или возврат вещей. <#8c8c8c>Подождите.'
   start-network-failed: <prefix> <#ff6b61>Не удалось начать матч. Повторите попытку.
   start-not-owner: <prefix> <#f4d87a>Матч запускает создатель очереди.
   arena-selected: '<prefix> <#7bd88f>Карта следующего раунда: <arena><#f2f0e6>.'
@@ -696,7 +696,7 @@ admin:
   arena-selection-failed: '<prefix> <#c42323>Карту <arena> нельзя выбрать: она не готова или матч уже идёт.'
   started: '<prefix> <#2bba43>Резервирование состава запущено.'
   start-failed: '<prefix> <#c42323>В очереди недостаточно игроков.'
-  start-recovery-pending: '<prefix> <#f4d87a>Дождитесь перехода или восстановления снаряжения.'
+  start-recovery-pending: '<prefix> <#ff9f0f>Дождитесь входа в матч или возврата вещей.'
   busy: '<prefix> <#ff9f0f>HOST занят другим матчем.'
   network-failed: '<prefix> <#c42323>Redis не подтвердил резерв.'
   stopped: '<prefix> <#2bba43>Матч остановлен. Идёт восстановление.'
@@ -1366,7 +1366,7 @@ zombies:
       - '<#f4d87a>/events leave'
   builder-ready-on: '<#9bd48d>Ты готов к тренировке. Админ может запустить её с твоим ником.'
   builder-ready-off: '<#e8dfd2>Готовность снята.'
-  builder-ready-world: '<#e8dfd2>Эта команда доступна в строительном мире на Spawn.'
+  builder-ready-world: '<#e8dfd2>Команда доступна в builder_flat на Spawn и Parkour.'
   builder-ready-active: '<#e8dfd2>Ты уже в тренировке. Выйти можно командой /events leave.'
   field:
     kit: '<#f2f0e6>Полевой верстак'
@@ -1470,7 +1470,7 @@ dialog:
   arena-pending: '<#f4d87a>Арена пока не готова.'
   read-failed: '<#ff6b61>Не удалось проверить ваше участие.'
   other-match: '<#f4d87a>Вы участвуете в другом событии.'
-  linked-match: '<#92bed8>За вами закреплено место в матче.'
+  linked-match: '<#92bed8>Вы ещё в списке участников матча.'
   queue-facts: <#e8dfd2>В очереди <#ffffff><queue><#e8dfd2> · Для старта <#ffffff><minimum>–<maximum>
   queue-status: <#e8dfd2><queue_state>
   ttt-overview: '<#c4abff>Осматривайте тела, чтобы вычислить предателей.'
@@ -1500,8 +1500,8 @@ dialog:
   - '<#e8dfd2>Ищите снаряжение в городах и укрытие перед ордой.'
   - '<#e8dfd2>Полевой справочник покажет ближайшие ориентиры.'
   - ''
-  - '<#c4d58b>Возвращение'
-  - '<#e8dfd2>/arcevents leave сохранит экспедицию и вернёт вас назад.'
+  - '<#c4d58b>Выход с сохранением'
+  - '<#92bed8>/arcevents leave<#e8dfd2>, <#92bed8>/home<#e8dfd2> или <#92bed8>/spawn'
   rules-ttt-0:
   - <#9bd48d>Мирный
   - <#e8dfd2>Выживите и найдите предателей по уликам.
@@ -1616,7 +1616,7 @@ dialog:
   start-insufficient: <#f4d87a>Пока не хватает игроков для старта.
   start-arena-unavailable: <#f4d87a>Карта недоступна. Попробуйте позже.
   start-busy: <#f4d87a>Другой матч ещё идёт.
-  start-recovery-pending: '<#f4d87a>Дождитесь перехода или восстановления снаряжения.'
+  start-recovery-pending: '<#f4d87a>Дождитесь входа в матч или возврата вещей.'
   start-network-failed: <#ff6b61>Не удалось начать матч. Повторите попытку.
   start-not-owner: <#f4d87a>Матч запускает создатель очереди.
   start-client-unsupported: <#e3b341>Для экспедиции нужны включённые диалоги и клиент Java 1.21.6 или новее.
@@ -1772,14 +1772,15 @@ apocalypse:
     diamond-tool: '<#ffb277>Для колумбита нужна алмазная или незеритовая кирка.'
   occupied: '<#ffb277>Завершите матч или дождитесь возврата вещей.'
   queued: '<#ffb277>Вы в очереди на матч.<newline>  <#e8dfd2>Чтобы выйти, введите <#92bed8>/arcevents leave<#e8dfd2>.'
-  route-pending: '<#ffb277>Сначала завершите переход.<newline>  <#e8dfd2>В меню события нажмите «Проверить переход».'
+  entry-cancelled: '<#e8dfd2>Вход в Апокалипсис отменён.'
+  route-pending: '<#ffb277>Другой матч начинается или завершается.<newline>  <#e8dfd2>Попробуйте войти чуть позже.'
   queue-read-failed: '<#ffb277>Не удалось проверить участие в событиях.<newline>  <#e8dfd2>Попробуйте войти ещё раз.'
   respawn-first: '<#ffb277>Возродитесь, чтобы войти в Апокалипсис.'
   full: '<#ffb277>Мир Апокалипсиса заполнен. Попробуйте позже.'
-  pending: '<#e8dfd2>Идёт переход между мирами.'
+  pending: '<#e8dfd2>Подождите немного.'
   unavailable: '<#ffb277>Мир апокалипсиса сейчас недоступен.'
   denied: '<#ffb277>Эта команда доступна администратору мира. Для смены дня укажите число от 1 до 10000.'
-  leave-first: '<#e8dfd2>Сначала выйдите из апокалипсиса командой <#92bed8>/arcevents leave<#e8dfd2>.'
+  leave-first: '<#e8dfd2>Сначала выйдите из экспедиции.<newline>  <#92bed8>/arcevents leave<#e8dfd2>, <#92bed8>/home<#e8dfd2> или <#92bed8>/spawn'
   restore-pending: '<#ffb277>Возврат ещё не завершён. Ваше снаряжение сохранено.'
   horde: '<#ff6b61><bold>Орда! <reset><#e8dfd2>Зомби идут волнами. Найдите укрытие и приготовьте оружие.'
   field-off: '<#9bd48d>Силовое поле отключено. Проход открыт.'

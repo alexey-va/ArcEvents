@@ -39,6 +39,18 @@ class ApocalypseNetworkTest : FunSpec({
         host.clearAcknowledgedReturn(APOCALYPSE_PLAYER, "spawn", nonce).join() shouldBe true
     }
 
+    test("cancelling a return retires only its exact nonce even after acknowledgement") {
+        val fixture = ApocalypseNetworkFixture()
+        val host = fixture.network("parkour")
+        val old = host.prepareReturn(APOCALYPSE_PLAYER, "spawn").join()
+        val next = host.prepareReturn(APOCALYPSE_PLAYER, "spawn").join()
+        host.cancelReturn(APOCALYPSE_PLAYER, "spawn", old).join() shouldBe false
+        host.cancelReturn(APOCALYPSE_PLAYER, "survival", next).join() shouldBe false
+        fixture.network().acknowledgeReturn(APOCALYPSE_PLAYER) { true }.join() shouldBe true
+        host.cancelReturn(APOCALYPSE_PLAYER, "spawn", next).join() shouldBe true
+        host.cancelReturn(APOCALYPSE_PLAYER, "spawn", next).join() shouldBe false
+    }
+
     test("missing Redis data cannot acknowledge a return with a durable host nonce") {
         val fixture = ApocalypseNetworkFixture()
         val host = fixture.network(serverId = "parkour")
@@ -171,6 +183,21 @@ class ApocalypseNetworkTest : FunSpec({
             if (throws) shouldThrow<CompletionException> { result.join() } else result.join() shouldBe null
             fixture.pending() shouldBe foreign
         }
+    }
+
+    test("relay cleanup never deletes a replacement or a ticket already claimed by the host") {
+        val fixture = ApocalypseNetworkFixture()
+        val relay = fixture.network()
+        val first = requireNotNull(relay.enter(fixture.player) { true }.join())
+        val next = requireNotNull(relay.enter(fixture.player) { true }.join())
+        relay.cancelEntry(APOCALYPSE_PLAYER, first).join() shouldBe false
+        fixture.network("survival").cancelEntry(APOCALYPSE_PLAYER, next).join() shouldBe false
+        fixture.pending() shouldBe next
+        fixture.network("parkour").arrival(APOCALYPSE_PLAYER) { true }.join() shouldBe ApocalypseArrival("spawn")
+        relay.cancelEntry(APOCALYPSE_PLAYER, next).join() shouldBe false
+        val last = requireNotNull(relay.enter(fixture.player) { true }.join())
+        relay.cancelEntry(APOCALYPSE_PLAYER, last).join() shouldBe true
+        fixture.pending() shouldBe null
     }
 
     test("only the addressed receiver consumes the ticket exactly once") {

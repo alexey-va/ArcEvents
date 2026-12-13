@@ -136,7 +136,7 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
         }
     }
 
-    test("the practice origin reconnects its tester to host escrow before acknowledging the return") {
+    test("returning to the origin never forces a practice player back to the host") {
         failOnUnsupportedMockBukkitOperation {
             EventNetworkCoordinatorFixture(relay = true).use { fixture ->
                 fixture.start()
@@ -146,13 +146,13 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
                 every { fixture.transfer.connect(player, BackendServerId.of("parkour")) } returns BackendTransferResult.SENT
                 fixture.coordinator.handleJoin(player)
                 fixture.tick(8)
-                verify(exactly = 1) { fixture.transfer.connect(player, BackendServerId.of("parkour")) }
+                verify(exactly = 0) { fixture.transfer.connect(player, BackendServerId.of("parkour")) }
                 fixture.queueEntry(player)?.state shouldBe QueueState.MATCHED
             }
         }
     }
 
-    test("disposable host resumes private returns for the same admin after a fresh connection") {
+    test("a fresh connection on the disposable host does not replay a private transfer") {
         failOnUnsupportedMockBukkitOperation {
             EventNetworkCoordinatorFixture(disposable = true).use { fixture ->
                 fixture.start()
@@ -167,7 +167,7 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
                     val entry = requireNotNull(fixture.queueEntry(player))
                     entry.practice shouldBe true
                     entry.state shouldBe QueueState.RETURN_PENDING
-                    verify(exactly = 1) { fixture.transfer.connect(player, BackendServerId.of("spawn")) }
+                    verify(exactly = 0) { fixture.transfer.connect(player, BackendServerId.of("spawn")) }
                 }
             }
         }
@@ -903,7 +903,216 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
         }
     }
 
-    test("expired reservation does not acknowledge while outbound transfer is pending") {
+    test("leave cancels an unclaimed reservation instead of recommending leave again") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("LeaveBeforeJoin")
+                val matchId = UUID.randomUUID()
+                f.seedReserved(player, matchId, "parkour", reservationMs = 30_000)
+                f.coordinator.leave(player)
+                f.tick(5)
+                f.queueEntry(player) shouldBe null
+                f.publishRoute(matchId, player, "parkour")
+                f.tick(3)
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("leave on the original server acknowledges a missed return even without a new login") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("MissedReturn")
+                f.seedMatched(player, UUID.randomUUID())
+                f.markReturnPending(player)
+                f.coordinator.leave(player)
+                f.tick(5)
+                f.queueEntry(player) shouldBe null
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("host reconciles orphaned matches without a player login and preserves a live participant") {
+        failOnUnsupportedMockBukkitOperation {
+            val live = UUID.randomUUID()
+            EventNetworkCoordinatorFixture(disposable = true, activeMatchParticipant = { it.matchId == live.toString() }).use { f ->
+                f.start()
+                val player = f.addPlayer("Stale")
+                val active = f.addPlayer("Playing")
+                f.seedMatched(player, UUID.randomUUID())
+                f.seedMatched(active, live)
+                f.coordinator.reconfigure()
+                f.tick(6)
+                f.queueEntry(player)?.state shouldBe QueueState.RETURN_PENDING
+                f.queueEntry(active)?.state shouldBe QueueState.MATCHED
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("expedition entry clears a missed return on the origin but never skips a live match") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("Expedition")
+                f.seedMatched(player, UUID.randomUUID())
+                f.await(f.coordinator.queueStateForExpedition(player.uniqueId)) shouldBe QueueState.MATCHED
+                f.markReturnPending(player)
+                f.await(f.coordinator.queueStateForExpedition(player.uniqueId)) shouldBe null
+                f.queueEntry(player) shouldBe null
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("a delayed route read cannot send a player after a home command") {
+        failOnUnsupportedMockBukkitOperation {
+            lateinit var controlled: ControlledQueueJoinRedis
+            EventNetworkCoordinatorFixture(relay = true, repositoryRedis = { ControlledQueueJoinRedis(it).also { gate -> controlled = gate } }).use { f ->
+                f.start()
+                val player = f.addPlayer("HomeRace")
+                val match = UUID.randomUUID()
+                f.seedReserved(player, match, "parkour", reservationMs = 45_000)
+                controlled.delayNextRead = true
+                f.publishRoute(match, player, "parkour")
+                f.tick(4)
+                controlled.readStarted.get(5, TimeUnit.SECONDS)
+                f.coordinator.cancelPendingTransfer(player)
+                f.tick(5)
+                f.queueEntry(player) shouldBe null
+                controlled.releaseRead.complete(Unit)
+                f.tick(5)
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("a delayed claim cannot admit a player after leaving") {
+        failOnUnsupportedMockBukkitOperation {
+            lateinit var controlled: ControlledQueueJoinRedis
+            var arrivals = 0
+            EventNetworkCoordinatorFixture(onArrival = { arrivals++; true },
+                repositoryRedis = { ControlledQueueJoinRedis(it).also { gate -> controlled = gate } }).use { f ->
+                f.start()
+                val player = f.addPlayer("ClaimRace")
+                f.seedReserved(player, UUID.randomUUID(), "parkour", reservationMs = 45_000)
+                controlled.delayWrites = true
+                f.coordinator.handleJoin(player)
+                controlled.stored.get(5, TimeUnit.SECONDS)
+                f.coordinator.cancelPendingTransfer(player)
+                controlled.delayWrites = false
+                controlled.acknowledgement.complete(true)
+                f.tick(5)
+                f.coordinator.reconfigure()
+                f.tick(5)
+                arrivals shouldBe 0
+                f.queueEntry(player)?.state shouldBe QueueState.RETURN_PENDING
+            }
+        }
+    }
+
+    test("a failed transfer stops after one retry and releases the unclaimed seat") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("MissedHost")
+                val match = UUID.randomUUID()
+                f.seedReserved(player, match, "parkour", reservationMs = 45_000)
+                every { f.transfer.connect(any(), any()) } returns BackendTransferResult.SENT
+                f.publishRoute(match, player, "parkour")
+                f.tick(3)
+                repeat(4) { f.advanceTime(5000); f.coordinator.reconfigure(); f.tick(4) }
+                f.queueEntry(player) shouldBe null
+                verify(exactly = 2) { f.transfer.connect(player, BackendServerId.of("parkour")) }
+            }
+        }
+    }
+
+    test("return retries stop on the current connection without starting a new event") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(disposable = true).use { f ->
+                f.start()
+                val player = f.addPlayer("MissedOrigin")
+                val match = UUID.randomUUID()
+                f.seedMatched(player, match)
+                every { f.transfer.connect(any(), any()) } returns BackendTransferResult.SEND_FAILED
+                f.coordinator.returnRecoveredPlayer(player, PlayerRecovery(match, "spawn"))
+                f.tick(3)
+                repeat(4) { f.advanceTime(5000); f.coordinator.reconfigure(); f.tick(4) }
+                f.queueEntry(player)?.state shouldBe QueueState.RETURN_PENDING
+                verify(exactly = 2) { f.transfer.connect(player, BackendServerId.of("spawn")) }
+            }
+        }
+    }
+
+    test("a home command cancels waiting before the route message and never replays a return") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("HomeNow")
+                f.queuePlayer(player)
+                f.coordinator.cancelPendingTransfer(player)
+                f.tick(4)
+                f.queueEntry(player) shouldBe null
+                val match = UUID.randomUUID()
+                f.seedReserved(player, match, "parkour", reservationMs = 45_000)
+                f.coordinator.cancelPendingTransfer(player)
+                f.tick(4)
+                f.publishRoute(match, player, "parkour")
+                f.tick(3)
+                f.queueEntry(player) shouldBe null
+                verify(exactly = 0) { f.transfer.connect(any(), any()) }
+            }
+        }
+    }
+
+    test("only parked private inventory can outlive a closed match without blocking the network") {
+        failOnUnsupportedMockBukkitOperation {
+            val parkedMatch = QueueEntry.newPracticeMatchId()
+            EventNetworkCoordinatorFixture(disposable = true, recoveryPending = { true },
+                parkedPractice = { it.matchId == parkedMatch.toString() }).use { f ->
+                f.start()
+                val parked = f.addPlayer("Parked")
+                val locked = f.addPlayer("Locked")
+                f.seedMatched(parked, parkedMatch)
+                f.seedMatched(locked, QueueEntry.newPracticeMatchId())
+                parked.disconnect()
+                f.coordinator.reconfigure()
+                f.tick(5)
+                f.queueEntry(parked)?.state shouldBe QueueState.RETURN_PENDING
+                f.queueEntry(locked)?.state shouldBe QueueState.MATCHED
+            }
+        }
+    }
+
+    test("a receipt from a different backend only closes the exact released match at the origin") {
+        failOnUnsupportedMockBukkitOperation {
+            EventNetworkCoordinatorFixture(relay = true).use { f ->
+                f.start()
+                val player = f.addPlayer("Receipt")
+                val match = UUID.randomUUID()
+                fun receipt(id: UUID, server: String) {
+                    f.publishMessage(EventNetworkMessage.create(EventNetworkSignal.RETURN_OBSERVED, f.now(), matchId = id,
+                        playerId = player.uniqueId, destinationServer = "spawn"), server)
+                    f.tick(3)
+                }
+                f.seedMatched(player, match)
+                receipt(match, "survival")
+                f.queueEntry(player)?.state shouldBe QueueState.MATCHED
+                f.markReturnPending(player)
+                receipt(UUID.randomUUID(), "survival")
+                receipt(match, "unknown")
+                f.queueEntry(player)?.state shouldBe QueueState.RETURN_PENDING
+                receipt(match, "survival")
+                f.queueEntry(player) shouldBe null
+            }
+        }
+    }
+
+    test("expired reservation waits for the sent packet only until the next full heartbeat") {
         failOnUnsupportedMockBukkitOperation {
             EventNetworkCoordinatorFixture().use { fixture ->
                 fixture.start()
@@ -919,6 +1128,10 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
                 fixture.tick(5)
 
                 fixture.queueEntry(player)?.state shouldBe QueueState.RETURN_PENDING
+                fixture.advanceTime(5_001)
+                fixture.coordinator.reconfigure()
+                fixture.tick(5)
+                fixture.queueEntry(player) shouldBe null
                 verify(exactly = 1) { fixture.transfer.connect(player, BackendServerId.of("survival")) }
             }
         }
@@ -934,6 +1147,8 @@ private class EventNetworkCoordinatorFixture(
     private val disposable: Boolean = false,
     private val onArrival: (QueueEntry) -> Boolean = { true },
     private val activeMatchParticipant: (QueueEntry) -> Boolean = { false },
+    private val recoveryPending: (UUID) -> Boolean = { false },
+    private val parkedPractice: (QueueEntry) -> Boolean = { false },
     private val matchState: () -> Pair<UUID?, MatchPhase?> = { null to null },
     private val tttRefill: () -> TttRefill? = { null },
     repositoryRedis: (InMemoryRedis) -> RedisOperations = { it },
@@ -990,6 +1205,8 @@ private class EventNetworkCoordinatorFixture(
             onReservation = { batch -> reservations += batch; true },
             onArrival = onArrival,
             activeMatchParticipant = activeMatchParticipant,
+            recoveryPending = recoveryPending,
+            parkedPractice = parkedPractice,
             clock = { nowMs },
         )
     }
@@ -1078,7 +1295,7 @@ private class EventNetworkCoordinatorFixture(
         redisStore.simulateExternalMessage(
             RedisEventNetworkRepository.EVENT_CHANNEL,
             Gson().toJson(message),
-            "spawn",
+            if (relay) "parkour" else "spawn",
         )
     }
 
@@ -1158,6 +1375,19 @@ private class ControlledQueueJoinRedis(private val delegate: InMemoryRedis) : Re
     var delayWrites = false
     val stored = CompletableFuture<Unit>()
     val acknowledgement = CompletableFuture<Boolean>()
+    var delayNextRead = false
+    val readStarted = CompletableFuture<Unit>()
+    val releaseRead = CompletableFuture<Unit>()
+
+    override fun loadMapEntries(key: String, vararg mapKeys: String): CompletableFuture<List<String?>> {
+        val read = delegate.loadMapEntries(key, *mapKeys)
+        if (!delayNextRead || key != RedisEventNetworkRepository.QUEUE_KEY) return read
+        delayNextRead = false
+        return read.thenCompose { snapshot ->
+            readStarted.complete(Unit)
+            releaseRead.thenApply { snapshot }
+        }
+    }
 
     override fun compareAndSetMapEntry(
         key: String,

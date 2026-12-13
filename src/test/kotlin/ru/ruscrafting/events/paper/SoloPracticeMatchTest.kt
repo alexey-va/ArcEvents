@@ -15,6 +15,39 @@ import ru.ruscrafting.events.domain.TttRole
 import java.util.concurrent.CompletableFuture
 
 class SoloPracticeMatchTest : FunSpec({
+    test("a missing administrator cannot leave a practice arena reserved beyond its deadline") {
+        TttRoundFixture(disposable = true).use { f ->
+            val batch = f.startPracticeReservation(EventMode.GUN_GAME)
+            f.paper.performTicks(f.currentSettings().network.reservationSeconds * 20L + 1L)
+            f.service.matchState().first shouldBe null
+            f.arenaPool.active() shouldBe null
+            f.escrow.pendingCount() shouldBe 0
+            verify(exactly = 1) { f.network.releaseReservation(batch, listOf(f.players.first().uniqueId)) }
+            f.service.onArrival(batch.entries.single()) shouldBe false
+        }
+    }
+
+    test("leaving private TTT during preparation releases the bot roster before the owner reconnects") {
+        TttRoundFixture(disposable = true).use { f ->
+            val owner = f.players.first() as org.mockbukkit.mockbukkit.entity.PlayerMock
+            val batch = f.startPracticeReservation(EventMode.TTT, "survival")
+            f.arrive(owner) shouldBe true
+            f.service.phase() shouldBe MatchPhase.PREPARING
+            owner.disconnect() shouldBe true
+            f.paper.performTicks(2)
+            f.service.matchState().first shouldBe null
+            f.arenaPool.active() shouldBe null
+            f.escrow.pendingPlayers(batch.matchId) shouldBe setOf(owner.uniqueId)
+            verify(exactly = 0) { f.network.returnRecoveredPlayer(owner, any()) }
+            owner.reconnect() shouldBe true
+            f.paper.performTicks(2)
+            f.escrow.pendingCount() shouldBe 0
+            owner.inventory.itemInMainHand.type shouldBe Material.DIAMOND
+            verify(exactly = 0) { f.network.returnRecoveredPlayer(owner, any()) }
+            verify(atLeast = 1) { f.network.handleJoin(owner) }
+        }
+    }
+
     test("only an administrator can request practice and adventure clients are checked before routing") {
         TttRoundFixture().use { fixture ->
             val owner = fixture.players.first()

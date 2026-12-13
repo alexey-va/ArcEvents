@@ -266,6 +266,9 @@ open class ArcEventsPlugin : JavaPlugin() {
                 onArrivalAsync = { activeService.onArrivalAsync(it) },
                 recoveryPending = { activeService.escrowPending(it) || apocalypse?.isPlaying(it) == true || apocalypse?.isBusy(it) == true },
                 activeMatchParticipant = { activeService.ownsActiveRoute(it) },
+                parkedPractice = { activeService.parkedPractice(it) },
+                currentReservation = { activeService.currentReservation() },
+                reconcileReservation = { batch, routes -> activeService.reconcileReservation(batch, routes) },
                 localPracticeActive = { activeService.isBuilderZombiesParticipant(it) },
                 tttRefill = { activeService.tttRefill() },
                 initialFirearmSoundPreset = firearmSoundPreset,
@@ -340,13 +343,13 @@ open class ArcEventsPlugin : JavaPlugin() {
             apocalypseRuntime = ApocalypseRuntime(this, { settings }, locale,
                 firearms, activeWork, manager, backendTransfer,
                 occupied = { id -> activeService.isParticipant(id) || escrow.isLocked(id) || id in escrow.pendingPlayers() },
-                queued = coordinator::queueState,
+                queued = coordinator::queueStateForExpedition,
                 internalTeleport = activeService::isInternalTeleport,
                 returnToOrigin = coordinator::returnPlayer, sourceLayout = sourceLayout,
                 packetDisplays = packetDisplays, chunkTickets = chunkTickets, guideDialogs = eventsDialogs,
                 openAdmin = { menu.openApocalypseAdmin(it) }, resolveCampaign = campaigns::resolve, admitCampaign = campaigns::mayEnter,
                 onCampaignAdmitted = campaigns::admitted, campaignsReady = campaigns::isReady,
-                openCampaign = { menu.openApocalypseCampaign(it) }, mayReopenCampaign = campaigns::mayReopen).also { apocalypse = it; lifecycle.own(it) }
+                openCampaign = { menu.openApocalypseCampaign(it) }, onInventoryReleased = activeService::handleJoin).also { apocalypse = it; lifecycle.own(it) }
             activeService.independentInventoryOwner = { id -> apocalypseRuntime.isPlaying(id) || apocalypseRuntime.isBusy(id) }
             menu = ArcEventsMenu(this, activeService, items, locale, { settings }, menuLayouts,
                 apocEntry = { player -> apocalypseRuntime.enter(player) }, dialogs = eventsDialogs,

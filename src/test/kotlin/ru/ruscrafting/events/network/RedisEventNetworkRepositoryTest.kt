@@ -328,6 +328,26 @@ class RedisEventNetworkRepositoryTest : StringSpec({
         repository.claimReservation(player, "spawn", 2_003).join()?.state shouldBe QueueState.RETURN_PENDING
     }
 
+    "a late cancellation cannot steal a claimed seat or delete its replacement" {
+        val repository = RedisEventNetworkRepository(InMemoryRedis(ServerIdentity { "parkour" }))
+        val player = uuid(1)
+        val matchId = uuid(103)
+        repository.joinQueue(player, "Player1", "spawn", 1_000, 60_000).join()
+        repository.reserve(matchId, "parkour", 1, 1, 2_000, 30_000).join()!!
+        val original = requireNotNull(repository.loadQueueEntry(player).join())
+        val arrived = repository.claimReservation(player, "parkour", 2_001).join()!!
+        repository.cancelUnclaimed(original).join() shouldBe false
+        repository.cancelUnclaimed(arrived).join() shouldBe false
+        repository.loadQueueEntry(player).join() shouldBe arrived
+        repository.prepareRecoveredReturn(player, matchId).join()
+        repository.acknowledgeReturn(player, matchId, "survival").join() shouldBe false
+        repository.acknowledgeReturn(player, matchId, "spawn").join() shouldBe true
+        repository.joinQueue(player, "Player1", "spawn", 3_000, 60_000).join()
+        repository.reserve(uuid(104), "parkour", 1, 1, 3_100, 30_000).join()!!
+        repository.cancelUnclaimed(original).join() shouldBe false
+        repository.loadQueueEntry(player).join()?.matchId shouldBe uuid(104).toString()
+    }
+
     "expired reservation becomes a durable return route while queued expiry remains deletable" {
         val repository = RedisEventNetworkRepository(InMemoryRedis(ServerIdentity { "parkour" }))
         val reservedPlayer = uuid(1)

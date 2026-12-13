@@ -395,19 +395,19 @@ class ArcEventsMenu(
         }
     }
 
-    private fun <T> readEntry(player: Player, retryMatchId: String?, read: () -> CompletableFuture<T>): CompletableFuture<T> =
-        if (retryMatchId == null) read() else service.retryRoute(player, retryMatchId).thenCompose { read() }
+    private fun <T> readEntry(player: Player, leaveMatchId: String?, read: () -> CompletableFuture<T>): CompletableFuture<T> =
+        if (leaveMatchId == null) read() else service.leaveRoute(player, leaveMatchId).thenCompose { read() }
 
     private fun entryStatus(player: Player, mode: EventMode, queueState: QueueState?, readFailed: Boolean): EventEntryStatus =
         EventEntryStatus(queueState, service.modeUnavailable(mode), readFailed,
             inOtherMode = service.isParticipant(player.uniqueId) && service.currentMode() != mode)
 
-    private fun openArcade(player: Player, mode: EventMode, feedback: String? = null, retryMatchId: String? = null) {
+    private fun openArcade(player: Player, mode: EventMode, feedback: String? = null, leaveMatchId: String? = null) {
         if (mode == EventMode.FISHING) {
             openFishing(player)
             return
         }
-        if (retryMatchId != null && player.uniqueId in pendingDialogLoads) return
+        if (leaveMatchId != null && player.uniqueId in pendingDialogLoads) return
         val previousSession = menuRuntime.session(player)
         val token = UUID.randomUUID()
         pendingDialogLoads[player.uniqueId] = token
@@ -415,7 +415,7 @@ class ArcEventsMenu(
             pendingDialogLoads.remove(player.uniqueId, token)
         }
         val id = player.uniqueId
-        readEntry(player, retryMatchId) { service.queueControl(id) }.whenComplete { control, failure ->
+        readEntry(player, leaveMatchId) { service.queueControl(id) }.whenComplete { control, failure ->
             Tasks.scheduler.runSync {
                 if (!player.isOnline || pendingDialogLoads[player.uniqueId] != token) return@runSync
                 pendingDialogLoads.remove(player.uniqueId, token)
@@ -430,7 +430,7 @@ class ArcEventsMenu(
                 val arcadeParticipant = service.arcadeSnapshot()?.takeIf { it.mode == mode }?.participants?.get(player.uniqueId)
                 val inArcadeMatch = arcadeParticipant != null && arcadeParticipant.status != ParticipantStatus.RESTORED
                 val entry = entryStatus(player, mode, queueState, failure != null)
-                val checkEntry = { openArcade(player, mode, retryMatchId = control?.matchId) }
+                val checkEntry = { openArcade(player, mode, leaveMatchId = control?.matchId) }
                 val canStart = queueState == QueueState.QUEUED && (adminOverride || creator ||
                     (!controls.creatorControlsEnabled && player.hasPermission("arcevents.start"))) &&
                     entry.ready && state.matchId == null && (control?.queueSize ?: 0) >= rules.minimumPlayers
@@ -486,7 +486,7 @@ class ArcEventsMenu(
         }
     }
 
-    private fun openFishing(player: Player, feedback: String? = null, retryMatchId: String? = null) {
+    private fun openFishing(player: Player, feedback: String? = null, leaveMatchId: String? = null) {
         val id = player.uniqueId
         val token = UUID.randomUUID()
         pendingDialogLoads[id] = token
@@ -495,12 +495,12 @@ class ArcEventsMenu(
             player.sendEventMessage(locale.render("arcade.fishing-dialog-unavailable", player))
             return
         }
-        readEntry(player, retryMatchId) { service.queueEntry(id) }.whenComplete { route, failure ->
+        readEntry(player, leaveMatchId) { service.queueEntry(id) }.whenComplete { route, failure ->
             Tasks.scheduler.runSync {
                 if (!player.isOnline || !pendingDialogLoads.remove(id, token)) return@runSync
                 val entry = entryStatus(player, EventMode.FISHING, route?.state, failure != null)
                 eventDialogs.openFishing(player, entry, { openFishing(player) }, feedback,
-                    checkEntry = { openFishing(player, retryMatchId = route?.matchId) })
+                    checkEntry = { openFishing(player, leaveMatchId = route?.matchId) })
             }
         }
     }
@@ -607,8 +607,8 @@ class ArcEventsMenu(
         }
     }
 
-    private fun openTtt(player: Player, feedback: String? = null, retryMatchId: String? = null) {
-        if (retryMatchId != null && player.uniqueId in pendingDialogLoads) return
+    private fun openTtt(player: Player, feedback: String? = null, leaveMatchId: String? = null) {
+        if (leaveMatchId != null && player.uniqueId in pendingDialogLoads) return
         val previousSession = menuRuntime.session(player)
         val loadToken = UUID.randomUUID()
         pendingDialogLoads[player.uniqueId] = loadToken
@@ -616,7 +616,7 @@ class ArcEventsMenu(
             pendingDialogLoads.remove(player.uniqueId, loadToken)
         }
         val id = player.uniqueId
-        readEntry(player, retryMatchId) { service.queueControl(id) }.whenComplete { queueControl, failure ->
+        readEntry(player, leaveMatchId) { service.queueControl(id) }.whenComplete { queueControl, failure ->
             Tasks.scheduler.runSync {
                 if (!player.isOnline || pendingDialogLoads[player.uniqueId] != loadToken) return@runSync
                 pendingDialogLoads.remove(player.uniqueId, loadToken)
@@ -624,7 +624,7 @@ class ArcEventsMenu(
                 val state = service.snapshot()
                 val queueState = queueControl?.state
                 val entry = entryStatus(player, EventMode.TTT, queueState, failure != null)
-                val checkEntry = { openTtt(player, retryMatchId = queueControl?.matchId) }
+                val checkEntry = { openTtt(player, leaveMatchId = queueControl?.matchId) }
                 val controls = settings().eventControls
                 val adminOverride = controls.adminOverrideEnabled && player.hasPermission("arcevents.admin")
                 val creatorControl = controls.creatorControlsEnabled && queueControl?.ownedBy(player.uniqueId) == true

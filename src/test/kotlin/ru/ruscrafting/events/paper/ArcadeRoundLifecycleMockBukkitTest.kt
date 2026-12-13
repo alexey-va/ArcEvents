@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
 import org.bukkit.potion.PotionEffectType
@@ -15,7 +16,9 @@ import ru.ruscrafting.events.domain.MatchEndReason
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ParticipantStatus
 import ru.ruscrafting.events.network.QueueEntry
+import ru.ruscrafting.events.network.QueueState
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 class ArcadeRoundLifecycleMockBukkitTest : FunSpec({
     test("Crown Hunt rotates the shared kit, transfers glow on accepted hits and restores all players") {
@@ -169,14 +172,44 @@ class ArcadeRoundLifecycleMockBukkitTest : FunSpec({
         }
     }
 
-    test("solo disconnect retains escrow until departure completes") {
+    test("a lost place still starts a viable Gun Game roster and rejects its late arrival") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                f.startReservation(EventMode.GUN_GAME)
+                val batch = requireNotNull(f.service.currentReservation())
+                val lost = batch.entries.last().copy(state = QueueState.RETURN_PENDING)
+                val roster = f.players.dropLast(1)
+                f.arrive(roster.first()) shouldBe true
+                f.service.reconcileReservation(batch, batch.entries.dropLast(1) + lost)
+                f.service.reservationLost(lost)
+                f.arrive(f.players.last()) shouldBe false
+                f.service.currentReservation() shouldBe batch
+                roster.drop(1).forEach { f.arrive(it) shouldBe true }
+                f.service.currentReservation() shouldBe null
+                f.service.arcadeSnapshot()?.participants?.keys shouldBe roster.map { it.uniqueId }.toSet()
+                verify(exactly = 1) { f.network.completeReservation(batch.matchId, roster.map { it.uniqueId }) }
+                verify { f.network.releaseReservation(batch, match { it.toSet() == setOf(f.players.last().uniqueId) }) }
+            }
+        }
+    }
+
+    test("solo disconnect releases the arena and retains escrow until the next join") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { fixture ->
                 fixture.startActiveArcade(EventMode.FISHING)
-                val player = fixture.players.first()
-                fixture.service.handleQuit(player)
+                val player = fixture.players.first() as org.mockbukkit.mockbukkit.entity.PlayerMock
+                player.disconnect() shouldBe true
                 fixture.escrow.pendingCount() shouldBe 1
                 fixture.service.arcadeSnapshot()?.phase shouldBe MatchPhase.CANCELLED
+                fixture.paper.performTicks(2)
+                fixture.service.matchState().first shouldBe null
+                fixture.arenaPool.active() shouldBe null
+                fixture.escrow.pendingCount() shouldBe 1
+                player.reconnect() shouldBe true
+                fixture.paper.performTicks(2)
+                fixture.escrow.pendingCount() shouldBe 0
+                player.inventory.itemInMainHand.type shouldBe org.bukkit.Material.DIAMOND
             }
         }
     }

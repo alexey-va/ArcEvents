@@ -1,0 +1,212 @@
+package ru.ruscrafting.events.paper
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.verify
+import org.bukkit.GameMode
+import org.bukkit.Material
+import org.bukkit.command.CommandSender
+import org.bukkit.command.PluginCommandUtils
+import org.bukkit.entity.Player
+import org.bukkit.event.player.PlayerCommandPreprocessEvent
+import org.bukkit.inventory.ItemStack
+import org.mockbukkit.mockbukkit.entity.PlayerMock
+import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
+import ru.ruscrafting.events.domain.EventMode
+import ru.ruscrafting.events.domain.MatchPhase
+import java.util.concurrent.CompletableFuture
+
+class EventTravelMockBukkitTest : FunSpec({
+    for (mode in listOf(GameMode.SURVIVAL, GameMode.CREATIVE)) {
+        for (command in listOf("/home BirchHouse", "/spawn")) {
+            test("$mode $command runs once as the departing player after inventory restoration") {
+                failOnUnsupportedMockBukkitOperation {
+                    TttRoundFixture().use { f ->
+                        val player = f.players.first()
+                        player.isOp = mode == GameMode.CREATIVE
+                        player.gameMode = mode
+                        player.inventory.setItem(12, ItemStack.of(Material.ENDER_PEARL, 3))
+                        val original = player.inventory.contents.map { it?.clone() }
+                        val calls = f.recordTravel(player)
+                        every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                        f.startReservation(EventMode.GUN_GAME)
+                        val id = f.reservationMatchId()
+                        f.players.forEach { f.arrive(it) shouldBe true }
+                        f.advanceTime(1_000)
+                        f.service.phase() shouldBe MatchPhase.ACTIVE
+                        player.gameMode = mode
+                        player.inventory.getItem(12)?.takeUnless { it.isEmpty } shouldBe null
+
+                        for (other in listOf("/foo", "/spawnpoint")) {
+                            f.paper.callEvent(PlayerCommandPreprocessEvent(player, other))
+                            f.service.isParticipant(player.uniqueId) shouldBe true
+                            f.escrow.pendingCount(id) shouldBe 4
+                        }
+                        f.paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe true
+                        f.service.isParticipant(player.uniqueId) shouldBe false
+                        f.service.isParticipant(f.players[1].uniqueId) shouldBe true
+                        f.escrow.pendingCount(id) shouldBe 3
+                        calls shouldBe emptyList()
+
+                        f.paper.performTicks(2)
+                        calls shouldBe listOf(TravelCall(player, command.drop(1), mode, original, false))
+                        verify(exactly = 1) { f.network.finishTravel(player, PlayerRecovery(id, "spawn")) }
+                        verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+                        verify(exactly = 0) { f.network.returnPlayer(player, any()) }
+                    }
+                }
+            }
+        }
+    }
+
+    for (command in listOf("/arcevents leave", "/home BirchHouse", "/spawn")) {
+        test("$command during the arrival commit waits for recovery and releases the reservation") {
+            failOnUnsupportedMockBukkitOperation {
+                val commit = CompletableFuture<Unit>()
+                TttRoundFixture(escrowWork = delayedCommit(commit)).use { f ->
+                    val player = f.players.first()
+                    val original = player.inventory.contents.map { it?.clone() }
+                    val calls = f.recordTravel(player)
+                    f.paper.server.pluginManager.registerEvents(
+                        EventStateProtection { f.escrow.isLocked(it.uniqueId) }, f.paper.createSimplePlugin("TravelProtection"),
+                    )
+                    f.startReservation()
+                    val batch = requireNotNull(f.service.currentReservation())
+                    val arrival = f.service.onArrivalAsync(batch.entries.first())
+                    arrival.isDone shouldBe false
+                    f.service.isParticipant(player.uniqueId) shouldBe false
+                    f.escrow.isLocked(player.uniqueId) shouldBe true
+                    f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/foo")).isCancelled shouldBe true
+                    f.paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe true
+                    f.paper.performTicks(2)
+                    arrival.isDone shouldBe false
+                    f.escrow.isLocked(player.uniqueId) shouldBe true
+                    f.paper.playerDataSaveCount(player) shouldBe 0
+                    calls shouldBe emptyList()
+                    verify(exactly = 0) { f.network.finishTravel(player, any()) }
+                    verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+
+                    commit.complete(Unit)
+                    arrival.isDone shouldBe true
+                    arrival.join() shouldBe true
+                    f.paper.performTicks(2)
+                    f.assertOriginalPlayerStateRestored(listOf(player))
+                    f.service.currentReservation() shouldBe null
+                    f.arenaPool.active() shouldBe null
+                    f.service.isParticipant(player.uniqueId) shouldBe false
+                    f.escrow.isLocked(player.uniqueId) shouldBe false
+                    f.escrow.pendingCount() shouldBe 0
+                    val recovery = PlayerRecovery(batch.matchId, "spawn")
+                    if (command == "/arcevents leave") {
+                        calls shouldBe emptyList()
+                        verify(exactly = 1) { f.network.returnRecoveredPlayer(player, recovery) }
+                        verify(exactly = 0) { f.network.finishTravel(player, any()) }
+                    } else {
+                        calls shouldBe listOf(TravelCall(player, command.drop(1), GameMode.SURVIVAL, original, false))
+                        verify(exactly = 1) { f.network.finishTravel(player, recovery) }
+                        verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+                    }
+                    verify(exactly = 0) { f.network.returnPlayer(player, any()) }
+                    verify(exactly = 0) { f.network.cancelPendingTransfer(player) }
+                }
+            }
+        }
+    }
+
+    test("a failed restore delays home until recovery succeeds") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val player = f.players.first()
+                val calls = f.recordTravel(player)
+                f.startReservation()
+                f.arrive(player) shouldBe true
+                f.rejectRecovery = true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home Mine")).isCancelled shouldBe true
+                f.paper.performTicks(2)
+                calls shouldBe emptyList()
+                f.escrow.pendingCount() shouldBe 1
+                verify(exactly = 0) { f.network.finishTravel(player, any()) }
+                f.rejectRecovery = false
+                f.paper.performTicks(21)
+                f.escrow.pendingCount() shouldBe 0
+                calls.single().command shouldBe "home Mine"
+                calls.single().stillInEvent shouldBe false
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
+    test("a new match started on the same tick cannot inherit the old spawn command") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val player = f.players.first()
+                val calls = f.recordTravel(player)
+                f.startReservation()
+                f.arrive(player) shouldBe true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/spawn")).isCancelled shouldBe true
+                f.arenaPool.active() shouldBe null
+                f.startReservation()
+                f.arrive(player) shouldBe true
+                f.paper.performTicks(2)
+                calls shouldBe emptyList()
+                f.service.isParticipant(player.uniqueId) shouldBe true
+                f.escrow.pendingPlayers(f.reservationMatchId()) shouldBe setOf(player.uniqueId)
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
+    test("a quit and immediate reconnect cannot replay the previous connection travel") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val player = f.players.first() as PlayerMock
+                val calls = f.recordTravel(player)
+                f.startReservation()
+                f.arrive(player) shouldBe true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home Mine")).isCancelled shouldBe true
+                f.escrow.pendingCount() shouldBe 0
+                player.disconnect() shouldBe true
+                player.reconnect() shouldBe true
+                f.paper.performTicks(2)
+                calls shouldBe emptyList()
+                f.service.isParticipant(player.uniqueId) shouldBe false
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+})
+
+private fun delayedCommit(gate: CompletableFuture<Unit>) = object : EventWork {
+    override fun <T> compute(action: () -> T) = gate.thenApply { action() }
+    override fun <T> onMain(action: () -> T) = CompletableFuture.completedFuture(Unit).thenApply { action() }
+    override fun capture(isCurrent: () -> Boolean, step: () -> Boolean): CompletableFuture<Unit> = onMain {
+        do {
+            check(isCurrent())
+        } while (!step())
+    }
+    override fun isCurrent() = true
+}
+
+private data class TravelCall(
+    val sender: CommandSender,
+    val command: String,
+    val mode: GameMode,
+    val inventory: List<ItemStack?>,
+    val stillInEvent: Boolean,
+)
+
+private fun TttRoundFixture.recordTravel(player: Player): List<TravelCall> {
+    val calls = mutableListOf<TravelCall>()
+    val plugin = paper.createSimplePlugin("TravelProbe")
+    for (name in listOf("home", "spawn")) {
+        val command = PluginCommandUtils.createPluginCommand(name, plugin)
+        command.setExecutor { sender, _, label, args ->
+            calls += TravelCall(sender, (listOf(label) + args).joinToString(" "), player.gameMode,
+                player.inventory.contents.map { it?.clone() }, service.isParticipant(player.uniqueId) || service.escrowPending(player.uniqueId))
+            true
+        }
+        paper.server.commandMap.register("travelprobe", command) shouldBe true
+    }
+    return calls
+}

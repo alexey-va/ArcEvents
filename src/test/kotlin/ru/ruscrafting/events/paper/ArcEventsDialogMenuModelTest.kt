@@ -57,7 +57,7 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             val displayed = mutableListOf<PaperDialogScreen>()
             val layouts = ArcEventsMenuLayouts(root)
             val clicks = mutableListOf<Pair<EventsView, Int>>()
-            val menu = ArcEventsDialogMenu(mockk<PaperDialogRuntime>(), service, locale, { settings },
+            val menu = ArcEventsDialogMenu(mockk<PaperDialogRuntime>(relaxUnitFun = true), service, locale, { settings },
                 { _, view, slot -> clicks += view to slot }, ClientProtocolResolver { 771 }, { false },
                 mainSlot = { layouts.slot(EventsView.Main, it) }) { _, screen, _, _, _ -> displayed += screen }
 
@@ -133,9 +133,10 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             val route = EventEntryStatus(reserved, busy)
             menu.openFishing(player, route, {}, checkEntry = { checks++ }) shouldBe true
             displayed.last().buttons.map { it.id.value } shouldBe listOf("action_menu_event_check_route_name", "rules_fishing")
-            val tooltip = plain.serialize(displayed.last().buttons.first().tooltip)
-            tooltip shouldBe "Повторить вход в ваш матч или возврат после него."
-            plain.serialize(displayed.last().body.first().text) shouldContain "Ожидайте перехода"
+            val exit = displayed.last().buttons.first()
+            plain.serialize(exit.label) shouldBe "Выйти из события"
+            plain.serialize(exit.tooltip) shouldBe "Отменить вход или выйти из прошлого матча."
+            plain.serialize(displayed.last().body.first().text) shouldContain "Матч скоро начнётся."
             displayed.last().buttons.first().onClick.handle(click)
             menu.openTtt(player, route, eventMenuPlan(reserved, true, false, false, false, false, false, false, false),
                 Component.text("Inferno"), checkEntry = { checks++ }) shouldBe true
@@ -189,7 +190,15 @@ class ArcEventsDialogMenuModelTest : StringSpec({
                 manage.onClick.handle(click)
                 clicks.last() shouldBe (view to MODE_ADMIN_SLOT)
             }
+            every { service.activeMatchId() } returns "match-one"
+            every { service.leave(player) } returns Unit
             menu.open(player, EventsView.Apocalypse) shouldBe true
+            val leave = displayed.last().buttons.single { it.id.value == "action_menu_event_check_route_name" }
+            leave.onClick.handle(click)
+            verify(exactly = 1) { service.leave(player) }
+            every { service.activeMatchId() } returns "match-two"
+            leave.onClick.handle(click)
+            verify(exactly = 1) { service.leave(player) }
             displayed.last().buttons.single { it.id.value == panel }.onClick.handle(click)
             clicks.last() shouldBe (EventsView.Apocalypse to MODE_ADMIN_SLOT)
         } finally {

@@ -11,10 +11,12 @@ import net.kyori.adventure.text.Component
 import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.World
+import org.bukkit.command.PluginCommandUtils
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerRespawnEvent
 import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause
@@ -24,6 +26,8 @@ import org.bukkit.persistence.PersistentDataType
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.PaperArcRuntime
 import ru.arc.core.Tasks
+import ru.arc.paper.network.BackendTransfer
+import ru.arc.paper.network.BackendTransferResult
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.playerstate.PaperLocationSnapshot
@@ -38,6 +42,8 @@ import ru.ruscrafting.events.domain.apocalypse.ApocalypseLayout
 import ru.ruscrafting.events.domain.apocalypse.ApocalypsePoint
 import ru.ruscrafting.events.domain.apocalypse.ApocalypseWorldLayout
 import ru.ruscrafting.events.paper.EventWork
+import ru.ruscrafting.events.paper.EventStateProtection
+import ru.ruscrafting.events.network.QueueState
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -203,11 +209,299 @@ class ApocalypseColdStartTest : FunSpec({
         }
     }
 
+    test("disconnect parks the common expedition before releasing an ordinary login and only explicit entry wakes it") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("SleepingExpedition")
+            val home = paper.addSimpleWorld("world")
+            val expedition = paper.expeditionWorld()
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val player = paper.addPlayer("Survivor")
+                val id = player.uniqueId
+                paper.addPlayer("Bystander")
+                val store = ApocalypseStorage(plugin.dataFolder.toPath())
+                val codec = PaperPlayerStateCodec()
+                val states = PaperPlayerStateService()
+                player.teleport(expedition.spawnLocation) shouldBe true
+                player.inventory.setItem(0, ItemStack.of(Material.BREAD))
+                val backpack = states.captureEnvelope(player, 1)
+                store.save(ApocalypsePlayerRecord(id.toString(), "parkour", ApocalypsePlayerPhase.PARKED, null, backpack))
+                player.teleport(home.spawnLocation) shouldBe true
+                player.gameMode = GameMode.CREATIVE
+                player.inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3))
+                val settings = coldSettings(NodeMode.HOST)
+                val released = mutableListOf<UUID>()
+                val transfers = mutableListOf<String>()
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, InMemoryRedis(), mockk(),
+                    occupied = { false }, queued = { CompletableFuture.completedFuture(null) },
+                    returnToOrigin = { _, server -> transfers.add(server) }, sourceLayout = testLayout(), chunkTickets = mockk(),
+                    onInventoryReleased = { released += it.uniqueId }).use { runtime ->
+                    runtime.start()
+                    runtime.useTestWorld(expedition)
+                    paper.awaitHostJoins(runtime)
+                    runtime.enter(player, "spawn")
+                    paper.advanceUntil("admitted to the common world") { runtime.isPlaying(id) }
+                    val active = requireNotNull(store.load(id))
+                    player.inventory.getItem(0)?.type shouldBe Material.BREAD
+                    player.inventory.setItem(0, ItemStack.of(Material.EMERALD, 7))
+                    val position = player.location.clone().add(7.0, 0.0, 5.0)
+                    player.teleport(position) shouldBe true
+                    val write = CompletableFuture<Unit>()
+                    work.delayNextWrite = write
+                    // MockBukkit's disconnect() marks its player offline before it dispatches the event.
+                    paper.callEvent(PlayerQuitEvent(player, Component.empty(), PlayerQuitEvent.QuitReason.DISCONNECTED))
+                    runtime.isPlaying(id) shouldBe false
+                    player.disconnect() shouldBe true
+                    val paused = runtime.qaStatus().substringAfter(" tick=").substringBefore(' ')
+                    paper.performTicks(40)
+                    runtime.qaStatus() shouldContain " tick=$paused "
+                    player.reconnect() shouldBe true
+                    paper.performTicks(5)
+                    runtime.isBusy(id) shouldBe true
+                    released shouldBe emptyList()
+                    store.load(id) shouldBe active
+                    write.complete(Unit)
+                    requireNotNull(store.load(id)).phase shouldBe ApocalypsePlayerPhase.RETURNING
+                    paper.advanceUntil("original inventory released to the new activity") { !runtime.isBusy(id) }
+                    released shouldBe listOf(id)
+                    runtime.isPlaying(id) shouldBe false
+                    player.world shouldBe home
+                    player.gameMode shouldBe GameMode.CREATIVE
+                    player.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
+                    val parked = requireNotNull(store.load(id))
+                    parked.phase shouldBe ApocalypsePlayerPhase.PARKED
+                    parked.origin shouldBe active.origin
+                    parked.returnPending shouldBe false
+                    codec.decode(requireNotNull(parked.expedition)).storage[0] shouldBe ItemStack.of(Material.EMERALD, 7)
+                    paper.performTicks(105)
+                    transfers shouldBe emptyList()
+                    runtime.qaStatus() shouldContain " tick=$paused "
+                    runtime.enter(player)
+                    paper.advanceUntil("explicit re-entry with the saved backpack") { runtime.isPlaying(id) }
+                    player.location shouldBe position
+                    player.inventory.getItem(0) shouldBe ItemStack.of(Material.EMERALD, 7)
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
+    test("relay travel and leave cancel outstanding admissions, while a quit leaves time for proxy handoff") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("RelayCancellation")
+            paper.addSimpleWorld("world")
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val player = paper.addPlayer("Traveller")
+                val id = player.uniqueId
+                val redis = InMemoryRedis()
+                redis.saveMapEntries("arc:events:apocalypse:host:v1", "parkour", System.currentTimeMillis().toString()).join()
+                fun ticket() = redis.loadMapEntries("arc:events:apocalypse:arrivals:v1", id.toString()).join().single()
+                val queue = CompletableFuture<QueueState?>()
+                var transfers = 0
+                val transfer = mockk<BackendTransfer> {
+                    every { connect(any(), any()) } answers { transfers++; BackendTransferResult.SENT }
+                }
+                val settings = coldSettings(NodeMode.RELAY)
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(), work, redis, transfer,
+                    occupied = { false }, queued = { queue }, returnToOrigin = { _, _ -> false }, chunkTickets = mockk()).use { runtime ->
+                    runtime.start()
+                    paper.server.pluginManager.registerEvents(EventStateProtection({ runtime.isBusy(it.uniqueId) }, runtime::allowsRecoveryCommand), plugin)
+                    runtime.enter(player)
+                    paper.callEvent(PlayerCommandPreprocessEvent(player, "/arcevents leave")).isCancelled shouldBe false
+                    runtime.command(player, listOf("leave")) shouldBe true
+                    queue.complete(null)
+                    paper.performTicks(5)
+                    transfers shouldBe 0
+                    for (command in listOf("/home BirchHouse", "/spawn", "/arcevents leave")) {
+                        runtime.enter(player)
+                        paper.advanceUntil("source issued a ticket") { !runtime.isBusy(id) && ticket() != null }
+                        paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe false
+                        if (command.endsWith("leave")) runtime.command(player, listOf("leave")) shouldBe true
+                        paper.advanceUntil("cancelled the exact source ticket") { ticket() == null }
+                    }
+                    paper.performTicks(110)
+                    transfers shouldBe 3
+                    runtime.enter(player)
+                    paper.advanceUntil("last submitted ticket") { !runtime.isBusy(id) && ticket() != null }
+                    player.disconnect() shouldBe true
+                    paper.performTicks(110)
+                    (ticket() != null) shouldBe true
+                    paper.performTicks(500)
+                    paper.advanceUntil("retired an unused ticket after quit") { ticket() == null }
+                    transfers shouldBe 4
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
+    test("host travel during login and leave before inventory application prevent a late admission") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("HostCancellation")
+            val home = paper.addSimpleWorld("world")
+            val common = paper.expeditionWorld()
+            val player = paper.addPlayer("Traveller")
+            val id = player.uniqueId
+            player.inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3))
+            val store = ApocalypseStorage(plugin.dataFolder.toPath())
+            val redis = InMemoryRedis()
+            val key = "arc:events:apocalypse:arrivals:v1"
+            fun issue() = redis.saveMapEntries(key, id.toString(),
+                """{"playerId":"$id","host":"parkour","origin":"spawn","nonce":"${UUID.randomUUID()}","at":${System.currentTimeMillis()}}""").join()
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val settings = coldSettings(NodeMode.HOST)
+                val transfers = mutableListOf<String>()
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, redis, mockk(),
+                    occupied = { false }, queued = { CompletableFuture.completedFuture(null) },
+                    returnToOrigin = { _, server -> transfers.add(server) }, sourceLayout = testLayout(), chunkTickets = mockk()).use { runtime ->
+                    issue()
+                    runtime.start()
+                    runtime.useTestWorld(common)
+                    paper.server.pluginManager.registerEvents(EventStateProtection({ runtime.isBusy(it.uniqueId) }, runtime::allowsRecoveryCommand), plugin)
+                    for (command in listOf("/home BirchHouse", "/spawn", "/arcevents leave")) {
+                        if (command != "/home BirchHouse") {
+                            player.disconnect() shouldBe true
+                            issue()
+                            player.reconnect() shouldBe true
+                        }
+                        runtime.isBusy(id) shouldBe false
+                        paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe false
+                        if (command.endsWith("leave")) runtime.command(player, listOf("leave"))
+                        paper.awaitHostJoins(runtime)
+                        paper.performTicks(10)
+                        redis.loadMapEntries(key, id.toString()).join().single() shouldBe null
+                        runtime.isPlaying(id) shouldBe false
+                        store.load(id) shouldBe null
+                    }
+                    for (writing in listOf(false, true)) {
+                        val write = CompletableFuture<Unit>()
+                        if (writing) work.delayNextWrite = write
+                        runtime.enter(player, queueChecked = true)
+                        if (writing) paper.advanceUntil("origin snapshot awaiting commit") { work.delayNextWrite == null }
+                        runtime.isBusy(id) shouldBe true
+                        paper.callEvent(PlayerCommandPreprocessEvent(player, "/arcevents leave")).isCancelled shouldBe false
+                        runtime.command(player, listOf("leave")) shouldBe true
+                        write.complete(Unit)
+                        paper.advanceUntil("admission cancelled") { !runtime.isBusy(id) }
+                        runtime.isPlaying(id) shouldBe false
+                        player.world shouldBe home
+                        player.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
+                        store.load(id)?.phase shouldBe if (writing) ApocalypsePlayerPhase.PARKED else null
+                    }
+                    transfers shouldBe emptyList()
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
+    test("campaign home and spawn run once with the restored inventory even during a pending exit") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("CampaignTravel")
+            val home = paper.addSimpleWorld("world")
+            val common = paper.expeditionWorld()
+            val player = paper.addPlayer("Traveller")
+            val id = player.uniqueId
+            val campaign = paper.expeditionWorld("arcevents_campaign_" + id.toString().replace("-", ""))
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val settings = coldSettings(NodeMode.HOST)
+                val store = ApocalypseStorage(plugin.dataFolder.toPath())
+                player.teleport(campaign.spawnLocation) shouldBe true
+                player.inventory.setItem(0, ItemStack.of(Material.BREAD))
+                val backpack = PaperPlayerStateService().captureEnvelope(player, 1)
+                store.save(ApocalypsePlayerRecord(id.toString(), "spawn", ApocalypsePlayerPhase.PARKED, null, backpack, campaignOwner = id.toString()))
+                player.teleport(home.spawnLocation) shouldBe true
+                player.inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3))
+                val transfers = mutableListOf<String>()
+                val calls = mutableListOf<String>()
+                val redis = InMemoryRedis()
+                fun receipt() = redis.loadMapEntries("arc:events:apocalypse:returns:v1", id.toString()).join().single()
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, redis, mockk(),
+                    occupied = { false }, queued = { CompletableFuture.completedFuture(null) }, campaignsReady = { true },
+                    returnToOrigin = { _, server -> transfers.add(server) }, sourceLayout = testLayout(), chunkTickets = mockk()).use { runtime ->
+                    runtime.start()
+                    runtime.useTestWorld(common)
+                    val realm = runtime.javaClass.getDeclaredMethod("realm", UUID::class.java).also { it.isAccessible = true }
+                    (realm.invoke(runtime, id) as ApocalypseRuntime).useTestWorld(campaign)
+                    paper.server.pluginManager.registerEvents(EventStateProtection({ runtime.isBusy(it.uniqueId) }, runtime::allowsRecoveryCommand), plugin)
+                    for (name in listOf("home", "spawn")) {
+                        val command = PluginCommandUtils.createPluginCommand(name, plugin)
+                        command.setExecutor { sender, _, label, args ->
+                            sender shouldBe player
+                            runtime.isBusy(id) shouldBe false
+                            runtime.isPlaying(id) shouldBe false
+                            player.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
+                            calls += (listOf(label) + args).joinToString(" ")
+                            true
+                        }
+                        paper.server.commandMap.register("campaigntravel", command) shouldBe true
+                    }
+                    paper.awaitHostJoins(runtime)
+                    for (mode in listOf(GameMode.SURVIVAL, GameMode.CREATIVE)) for (command in listOf("home BirchHouse", "spawn")) {
+                        player.gameMode = mode
+                        runtime.enterDestination(player, ApocalypseDestination(), "spawn")
+                        paper.advanceUntil("campaign admission") { runtime.isPlaying(id) }
+                        player.gameMode = mode
+                        val write = CompletableFuture<Unit>()
+                        if (mode == GameMode.CREATIVE) runtime.leave(player)
+                        work.delayNextWrite = write
+                        if (mode == GameMode.CREATIVE) paper.advanceUntil("restoration awaiting durable receipt") { !runtime.isPlaying(id) }
+                        paper.callEvent(PlayerCommandPreprocessEvent(player, "/$command")).isCancelled shouldBe true
+                        calls shouldBe emptyList()
+                        write.complete(Unit)
+                        paper.advanceUntil("travel after inventory receipt") { calls.isNotEmpty() }
+                        paper.performTicks(101)
+                        calls shouldBe listOf(command)
+                        calls.clear()
+                        player.gameMode shouldBe mode
+                        store.load(id)?.returnPending shouldBe false
+                        transfers shouldBe emptyList()
+                    }
+                    fun strandedReturn() {
+                        transfers.clear()
+                        runtime.enterDestination(player, ApocalypseDestination(), "spawn")
+                        paper.advanceUntil("campaign admission before return") { runtime.isPlaying(id) }
+                        runtime.leave(player)
+                        paper.advanceUntil("initial proxy dispatch") { transfers.isNotEmpty() }
+                        store.load(id)?.returnPending shouldBe true
+                        (receipt() != null) shouldBe true
+                    }
+                    for (command in listOf("home BirchHouse", "spawn")) {
+                        strandedReturn()
+                        paper.callEvent(PlayerCommandPreprocessEvent(player, "/$command")).isCancelled shouldBe true
+                        paper.advanceUntil("travel superseded the outstanding return") { calls.isNotEmpty() && receipt() == null }
+                        paper.performTicks(220)
+                        transfers shouldBe listOf("spawn")
+                        calls shouldBe listOf(command)
+                        calls.clear()
+                        store.load(id)?.returnPending shouldBe false
+                    }
+                    strandedReturn()
+                    paper.advanceUntil("return attempts exhausted") { store.load(id)?.returnPending == false && receipt() == null }
+                    paper.performTicks(110)
+                    transfers shouldBe listOf("spawn", "spawn")
+                    strandedReturn()
+                    player.disconnect() shouldBe true
+                    player.reconnect() shouldBe true
+                    paper.awaitHostJoins(runtime)
+                    paper.advanceUntil("old route retired without dispatch") { receipt() == null && !runtime.isBusy(id) }
+                    paper.performTicks(220)
+                    transfers shouldBe listOf("spawn")
+                    store.load(id)?.returnPending shouldBe false
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
     test("an active admin teleport restores the origin before moving to the requested player and skips the proxy return") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ExpeditionAdminExit")
             paper.addSimpleWorld("world")
-            val expedition = paper.addSimpleWorld("arcevents_apocalypse_v2")
+            val expedition = paper.expeditionWorld()
             val destination = paper.addSimpleWorld("staff_destination")
             PaperArcRuntime.installScheduling(plugin)
             val work = ColdStartWork()
@@ -230,17 +524,24 @@ class ApocalypseColdStartTest : FunSpec({
                 admin.persistentDataContainer.set(visit, PersistentDataType.STRING, expedition.uid.toString())
                 val settings = coldSettings(NodeMode.HOST)
                 val transfers = mutableListOf<String>()
-                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, InMemoryRedis(), mockk(),
+                val redis = InMemoryRedis()
+                redis.saveMapEntries("arc:events:apocalypse:arrivals:v1", admin.uniqueId.toString(),
+                    """{"playerId":"${admin.uniqueId}","host":"parkour","origin":"spawn","nonce":"${UUID.randomUUID()}","at":${System.currentTimeMillis()}}""").join()
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, redis, mockk(),
                     occupied = { false }, queued = { CompletableFuture.completedFuture(null) },
                     returnToOrigin = { _, server -> transfers.add(server) },
                     sourceLayout = testLayout(), chunkTickets = mockk()).use { runtime ->
                     runtime.start()
                     runtime.useTestWorld(expedition)
                     admin.teleport(target, TeleportCause.COMMAND) shouldBe false
-                    paper.advanceUntil("existing expedition resumed") { runtime.isPlaying(admin.uniqueId) }
+                    paper.advanceUntil("fresh ticket admitted after the interrupted inventory was restored") { runtime.isPlaying(admin.uniqueId) }
+                    val admitted = requireNotNull(journal.load(admin.uniqueId))
+                    (admitted.nativeSession == session) shouldBe false
+                    admitted.originServer shouldBe "spawn"
+                    admin.inventory.getItem(0)?.type shouldBe Material.IRON_AXE
                     admin.persistentDataContainer.has(visit) shouldBe false
                     permission.setPermission("arcevents.admin", false)
-                    admin.teleport(target, TeleportCause.COMMAND) shouldBe false
+                    admin.teleport(target, TeleportCause.ENDER_PEARL) shouldBe false
                     runtime.isBusy(admin.uniqueId) shouldBe false
                     permission.setPermission("arcevents.admin", true)
                     val visitor = paper.addPlayer("Supervisor")
@@ -261,7 +562,7 @@ class ApocalypseColdStartTest : FunSpec({
                     runtime.isBusy(admin.uniqueId) shouldBe false
                     val parked = requireNotNull(journal.load(admin.uniqueId))
                     parked.phase shouldBe ApocalypsePlayerPhase.PARKED
-                    parked.origin shouldBe origin
+                    parked.origin shouldBe admitted.origin
                     PaperPlayerStateCodec().decode(requireNotNull(parked.expedition)).storage[0]?.type shouldBe Material.IRON_AXE
                     parked.returnPending shouldBe false
                     transfers shouldBe emptyList()
@@ -368,23 +669,19 @@ class ApocalypseColdStartTest : FunSpec({
                     runtime.isBusy(survivor.uniqueId) shouldBe true
                     runtime.isBusy(orphan.uniqueId) shouldBe true
                     runtime.isBusy(ordinary.uniqueId) shouldBe false
-                    paper.advanceUntil("host join reconciliation") {
-                        runtime.allowsRecoveryCommand(survivor, "/arcevents apocalypse recover")
-                    }
+                    paper.advanceUntil("host restores the original inventory without loading the expedition") { !runtime.isBusy(survivor.uniqueId) }
+                    paper.awaitHostJoins(runtime)
                     runtime.ready shouldBe false
-                    runtime.allowsRecoveryCommand(survivor, "/events leave") shouldBe true
-                    runtime.allowsRecoveryCommand(survivor, "/arcevents:events apocalypse recover") shouldBe true
-                    runtime.allowsRecoveryCommand(survivor, "/events menu") shouldBe false
-                    runtime.allowsRecoveryCommand(survivor, "/other:events leave") shouldBe false
+                    runtime.allowsRecoveryCommand(orphan, "/events leave") shouldBe true
+                    runtime.allowsRecoveryCommand(orphan, "/arcevents:events apocalypse recover") shouldBe true
+                    runtime.allowsRecoveryCommand(orphan, "/events menu") shouldBe false
+                    runtime.allowsRecoveryCommand(orphan, "/other:events leave") shouldBe false
                     runtime.tryOpenMenu(survivor) shouldBe false
                     runtime.command(ordinary, listOf("fishing")) shouldBe false
                     runtime.enter(ordinary)
                     redis.loadMapEntries("arc:events:apocalypse:host:v1", "parkour").join().single() shouldBe "0"
                     runtime.isPlaying(survivor.uniqueId) shouldBe false
-                    runtime.isBusy(survivor.uniqueId) shouldBe true
-                    survivor.inventory.getItem(0)?.type shouldBe Material.IRON_AXE
-                    runtime.command(survivor, listOf("apocalypse", "recover")) shouldBe true
-                    paper.advanceUntil("acknowledged origin restoration") { !runtime.isBusy(survivor.uniqueId) }
+                    runtime.command(orphan, listOf("apocalypse", "recover")) shouldBe true
                     survivor.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
                     val parked = requireNotNull(journal.load(survivor.uniqueId))
                     parked.phase shouldBe ApocalypsePlayerPhase.PARKED
@@ -407,7 +704,7 @@ class ApocalypseColdStartTest : FunSpec({
         }
     }
 
-    test("a guest reconnecting after a campaign emptied parks the actual backpack at the last campaign position") {
+    test("a guest reconnecting on the death screen parks the retained backpack at the last campaign position after respawn") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ColdCampaignGuest")
             val home = paper.addSimpleWorld("world")
@@ -430,22 +727,21 @@ class ApocalypseColdStartTest : FunSpec({
                 val record = ApocalypsePlayerRecord(guest.uniqueId.toString(), "parkour", ApocalypsePlayerPhase.ACTIVE, origin,
                     oldBackpack, nativeSession = nonce, campaignOwner = owner.toString())
                 store.save(record)
-                // Paper has brought the native expedition inventory to the default world after restart.
+                // Paper has brought the campaign's retained inventory to the default world after restart.
+                guest.health = 0.0
                 guest.inventory.setItem(0, ItemStack.of(Material.IRON_AXE))
                 guest.persistentDataContainer.set(native, PersistentDataType.STRING, nonce)
-                var aclReady = false
                 val settings = coldSettings(NodeMode.HOST)
                 ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(), work, InMemoryRedis(), mockk(),
                     occupied = { false }, queued = { error("Recovery is not a fresh admission") },
                     returnToOrigin = { _, _ -> error("Unexpected backend transfer") },
-                    sourceLayout = CompletableFuture(), chunkTickets = mockk(), campaignsReady = { aclReady },
-                    mayReopenCampaign = { _, _ -> false }).use { runtime ->
+                    sourceLayout = CompletableFuture(), chunkTickets = mockk(), campaignsReady = { false }).use { runtime ->
                     runtime.start()
                     paper.awaitHostJoins(runtime)
                     runtime.isBusy(guest.uniqueId) shouldBe true
                     store.load(guest.uniqueId) shouldBe record
-                    aclReady = true
-                    paper.advanceUntil("one-use guest safely returned to their native inventory") { !runtime.isBusy(guest.uniqueId) }
+                    guest.respawn()
+                    paper.advanceUntil("one-use guest returned without waiting for campaign access") { !runtime.isBusy(guest.uniqueId) }
                     runtime.isPlaying(guest.uniqueId) shouldBe false
                     guest.world shouldBe home
                     guest.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
@@ -503,6 +799,12 @@ class ApocalypseColdStartTest : FunSpec({
 })
 
 // MockBukkit supplies the loaded world; generator preparation is independent of the registered event and journal paths.
+private fun MockBukkitTestRuntime.expeditionWorld(worldName: String = "arcevents_apocalypse_v2") = object : org.mockbukkit.mockbukkit.world.WorldMock() {
+    init { name = worldName }
+    override fun getChunkAtAsync(x: Int, z: Int, generate: Boolean, urgent: Boolean): CompletableFuture<org.bukkit.Chunk> =
+        CompletableFuture.completedFuture(getChunkAt(x, z))
+}.also(server::addWorld)
+
 private fun testLayout() = CompletableFuture.completedFuture(mockk<ApocalypseLayout>(relaxed = true) {
     every { spawn } returns ApocalypsePoint(0, 64, 0)
     every { sitesNear(any(), any()) } returns emptyList()
@@ -535,9 +837,14 @@ private fun coldLocale() = mockk<ArcEventsLocale> {
 
 private class ColdStartWork : EventWork, AutoCloseable {
     private val main = LifecycleTaskScope()
+    var delayNextWrite: CompletableFuture<Unit>? = null
     override fun <T> onMain(action: () -> T) = main.callSync(action)
-    override fun <T> compute(action: () -> T): CompletableFuture<T> =
-        runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
+    override fun <T> compute(action: () -> T): CompletableFuture<T> {
+        val delay = delayNextWrite
+        delayNextWrite = null
+        return if (delay != null) delay.thenApply { action() }
+        else runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
+    }
     override fun capture(isCurrent: () -> Boolean, step: () -> Boolean): CompletableFuture<Unit> = error("Unexpected native capture")
     override fun isCurrent() = true
     override fun close() = main.close()

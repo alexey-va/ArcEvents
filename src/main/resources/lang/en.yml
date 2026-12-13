@@ -66,12 +66,12 @@ menu:
     join-name: <#9bd48d>Join queue
     join-lore:
     - <#e8dfd2>Take a place in the next match.
-    check-route-name: '<#ffffff>Check transfer'
+    check-route-name: '<#ff6b61>Leave event'
     check-route-lore:
     - ''
-    - '<#e8dfd2>Retry entering your match or returning after it.'
+    - '<#e8dfd2>Cancel joining or leave your previous match.'
     - ''
-    - '<#9bd48d>[▶] Click to check.'
+    - '<#ff6b61>[▶] Click to leave.'
     refresh-name: '<#ffffff>Refresh status'
     refresh-lore:
     - ''
@@ -107,7 +107,7 @@ menu:
     - <#e8dfd2>Leave the round and restore your previous player state.
     state:
       queued: '<#9bd48d>You are in the shared queue'
-      reserved: '<#f4d87a>Your place is reserved. Waiting for transfer.'
+      reserved: '<#e3b341>Your match will start soon.'
       arrived: '<#92bed8>Entry confirmed. Your match is getting ready.'
       matched: '<#7bd88f>in match'
       return_pending: '<#ff9f0f>returning after match'
@@ -382,7 +382,7 @@ queue:
   already: '<prefix> <#f4d87a>Already queued. Menu: <#86dcf1>/arcevents'
   left: <prefix> <#e8dfd2>You left the queue.
   not-queued: '<prefix> <#f4d87a>You are not queued. Menu: <#86dcf1>/arcevents'
-  leave-reserved: '<prefix> <#f4d87a>Your match is starting. Leave: <#86dcf1>/arcevents leave'
+  leave-reserved: '<prefix> <#ff9f0f>Leaving the event<#8c8c8c>. <#32d6ff>Please wait.'
   unavailable: <prefix> <#ff6b61>Queue unavailable. Try again later.
   full: <prefix> <#f4d87a>Queue full. Wait for the next match.
   reserved: <prefix> <#9bd48d>Your match is starting.
@@ -391,7 +391,7 @@ queue:
   start-insufficient: <prefix> <#f4d87a>Not enough players to start yet.
   start-arena-unavailable: <prefix> <#f4d87a>Map unavailable. Try again later.
   start-busy: <prefix> <#f4d87a>Another match is still running.
-  start-recovery-pending: '<prefix> <#f4d87a>Wait for your transfer or equipment recovery to finish.'
+  start-recovery-pending: '<prefix> <#ff9f0f>Joining a match or restoring gear. <#8c8c8c>Please wait.'
   start-network-failed: <prefix> <#ff6b61>Could not start the match. Try again.
   start-not-owner: <prefix> <#f4d87a>The queue creator starts the match.
   arena-selected: '<prefix> <#7bd88f>Next-round map: <arena><#f2f0e6>.'
@@ -696,7 +696,7 @@ admin:
   arena-selection-failed: '<prefix> <#c42323>Map <arena> cannot be selected: it is not ready or a match is active.'
   started: '<prefix> <#2bba43>Roster reservation started.'
   start-failed: '<prefix> <#c42323>Not enough players are queued.'
-  start-recovery-pending: '<prefix> <#f4d87a>Wait for your transfer or equipment recovery to finish.'
+  start-recovery-pending: '<prefix> <#ff9f0f>Wait for the match to start or your gear to return.'
   busy: '<prefix> <#ff9f0f>The HOST is running another match.'
   network-failed: '<prefix> <#c42323>Redis did not confirm the reservation.'
   stopped: '<prefix> <#2bba43>Match stopped. Recovery started.'
@@ -1366,7 +1366,7 @@ zombies:
       - '<#f4d87a>/events leave'
   builder-ready-on: '<#9bd48d>You are ready for practice. An admin can start it with your name.'
   builder-ready-off: '<#e8dfd2>You are no longer ready.'
-  builder-ready-world: '<#e8dfd2>This command is available in the builder world on Spawn.'
+  builder-ready-world: '<#e8dfd2>Use this command in builder_flat on Spawn or Parkour.'
   builder-ready-active: '<#e8dfd2>You are already in practice. Use /events leave to exit.'
   field:
     kit: '<#f2f0e6>Field workbench'
@@ -1470,7 +1470,7 @@ dialog:
   arena-pending: '<#f4d87a>The arena is not ready yet.'
   read-failed: '<#ff6b61>Could not check your event status.'
   other-match: '<#f4d87a>You are playing another event.'
-  linked-match: '<#92bed8>You have a place in an existing match.'
+  linked-match: '<#92bed8>You’re still on the roster for a match.'
   queue-facts: <#e8dfd2>Queued <#ffffff><queue><#e8dfd2> · To start <#ffffff><minimum>–<maximum>
   queue-status: <#e8dfd2><queue_state>
   ttt-overview: '<#c4abff>Inspect the bodies to find the traitors.'
@@ -1500,8 +1500,8 @@ dialog:
   - '<#e8dfd2>Search cities for gear and find shelter before the horde arrives.'
   - '<#e8dfd2>Your field guide points to nearby landmarks.'
   - ''
-  - '<#c4d58b>Return'
-  - '<#e8dfd2>/arcevents leave saves your expedition and takes you back.'
+  - '<#c4d58b>Save and exit'
+  - '<#92bed8>/arcevents leave<#e8dfd2>, <#92bed8>/home<#e8dfd2> or <#92bed8>/spawn'
   rules-ttt-0:
   - <#9bd48d>Innocent
   - <#e8dfd2>Survive and use evidence to find the traitors.
@@ -1616,7 +1616,7 @@ dialog:
   start-insufficient: <#f4d87a>Not enough players to start yet.
   start-arena-unavailable: <#f4d87a>Map unavailable. Try again later.
   start-busy: <#f4d87a>Another match is still running.
-  start-recovery-pending: '<#f4d87a>Wait for your transfer or equipment recovery to finish.'
+  start-recovery-pending: '<#f4d87a>Wait for the match to start or your gear to return.'
   start-network-failed: <#ff6b61>Could not start the match. Try again.
   start-not-owner: <#f4d87a>The queue creator starts the match.
   start-client-unsupported: <#e3b341>This expedition requires enabled dialogs and Java 1.21.6 or newer.
@@ -1772,14 +1772,15 @@ apocalypse:
     diamond-tool: '<#ffb277>Mine columbite with a diamond or netherite pickaxe.'
   occupied: '<#ffb277>Finish your match or wait for your gear to return.'
   queued: '<#ffb277>You are in the match queue.<newline>  <#e8dfd2>Use <#92bed8>/arcevents leave<#e8dfd2> to leave it.'
-  route-pending: '<#ffb277>Finish your current transfer first.<newline>  <#e8dfd2>Open an event page and select “Check transfer”.'
+  entry-cancelled: '<#e8dfd2>Apocalypse entry cancelled.'
+  route-pending: '<#ffb277>Another match is starting or ending.<newline>  <#e8dfd2>Try joining again in a moment.'
   queue-read-failed: '<#ffb277>Could not check your other events. Try again.'
   respawn-first: '<#ffb277>Respawn before entering the Apocalypse.'
   full: '<#ffb277>The Apocalypse world is full. Try again later.'
-  pending: '<#e8dfd2>Your transfer is in progress.'
+  pending: '<#e8dfd2>Please wait a moment.'
   unavailable: '<#ffb277>The apocalypse world is currently unavailable.'
   denied: '<#ffb277>This command requires a world administrator. To change the day, use a number from 1 to 10000.'
-  leave-first: '<#e8dfd2>Leave the apocalypse first with <#92bed8>/arcevents leave<#e8dfd2>.'
+  leave-first: '<#e8dfd2>Leave the expedition first.<newline>  <#92bed8>/arcevents leave<#e8dfd2>, <#92bed8>/home<#e8dfd2> or <#92bed8>/spawn'
   restore-pending: '<#ffb277>Your return is still pending. Your gear has been saved.'
   horde: '<#ff6b61><bold>Horde! <reset><#e8dfd2>Zombies are coming in waves. Take cover and ready your weapon.'
   field-off: '<#9bd48d>Force field disabled. The passage is open.'
