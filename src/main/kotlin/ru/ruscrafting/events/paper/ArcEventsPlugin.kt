@@ -46,6 +46,7 @@ import ru.ruscrafting.events.network.RedisEventNetworkRepository
 import ru.ruscrafting.events.paper.apocalypse.ApocalypseCampaignAccess
 import ru.ruscrafting.events.paper.apocalypse.ApocalypseCampaignControl
 import ru.ruscrafting.events.paper.apocalypse.ApocalypseRuntime
+import ru.ruscrafting.events.paper.apocalypse.PreparedApocalypsePlayers
 import java.nio.file.Files
 import java.util.logging.Level
 
@@ -194,13 +195,17 @@ open class ArcEventsPlugin : JavaPlugin() {
         val sourceLayout = if (settings.nodeMode == NodeMode.HOST)
             originalContent().layout(ru.ruscrafting.events.paper.apocalypse.ApocalypseSettings.load(dataFolder.resolve("apocalypse.yml")).seed)
         else null
-        repository.loadFirearmSoundPreset().whenComplete { preset, failure ->
+        val players: CompletableFuture<PreparedApocalypsePlayers?> =
+            if (host) activeWork.compute { PreparedApocalypsePlayers(root) } else CompletableFuture.completedFuture(null)
+        val preset = repository.loadFirearmSoundPreset()
+        CompletableFuture.allOf(players, preset).whenComplete { _, failure ->
             activeWork.onMain {
                 if (pluginRuntime !== lifecycle) return@onMain
                 if (failure != null) {
                     logger.log(Level.SEVERE, "ArcEvents startup preparation failed closed", failure)
                     server.pluginManager.disablePlugin(this)
-                } else activate(lifecycle, manager, repository, preset, recovery, points, activeWork, sourceLayout)
+                } else activate(lifecycle, manager, repository, preset.getNow(null), recovery, points, activeWork,
+                    sourceLayout, players.getNow(null))
             }
         }
     }
@@ -214,6 +219,7 @@ open class ArcEventsPlugin : JavaPlugin() {
         points: ArenaWeaponPointStore,
         activeWork: EventWork,
         sourceLayout: CompletableFuture<ApocalypseLayout>?,
+        preparedPlayers: PreparedApocalypsePlayers?,
     ) {
         try {
             val debug = ArcEventsDebug({ settings.debugEnabled }, logger::info)
@@ -401,7 +407,7 @@ open class ArcEventsPlugin : JavaPlugin() {
                 this,
             )
             server.pluginManager.registerEvents(activeService.arenaLogin, this)
-            apocalypseRuntime.start()
+            apocalypseRuntime.start(preparedPlayers)
             coordinator.start()
             activeService.start()
             preparing = false

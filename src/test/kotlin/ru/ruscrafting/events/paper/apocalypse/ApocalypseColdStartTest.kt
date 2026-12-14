@@ -153,9 +153,11 @@ class ApocalypseColdStartTest : FunSpec({
                     occupied = { it == occupied.uniqueId }, queued = { CompletableFuture.completedFuture(null) },
                     returnToOrigin = { _, _ -> false }, sourceLayout = testLayout(), chunkTickets = mockk(),
                     internalTeleport = arcadeTeleport::isAuthorized).use { runtime ->
-                    runtime.start()
+                    val prepared = PreparedApocalypsePlayers(plugin.dataFolder.toPath())
+                    runtime.start(prepared)
                     runtime.useTestWorld(expedition)
                     paper.awaitHostJoins(runtime)
+                    prepared.records[veteran.uniqueId] shouldBe receipt
                     ordinary.teleport(expedition.spawnLocation, TeleportCause.COMMAND) shouldBe false
                     occupied.teleport(expedition.spawnLocation, TeleportCause.COMMAND) shouldBe false
                     val captured = expedition.spawnLocation
@@ -188,6 +190,8 @@ class ApocalypseColdStartTest : FunSpec({
                     visitor.teleport(home.spawnLocation, TeleportCause.COMMAND) shouldBe true
                     visitor.persistentDataContainer.has(marker) shouldBe false
                     veteran.disconnect() shouldBe true
+                    prepared.records.containsKey(veteran.uniqueId) shouldBe true
+                    prepared.records[veteran.uniqueId] shouldBe null
                     veteran.recalculatePermissions()
                     veteran.reconnect() shouldBe true
                     runtime.isBusy(veteran.uniqueId) shouldBe false
@@ -205,6 +209,14 @@ class ApocalypseColdStartTest : FunSpec({
                     veteran.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 4)
                     veteran.persistentDataContainer.has(marker) shouldBe false
                     veteran.persistentDataContainer.has(native) shouldBe false
+                    veteran.disconnect() shouldBe true
+                    val archive = plugin.dataFolder.toPath().resolve("data/apocalypse/players/${veteran.uniqueId}.json")
+                    Files.move(archive, archive.resolveSibling("missing-receipt"))
+                    veteran.recalculatePermissions()
+                    veteran.reconnect() shouldBe true
+                    paper.awaitHostJoins(runtime)
+                    runtime.isBusy(veteran.uniqueId) shouldBe true
+                    veteran.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 4)
                 }
             } finally { work.close(); Tasks.reset() }
         }

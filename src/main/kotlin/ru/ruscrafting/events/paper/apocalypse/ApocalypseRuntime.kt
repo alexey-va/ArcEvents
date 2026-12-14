@@ -121,7 +121,8 @@ class ApocalypseRuntime internal constructor(
     private val network: ApocalypseNetwork = parent?.network ?: ApocalypseNetwork(redis, config, transfer, work)
     private val tasks = LifecycleTaskScope()
     // One host journal and one native inventory owner per player, even during a cross-campaign admission.
-    private val players: MutableMap<UUID, ApocalypsePlayerRecord> = parent?.players ?: linkedMapOf()
+    private var players: MutableMap<UUID, ApocalypsePlayerRecord?> = parent?.players ?: linkedMapOf()
+    private var playerRevision = 0L
     private val busy: MutableSet<UUID> = parent?.busy ?: linkedSetOf()
     private val moving: MutableSet<UUID> = parent?.moving ?: linkedSetOf()
     private val playerOperations: MutableSet<UUID> = parent?.playerOperations ?: linkedSetOf()
@@ -129,7 +130,7 @@ class ApocalypseRuntime internal constructor(
     private class ReturnOperation(var nonce: String? = null, var cancelled: Boolean = false)
     private val returnOperations: MutableMap<UUID, ReturnOperation> = parent?.returnOperations ?: mutableMapOf()
     private val returnWindows = mutableMapOf<UUID, Any>()
-    private val returnReceipts: MutableSet<UUID> = parent?.returnReceipts ?: linkedSetOf()
+    private var returnReceipts: MutableSet<UUID> = parent?.returnReceipts ?: linkedSetOf()
     private val playerSaves: MutableMap<UUID, CompletableFuture<Unit>> = parent?.playerSaves ?: mutableMapOf()
     private val joining: MutableSet<UUID> = parent?.joining ?: mutableSetOf()
     private val admissions: MutableMap<UUID, ApocalypseRuntime> = parent?.admissions ?: mutableMapOf()
@@ -330,14 +331,17 @@ class ApocalypseRuntime internal constructor(
         return parts.drop(1) == listOf("leave") || parts.drop(1) in listOf(listOf("apocalypse", "leave"), listOf("apocalypse", "recover"))
     }
 
+    fun start() = start(if (host) PreparedApocalypsePlayers(plugin.dataFolder.toPath()) else null)
+
     /** Identify native inventory owners before the arcade listeners start admitting players. */
-    fun start() {
+    internal fun start(prepared: PreparedApocalypsePlayers?) {
         check(parent == null && !closed && !opened)
         if (host) {
             requireNotNull(sourceLayout) { "Apocalypse host requires original generation content" }
             require(!options.world.startsWith(CAMPAIGN_WORLD_PREFIX)) { "Common world uses the personal campaign namespace" }
-            storage = ApocalypseStorage(plugin.dataFolder.toPath()).also { players.putAll(it.loadPlayers()) }
-            players.filterValues { it.returnTicket != null }.keys.forEach(returnReceipts::add)
+            storage = requireNotNull(prepared).storage
+            players = prepared.records
+            returnReceipts = prepared.receipts
         }
         opened = true
         plugin.server.pluginManager.registerEvents(this, plugin)
@@ -639,11 +643,18 @@ class ApocalypseRuntime internal constructor(
         if (inspectingWorldReset) return reply(ApocalypseWorldResetPlan.blocked("scan_running"))
         ApocalypseWorldResetPlan.targetProblem(source.name, target)?.let { return reply(ApocalypseWorldResetPlan.blocked(it)) }
         val snapshot = players.toMap()
-        val plan = ApocalypseWorldResetPlan(source.name, source.uid, options.seed, target, snapshot.values)
+        val revision = playerRevision
+        val sourceName = source.name
+        val sourceId = source.uid
+        val store = requireNotNull(storage)
         val worlds = plugin.server.worldContainer.toPath()
         val root = plugin.dataFolder.toPath()
         inspectingWorldReset = true
-        plan.inspect(worlds, root, work).whenComplete { _, failure -> work.onMain {
+        val inspection = work.compute {
+            ApocalypseWorldResetPlan(sourceName, sourceId, options.seed, target, store.inspectionRecords(snapshot))
+        }
+            .thenCompose { plan -> plan.inspect(worlds, root, work).thenApply { plan } }
+        inspection.whenComplete { plan, failure -> work.onMain {
             inspectingWorldReset = false
             if (!opened) return@onMain
             if (failure != null) {
@@ -654,7 +665,7 @@ class ApocalypseRuntime internal constructor(
                 val busyPlayers = busy + joining + playerOperations + recoveryOperations + returnOperations.keys + pendingSaves
                 val targetUsed = plugin.server.getWorld(target) != null || config().arenas.any { it.world.equals(target, true) }
                 val readout = plan.readout(source.players.size, active.size, busyPlayers.size, checkpointPending, targetUsed,
-                    changed = !ready || world !== source || players != snapshot)
+                    changed = !ready || world !== source || playerRevision != revision || players != snapshot)
                 if (!readout.ready || authorized == null) reply(readout.message)
                 else if (authorized()) stageWorldReset(target, plan, worlds, root, reply)
             }
@@ -1124,13 +1135,23 @@ class ApocalypseRuntime internal constructor(
         } }
     }
 
+    private fun readAfterSaves(id: UUID, pending: CompletableFuture<Unit>?): CompletableFuture<ApocalypsePlayerRecord?> {
+        val known = id in players
+        return (pending ?: CompletableFuture.completedFuture(Unit)).handle { _, _ -> Unit }
+            .thenCompose { work.compute {
+                val record = requireNotNull(storage).load(id)
+                // A missing archive is not a first visit. Never replace a known inventory with an empty one.
+                require(!known || record != null) { "Missing apocalypse player journal" }
+                record
+            } }
+    }
+
     private fun retryRecovery(player: Player, rejectedOrigin: String? = null) {
         if (!host) { message(player, "restore-pending"); return }
         if (!recoveryOperations.add(player.uniqueId)) return
         admissions.remove(player.uniqueId)
         val pending = playerSaves[player.uniqueId]
-        (pending ?: CompletableFuture.completedFuture(Unit)).handle { _, _ -> Unit }
-            .thenCompose { work.compute { storage!!.load(player.uniqueId) } }.whenComplete { record, failure -> work.onMain {
+        readAfterSaves(player.uniqueId, pending).whenComplete { record, failure -> work.onMain {
             if (!currentPlayer(player)) return@onMain
             recoveryOperations -= player.uniqueId
             if (failure != null) { log("recovery-read player=${player.uniqueId}", failure); message(player, "restore-pending") }
@@ -1242,8 +1263,8 @@ class ApocalypseRuntime internal constructor(
             if (!player.isOnline) return@onMain
             // A disconnect can race an accepted craft's worker write. Wait for that generation,
             // then read the journal: a failed/unknown write must not resume stale in-memory items.
-            val pending = playerSaves[player.uniqueId] ?: CompletableFuture.completedFuture(Unit)
-            pending.handle { _, _ -> Unit }.thenCompose { work.compute { requireNotNull(storage).load(player.uniqueId) } }
+            val pending = playerSaves[player.uniqueId]
+            readAfterSaves(player.uniqueId, pending)
                 .whenComplete { record, readFailure -> work.onMain join@ {
                     if (!opened || !player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player) return@join
                     if (readFailure != null) {
@@ -1254,7 +1275,7 @@ class ApocalypseRuntime internal constructor(
                         return@join
                     }
                     if (record == null) players.remove(player.uniqueId) else players[player.uniqueId] = record
-                    if (pending.isDone) playerSaves.remove(player.uniqueId, pending)
+                    if (pending?.isDone == true) playerSaves.remove(player.uniqueId, pending)
                     joining -= player.uniqueId
                     val requested = arrival.takeIf { !cancelledAdmissions.remove(player.uniqueId) && failure == null }
                     // Finish any interrupted inventory swap before admitting a new activity. An
@@ -1466,11 +1487,14 @@ class ApocalypseRuntime internal constructor(
         val saved = (playerSaves[id] ?: CompletableFuture.completedFuture(Unit)).handle { _, _ -> Unit }
             .thenCompose { work.compute { requireNotNull(storage).save(record); Unit } }
             .thenCompose { work.onMain {
-                players[id] = record
+                (parent ?: this).playerRevision++
+                players[id] = record.takeIf { it.requiredOffline() || plugin.server.getPlayer(id) != null }
                 if (record.returnTicket == null) returnReceipts.remove(id) else returnReceipts.add(id)
                 Unit
             } }
         playerSaves[id] = saved
+        // Failed writes must continue to fence the native inventory until a journal reread.
+        saved.thenRun { work.onMain { playerSaves.remove(id, saved) } }
         return saved
     }
 
@@ -2001,6 +2025,7 @@ class ApocalypseRuntime internal constructor(
         session.trackedGuides.remove(id)
         session.automaticGuides.remove(id)
         session.compasses.remove(id)?.close()
+        if (players[id]?.requiredOffline() == false) players[id] = null
     }
     @EventHandler(priority = EventPriority.MONITOR)
     fun onChunk(event: ChunkLoadEvent) {

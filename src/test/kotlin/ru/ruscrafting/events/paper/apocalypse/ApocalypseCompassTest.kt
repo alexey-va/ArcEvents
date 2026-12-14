@@ -51,6 +51,33 @@ class ApocalypseCompassTest : StringSpec({
         }
     }
 
+    "moving without a target and looking up preserve the strip until the heading or route changes" {
+        MockBukkitTestRuntime.open().use { paper ->
+            paper.addSimpleWorld("world")
+            val player = paper.addPlayer("Explorer")
+            ApocalypseCompass(player).use { compass ->
+                player.teleport(Location(player.world, 4.5, 65.0, 0.5, 90f, 0f))
+                compass.refresh(null)
+                val bar = player.activeBossBars().single()
+                val plain = bar.name()
+                player.teleport(Location(player.world, 6.5, 64.0, 0.5, 90f, 60f))
+                compass.refresh(null)
+                (bar.name() === plain) shouldBe true
+                compass.refresh(guide)
+                bar.name() shouldBe CompassStrip.render(90f, -90.0, "◇", 0x9bd48d)
+                val tracked = bar.name()
+                player.teleport(player.location.apply { pitch = -60f })
+                compass.refresh(guide.copy(day = 2))
+                (bar.name() === tracked) shouldBe true
+                compass.refresh(null)
+                bar.name() shouldBe plain
+                player.teleport(player.location.apply { yaw = -45f })
+                compass.refresh(null)
+                bar.name() shouldBe CompassStrip.render(-45f, emptyList())
+            }
+        }
+    }
+
     "a nearby target above or below the player uses the dungeon's vertical markers" {
         MockBukkitTestRuntime.open().use { paper ->
             val player = paper.addPlayer("Climber")
@@ -60,6 +87,25 @@ class ApocalypseCompassTest : StringSpec({
                     compass.refresh(guide)
                     val color = if (glyph == "◇") 0x9bd48d else 0xffcf70
                     player.activeBossBars().single().name() shouldBe CompassStrip.render(-45f, -45.0, glyph, color)
+                }
+            }
+        }
+    }
+
+    "the cached scale and marker match the dungeon renderer through full turns and opposite offscreen arrows" {
+        MockBukkitTestRuntime.open().use { paper ->
+            val player = paper.addPlayer("Surveyor")
+            ApocalypseCompass(player).use { compass ->
+                // The exit lies due east. Crossing 90 degrees flips the off-screen arrow behind the player.
+                for (selection in listOf(null, guide, null)) {
+                    for (step in -362..362) {
+                        val yaw = step / 2f
+                        player.teleport(Location(player.world, 0.5, 64.0, 0.5, yaw, 0f))
+                        compass.refresh(selection)
+                        val expected = if (selection == null) CompassStrip.render(yaw, emptyList())
+                            else CompassStrip.render(yaw, -90.0, "◇", 0x9bd48d)
+                        player.activeBossBars().single().name() shouldBe expected
+                    }
                 }
             }
         }

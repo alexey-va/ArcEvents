@@ -1,11 +1,50 @@
 package ru.ruscrafting.events.paper.apocalypse
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import org.bukkit.Material
+import org.bukkit.inventory.ItemStack
+import ru.arc.paper.playerstate.PaperPlayerStateService
+import ru.arc.paper.testing.MockBukkitTestRuntime
 import java.nio.file.Files
 import java.util.UUID
 
 class ApocalypseJoinRecoveryTest : StringSpec({
+    "only settled receipts are evicted and inspection reloads the durable origin and expedition" {
+        MockBukkitTestRuntime.open().use { paper ->
+            paper.addSimpleWorld("world")
+            val root = Files.createTempDirectory("apocalypse-receipt-index-")
+            val store = ApocalypseStorage(root)
+            val states = PaperPlayerStateService()
+            val records = listOf("Parked", "Active", "Returning", "Ticket", "Pending").map { name ->
+                val player = paper.addPlayer(name)
+                val origin = states.captureEnvelope(player, 1)
+                player.inventory.setItem(0, ItemStack.of(Material.BREAD))
+                val expedition = states.captureEnvelope(player, 2)
+                val phase = when (name) {
+                    "Active" -> ApocalypsePlayerPhase.ACTIVE
+                    "Returning" -> ApocalypsePlayerPhase.RETURNING
+                    else -> ApocalypsePlayerPhase.PARKED
+                }
+                val record = ApocalypsePlayerRecord(player.uniqueId.toString(), "spawn", phase, origin, expedition,
+                    returnPending = name == "Ticket" || name == "Pending",
+                    returnTicket = if (name == "Ticket") UUID.randomUUID().toString() else null)
+                store.save(record)
+            }
+            val index = PreparedApocalypsePlayers(root)
+            val ids = records.map { UUID.fromString(it.playerId) }
+            index.records.keys shouldBe ids.toSet()
+            index.records[ids.first()] shouldBe null
+            records.drop(1).forEach { index.records[UUID.fromString(it.playerId)] shouldBe it }
+            index.receipts shouldBe setOf(ids[3])
+            index.storage.inspectionRecords(index.records).toSet() shouldBe records.toSet()
+            index.storage.load(ids.first()) shouldBe records.first()
+            Files.delete(root.resolve("data/apocalypse/players/${ids.first()}.json"))
+            shouldThrow<IllegalArgumentException> { index.storage.inspectionRecords(index.records) }
+        }
+    }
+
     "an existing parked return can acquire a receipt without replacing inventory records" {
         val root = Files.createTempDirectory("apocalypse-legacy-return-")
         val store = ApocalypseStorage(root)

@@ -27,6 +27,8 @@ data class ApocalypsePlayerRecord(
     val returnTicket: String? = null,
     val campaignOwner: String? = null,
 ) {
+    internal fun requiredOffline(): Boolean = phase != ApocalypsePlayerPhase.PARKED || returnPending
+
     fun validated() {
         UUID.fromString(playerId)
         nativeSession?.let(UUID::fromString)
@@ -37,7 +39,8 @@ data class ApocalypsePlayerRecord(
         ru.arc.network.BackendServerId.of(originServer)
         require(phase == ApocalypsePlayerPhase.PARKED || origin != null)
         val codec = PaperPlayerStateCodec()
-        listOfNotNull(origin, expedition).forEach { require(codec.validateEnvelope(it).toString() == playerId) }
+        if (origin != null) require(codec.validateEnvelope(origin).toString() == playerId)
+        if (expedition != null) require(codec.validateEnvelope(expedition).toString() == playerId)
     }
 }
 
@@ -62,11 +65,25 @@ class ApocalypseStorage(private val root: Path) {
         { require(it.format == 1 && it.seed == seed) },
     ).loadOrNull()?.objectives?.validated()?.campaignProgress()
 
-    fun loadPlayers(): Map<UUID, ApocalypsePlayerRecord> = players.loadAll().associate {
-        UUID.fromString(it.value.playerId) to it.value
+    /** Null marks a durable, settled receipt. A join always reads the full record before admission. */
+    internal fun loadPlayerIndex(): MutableMap<UUID, ApocalypsePlayerRecord?> = players.loadAll().associateTo(linkedMapOf()) {
+        val id = UUID.fromString(it.value.playerId)
+        require(it.recordId == id.toString()) { "Apocalypse player journal identity mismatch" }
+        id to it.value.takeIf(ApocalypsePlayerRecord::requiredOffline)
     }
+
+    /** A reset must still inspect every archived origin, including its world and compass references. */
+    internal fun inspectionRecords(snapshot: Map<UUID, ApocalypsePlayerRecord?>): List<ApocalypsePlayerRecord> =
+        snapshot.map { (id, cached) ->
+            cached ?: requireNotNull(load(id)).also {
+                require(!it.requiredOffline()) { "Archived player receipt changed" }
+            }
+        }
+
     fun save(record: ApocalypsePlayerRecord) = players.commit(record.playerId, record)
-    fun load(playerId: UUID): ApocalypsePlayerRecord? = players.loadOrNull(playerId.toString())
+    fun load(playerId: UUID): ApocalypsePlayerRecord? = players.loadOrNull(playerId.toString())?.also {
+        require(it.playerId == playerId.toString()) { "Apocalypse player journal identity mismatch" }
+    }
 
     fun saveExpedition(playerId: UUID, campaignOwner: UUID?, envelope: PaperPlayerStateEnvelope) {
         require(PaperPlayerStateCodec().validateEnvelope(envelope) == playerId)
@@ -84,6 +101,13 @@ class ApocalypseStorage(private val root: Path) {
         { bytes -> gson.fromJson(bytes.toString(Charsets.UTF_8), PaperPlayerStateEnvelope::class.java) },
         { value -> PaperPlayerStateCodec().validateEnvelope(value) },
     )
+}
+
+/** Prepared once on the host's storage worker, before any inventory can be acquired. */
+internal class PreparedApocalypsePlayers(root: Path) {
+    val storage = ApocalypseStorage(root)
+    val records = storage.loadPlayerIndex()
+    val receipts = records.entries.mapNotNullTo(linkedSetOf()) { (id, record) -> id.takeIf { record?.returnTicket != null } }
 }
 
 /** Retries the same immutable journal replacement. Native effects wait on one completion. */
