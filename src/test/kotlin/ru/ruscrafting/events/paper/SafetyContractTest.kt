@@ -288,14 +288,18 @@ class SafetyContractTest : StringSpec({
         listener.onMenuClick(first)
         verify(exactly = 1) { first.isCancelled = true }
         preview shouldBe false
-        for (frame in listOf("hip", "raise_1", "raise_2", "raise_3", "aim")) {
-            val queued = creative(cursor("arc:event_sights/vss_vintorez_$frame"))
+        val transient = listOf("hip", "raise_1", "raise_2", "raise_3", "aim", "reload_00", "reload_39").map { "vss_vintorez_$it" } +
+            listOf("packed/gold_guns/gold_g3a3_hip", "packed/gold_guns/gold_toz_34_fire_raw_3")
+        for (model in transient) {
+            val queued = creative(cursor("arc:event_sights/$model"))
             listener.onMenuClick(queued)
             verify(exactly = 1) { queued.isCancelled = true }
         }
-        val ordinary = creative(cursor("minecraft:stone"))
-        listener.onMenuClick(ordinary)
-        verify(exactly = 0) { ordinary.isCancelled = true }
+        for (model in listOf("minecraft:stone", "arc:event_sights/packed/gold_guns/gold_g3a3_raw", "arc:event_sights/packed/gold_guns/gold_toz_34_raw")) {
+            val ordinary = creative(cursor(model))
+            listener.onMenuClick(ordinary)
+            verify(exactly = 0) { ordinary.isCancelled = true }
+        }
         val unrelatedModel = creative(cursor("arc:event_sights/unrelated_aim"))
         listener.onMenuClick(unrelatedModel)
         verify(exactly = 0) { unrelatedModel.isCancelled = true }

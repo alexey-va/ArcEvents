@@ -57,17 +57,32 @@ internal data class FirearmScopeTarget(val matchId: String?, val firearm: Firear
 private const val SHOT_FRAMES = 3
 private val HAND_FRAMES = listOf("hip", "aim", "equip_hip", "equip_aim")
 private val FIRE_FRAMES = (1..SHOT_FRAMES).flatMap { listOf("fire_raw_$it", "fire_hip_$it", "fire_aim_$it") }
-private val SCOPE_MODEL_FRAMES = HAND_FRAMES + FIRE_FRAMES + listOf("raise_1", "raise_2", "raise_3") +
+private val RETIRED_RAISE_FRAMES = listOf("raise_1", "raise_2", "raise_3")
+private val SCOPE_MODEL_FRAMES = HAND_FRAMES + FIRE_FRAMES + RETIRED_RAISE_FRAMES +
     (0 until FirearmReloadAnimation.FRAME_COUNT).map(FirearmReloadAnimation::frameName)
 private val ANIMATED_EVENT_PROFILES = FirearmId.entries.filterNot { it in packedEventVisuals }
+// Creative must reject old transient keys too. Never resolve these to a movable raw model.
 private val SCOPE_MODEL_KEYS = ANIMATED_EVENT_PROFILES.flatMap { id ->
     SCOPE_MODEL_FRAMES.map { frame -> sightModel(id, frame) }
 }.toSet() + packedFirearms.filterValues { !it.animated }.keys.flatMap { identity ->
     (HAND_FRAMES + FIRE_FRAMES).map { frame -> packedSightModel(identity, frame) }
 }
 private val FIREARMS_BY_ID = FirearmId.entries.associateBy { it.name }
-private val RETIRED_EVENT_RAW = packedEventVisuals.keys.associate { id ->
-    "event_sights/${id.name.lowercase()}_raw" to sightModel(id, "raw")
+// Both live poses and previously saved client copies must use resources still present in the pack.
+private val SIGHT_MODEL_ALIASES = buildMap {
+    for (id in packedEventVisuals.keys) {
+        put("arc:event_sights/${id.name.lowercase()}_raw", sightModel(id, "raw"))
+    }
+    val endpoints = listOf(0, FirearmReloadAnimation.FRAME_COUNT - 1).map(FirearmReloadAnimation::frameName)
+    for (id in ANIMATED_EVENT_PROFILES) {
+        for (frame in RETIRED_RAISE_FRAMES + endpoints) put(sightModel(id, frame), sightModel(id, "hip"))
+    }
+    for (identity in listOf("gold_guns:gold_g3a3", "gold_guns:gold_toz_34")) {
+        put(packedSightModel(identity, "hip"), packedSightModel(identity, "raw"))
+        for (frame in 1..SHOT_FRAMES) {
+            put(packedSightModel(identity, "fire_raw_$frame"), packedSightModel(identity, "fire_hip_$frame"))
+        }
+    }
 }
 
 internal fun packedSightModel(identity: String, frame: String): String =
@@ -106,14 +121,16 @@ private fun packetTarget(item: PacketItemStack, slot: Int): FirearmScopeTarget? 
     return FirearmScopeTarget(null, id, slot)
 }
 
-/** Creative copies can retain a raw alias even after its vendor leaves the pack. Only edit the outgoing copy. */
-private fun projectSavedRaw(
+/** Creative copies can retain models from older packs. Only edit the outgoing copy. */
+private fun projectSavedModel(
     item: PacketItemStack,
     model: ResourceLocation? = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation,
 ): PacketItemStack {
-    if (model?.namespace != "arc" || !model.key.endsWith("_raw")) return item
-    val replacement = RETIRED_EVENT_RAW[model.key]?.let(::ResourceLocation)
-        ?: if (model.key.startsWith("event_sights/packed/voxelspawns_megaflintlocks/vs_")) item.type.name else return item
+    if (model?.namespace != "arc" || !model.key.startsWith("event_sights/")) return item
+    val replacement = SIGHT_MODEL_ALIASES[model.toString()]?.let(::ResourceLocation)
+        ?: if (model.key.endsWith("_raw") && model.key.startsWith("event_sights/packed/voxelspawns_megaflintlocks/vs_")) {
+            item.type.name
+        } else return item
     return item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(replacement)) }
 }
 
@@ -121,7 +138,7 @@ private fun projectSavedRaw(
 internal fun firearmClientItem(item: PacketItemStack, protocol: Int): PacketItemStack {
     if (protocol < ClientVersion.V_1_21_4.protocolVersion || item.isEmpty) return item
     val model = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation
-    val current = projectSavedRaw(item, model)
+    val current = projectSavedModel(item, model)
     if (current !== item || protocol < ClientVersion.V_1_21_11.protocolVersion) return firearmWithoutSwing(current, protocol)
     val identity = nativeScopePreviewItemIdentity(item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null))
     val packed = packedFirearms[identity]
@@ -650,7 +667,7 @@ class TttScopes internal constructor(
                 scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, realHeld))
             }
         }
-        val currentHand = projectSavedRaw(packetItem(scope.player.inventory.itemInMainHand))
+        val currentHand = projectSavedModel(packetItem(scope.player.inventory.itemInMainHand))
         observers(scope.player).filter { it.uniqueId != playerId && it.canSee(scope.player) }.forEach { observer ->
             val client = connection(observer) ?: return@forEach
             dispatch(client) {
@@ -730,7 +747,7 @@ class TttScopes internal constructor(
             for ((index, entry) in packet.equipment.withIndex()) {
                 val projected = if (source != null && frame?.twoHanded == true &&
                     entry.slot == PacketEquipmentSlot.MAIN_HAND && source.matches(entry.item)
-                ) observerItem(entry.item, frame) else projectSavedRaw(entry.item)
+                ) observerItem(entry.item, frame) else projectSavedModel(entry.item)
                 if (projected === entry.item) continue
                 if (updated == null) updated = packet.equipment.toMutableList()
                 updated[index] = Equipment(entry.slot, projected)
@@ -789,7 +806,7 @@ class TttScopes internal constructor(
 
     /** Only remote equipment is a charged crossbow: native two-handed support for aim, fire and reload. */
     private fun observerItem(item: PacketItemStack, frame: Frame): PacketItemStack {
-        if (item.isEmpty || frame.model == null || !frame.twoHanded) return projectSavedRaw(item)
+        if (item.isEmpty || frame.model == null || !frame.twoHanded) return projectSavedModel(item)
         val displayed = item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model))) }
         return PacketItemStack.builder().type(ItemTypes.CROSSBOW).amount(displayed.amount)
             .components(displayed.components).version(displayed.version).registryHolder(displayed.registryHolder).build().also {
@@ -801,8 +818,10 @@ class TttScopes internal constructor(
         private const val HOTBAR_CONTAINER_START = 36
         private val PREVIEW_MODES = setOf(GameMode.SURVIVAL, GameMode.ADVENTURE, GameMode.CREATIVE)
 
-        private fun model(target: FirearmScopeTarget, frame: String): String =
-            sightModel(target.firearm, frame, target.nativeItemId)
+        private fun model(target: FirearmScopeTarget, frame: String): String {
+            val key = sightModel(target.firearm, frame, target.nativeItemId)
+            return SIGHT_MODEL_ALIASES.getOrDefault(key, key)
+        }
 
         internal fun open(displays: PaperPacketDisplays, laserEnabled: () -> Boolean, authorized: (Player, FirearmScopeTarget) -> Boolean): TttScopes = TttScopes(connection = { player ->
             PacketEvents.getAPI().playerManager.getUser(player)?.let { user ->

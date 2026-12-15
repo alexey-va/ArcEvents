@@ -516,7 +516,12 @@ provides them. Automatic reload preserves the final shot and its zoom before
 transitioning into the reload within the original timer. Manual reload takes
 priority immediately. The item projection restores the current inventory
 state and never spends ammunition.
-Publish the matching resource pack before activating the plugin.
+For the 0.14.16 pose cleanup, activate the plugin on all servers that use
+the shared pack before publishing the smaller pack. The plugin works with
+the 0.14.14 pack and the compact pack. It maps old raise poses and the
+first and last reload samples to their resting pose on outgoing copies.
+The three shot phases and all 40 reload samples keep their original timing.
+Restore the larger pack first if rolling back the plugin.
 
 **Weapon controls.** Hold a gun in the main hand. LMB fires, RMB toggles aim and F reloads. Shift+F opens the settings for this item. Select **Main menu** to open the server menu while still holding the gun. Pick a number from one to the magazine capacity or select the whole magazine. Press LMB once to begin a selected burst and again to stop. Changing slots, reloading or leaving also stops the burst. Each round consumes ammunition when it fires. The HUD shows the selected length as ×N. Choosing the default restores the weapon's catalog behaviour, including a single discharge for shotguns.
 
