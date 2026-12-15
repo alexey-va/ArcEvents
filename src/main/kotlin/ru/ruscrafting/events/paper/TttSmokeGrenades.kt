@@ -4,7 +4,6 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
-import org.bukkit.Sound
 import org.bukkit.entity.Player
 import org.bukkit.entity.Projectile
 import org.bukkit.entity.Snowball
@@ -39,24 +38,29 @@ class TttSmokeGrenades(
 
     fun launch(player: Player, matchId: UUID): Snowball? = runCatching {
         player.launchProjectile(Snowball::class.java).also { projectile ->
-            projectile.item = ItemStack.of(Material.FIREWORK_STAR)
+            projectile.item = ItemStack.of(Material.FIREWORK_STAR).also { EventItemKind.TRAITOR_SMOKE.applyModel(it) }
             projectile.velocity = player.eyeLocation.direction.normalize().multiply(settings().smoke.throwVelocity)
             projectile.isPersistent = false
             projectile.persistentDataContainer.set(smokeMatchKey, PersistentDataType.STRING, matchId.toString())
-            projectiles[projectile.uniqueId] = projectile
         }
-    }.getOrNull()?.takeIf { it.isValid }
+    }.getOrNull()?.takeIf { it.isValid }?.also { projectile ->
+        projectiles[projectile.uniqueId] = projectile
+        // Keep the release private. Only the smoke cloud has a public sound in TTT.
+        if (settings().ui.sounds) GadgetCue.THROW.play(player.location, listOf(player))
+    }
 
     fun handleHit(projectile: Projectile): Boolean {
         val matchId = projectile.persistentDataContainer.get(smokeMatchKey, PersistentDataType.STRING)
             ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             ?: return false
-        projectiles.remove(projectile.uniqueId)
-        if (currentMatchId() != matchId) return true
+        // Only a live, accepted launch owns one cloud. A repeated or post-clear callback is already handled.
+        if (projectiles.remove(projectile.uniqueId) == null || currentMatchId() != matchId) return true
         val center = projectile.location.clone().add(0.0, 0.35, 0.0)
         clouds.addLast(SmokeCloud(matchId, center, clock() + settings().smoke.durationSeconds * 1_000L))
         if (settings().ui.sounds) {
-            center.world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.6f, 0.65f)
+            GadgetCue.SMOKE.play(center, targets().filter {
+                it.isOnline && it.world == center.world && it.location.distanceSquared(center) <= 32 * 32
+            })
         }
         ensureCloudTask()
         return true

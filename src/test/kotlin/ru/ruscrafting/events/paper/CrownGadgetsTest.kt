@@ -5,17 +5,28 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.papermc.paper.datacomponent.DataComponentTypes
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
-import org.bukkit.inventory.ItemStack
+import org.bukkit.Particle
+import org.bukkit.Sound
+import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.block.BlockFace
+import org.bukkit.entity.Display
+import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
+import org.bukkit.event.block.Action
+import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
+import org.bukkit.inventory.EquipmentSlot
+import org.bukkit.inventory.ItemStack
 import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.BoundingBox
 import org.bukkit.util.RayTraceResult
+import org.bukkit.util.Transformation
 import org.bukkit.util.Vector
 import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
@@ -30,8 +41,205 @@ import ru.ruscrafting.events.domain.EventMode
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ParticipantStatus
 import java.util.UUID
+import kotlin.math.abs
 
 class CrownGadgetsTest : StringSpec({
+    "crown models keep match-only items and fall back to their original materials on pack failure" {
+        TttRoundFixture().use { fixture ->
+            val items = fixture.items
+            val player = mockk<Player>()
+            for ((kind, material, make) in listOf(
+                Triple(EventItemKind.CROWN_GRENADE, Material.FIREWORK_STAR, items::crownGrenade),
+                Triple(EventItemKind.CROWN_MINE, Material.AMETHYST_CLUSTER, items::crownMine),
+            )) {
+                every { player.resourcePackStatus } returns null
+                val item = make(player, "round")
+                item.type shouldBe material
+                item.amount shouldBe 1
+                items.kind(item) shouldBe kind
+                items.belongsTo(item, "round") shouldBe true
+                items.belongsTo(item, "another") shouldBe false
+                item.getData(DataComponentTypes.ITEM_MODEL).toString() shouldBe "arc:event_gadgets/${kind.name.lowercase()}"
+                item.itemMeta.persistentDataContainer.keys.map { it.key }.sorted() shouldBe listOf("event_item", "match_id")
+                every { player.resourcePackStatus } returns Status.DECLINED
+                val fallback = make(player, "round")
+                fallback.isDataOverridden(DataComponentTypes.ITEM_MODEL) shouldBe false
+                item.unsetData(DataComponentTypes.ITEM_MODEL)
+                fallback shouldBe item
+            }
+        }
+    }
+
+    "the shared mine stays fixed to the support through every pulse regardless of its owner's pack" {
+        withGadgets {
+            every { owner.resourcePackStatus } returns Status.FAILED_DOWNLOAD
+            val poses = mutableListOf<Transformation>()
+            val frames = mutableListOf<Int>()
+            var tick = 0
+            every { display.transformation = any() } answers { frames += tick; poses += firstArg<Transformation>() }
+            gadgets.use(owner, EventItemKind.CROWN_MINE) shouldBe true
+            repeat(20) { tick++; scheduler.tick() }
+            verify {
+                displays.spawnItem(match { it.y == 64.2 }, match {
+                    it.type == Material.AMETHYST_CLUSTER && it.getData(DataComponentTypes.ITEM_MODEL).toString() == "arc:event_gadgets/crown_mine"
+                })
+                display.billboard = Display.Billboard.FIXED
+                display.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.NONE
+            }
+            verify { display.interpolationDuration = 2 }
+            frames shouldBe listOf(0, 4, 6, 10, 14, 18)
+            poses.map { it.scale.y } shouldBe listOf(.23f, .67f, .60f, .65f, .57f, .65f)
+            poses.map { it.scale.x } shouldBe listOf(.54f, .62f, .60f, .60f, .60f, .60f)
+            poses.zipWithNext().forEach { (a, b) ->
+                for (p in listOf(0f, .5f, 1f)) {
+                    val y = a.translation.y * (1 - p) + b.translation.y * p
+                    val height = a.scale.y * (1 - p) + b.scale.y * p
+                    (abs(64.2 + y - height / 2 - 64.0) < .00001) shouldBe true
+                }
+            }
+            verify(exactly = 0) { owner.playSound(any<Location>(), any<String>(), SoundCategory.PLAYERS, any(), any()) }
+            verify(exactly = 1) { owner.playSound(any<Location>(), Sound.BLOCK_IRON_TRAPDOOR_CLOSE, SoundCategory.PLAYERS, any(), 1f) }
+            verify(exactly = 1) { owner.playSound(any<Location>(), Sound.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, any(), 1f) }
+        }
+    }
+
+    "three volumetric items share one flight scale and fishing dynamite keeps its sprite" {
+        withGadgets {
+            val ownerId = owner.uniqueId
+            every { world.getEntity(ownerId) } returns owner
+            val poses = mutableListOf<Transformation>()
+            every { display.transformation = any() } answers { poses += firstArg<Transformation>() }
+            gadgets.use(owner, EventItemKind.CROWN_GRENADE) shouldBe true
+            verify { displays.spawnItem(any(), match {
+                it.type == Material.NETHER_STAR && it.getData(DataComponentTypes.ITEM_MODEL).toString() == "arc:event_gadgets/crown_grenade"
+            }) }
+            WorldGadgets(displays, { ui }, { true }, { _, _ -> true }, { false }).use { scenes ->
+                for (kind in listOf(GadgetKind.FRAG, GadgetKind.SMOKE, GadgetKind.DYNAMITE)) {
+                    scenes.launch(owner, kind, ItemStack.of(Material.PAPER)) shouldBe true
+                }
+                verify(exactly = 3) { display.billboard = Display.Billboard.FIXED }
+                verify(exactly = 3) { display.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.NONE }
+                verify(exactly = 1) { display.billboard = Display.Billboard.CENTER }
+                poses.map { it.scale.y } shouldBe listOf(.4f, .4f, .4f)
+            }
+        }
+    }
+
+    "flight turns end at contact and each cue is sent once on its scene tick" {
+        for (kind in GadgetKind.entries) withGadgets {
+            val ownerId = owner.uniqueId
+            every { world.getEntity(ownerId) } returns owner
+            every { world.getNearbyPlayers(any<Location>(), 32.0) } returns listOf(owner)
+            val poses = mutableListOf<Transformation>()
+            val sounds = mutableListOf<Pair<Int, Any>>()
+            var tick = 0
+            every { display.transformation = any() } answers { poses += firstArg<Transformation>() }
+            every { owner.playSound(any<Location>(), any<String>(), SoundCategory.PLAYERS, any(), any()) } answers {
+                sounds += tick to secondArg<String>()
+            }
+            every { owner.playSound(any<Location>(), any<Sound>(), SoundCategory.PLAYERS, any(), any()) } answers {
+                sounds += tick to secondArg<Sound>()
+            }
+            WorldGadgets(displays, { ui }, { true }, { _, _ -> true }, { false }).use { scenes ->
+                when (kind) {
+                    GadgetKind.CRYSTAL -> gadgets.use(owner, EventItemKind.CROWN_MINE)
+                    GadgetKind.COMET -> gadgets.use(owner, EventItemKind.CROWN_GRENADE)
+                    else -> scenes.launch(owner, kind, ItemStack.of(Material.PAPER))
+                } shouldBe true
+                repeat(115) { tick++; scheduler.tick() }
+            }
+            val hat = Sound.BLOCK_NOTE_BLOCK_HAT
+            sounds shouldBe when (kind) {
+                GadgetKind.CRYSTAL -> listOf(0 to "arc:gadget_deploy", 10 to hat, 14 to hat, 18 to hat, 20 to "arc:gadget_burst")
+                GadgetKind.COMET -> listOf(0 to "arc:gadget_comet_throw", 13 to "arc:gadget_land", 17 to hat, 21 to hat,
+                    23 to "arc:gadget_comet_burst")
+                GadgetKind.FRAG -> listOf(0 to "arc:gadget_throw", 13 to "arc:gadget_land", 17 to hat, 21 to hat,
+                    23 to "arc:gadget_burst")
+                GadgetKind.SMOKE -> listOf(0 to "arc:gadget_throw", 13 to "arc:gadget_smoke")
+                GadgetKind.DYNAMITE -> listOf(0 to Sound.ENTITY_SNOWBALL_THROW, 33 to Sound.ENTITY_GENERIC_EXPLODE)
+            }
+            scheduler.timerCount() shouldBe 0
+            when (kind) {
+                GadgetKind.CRYSTAL -> Unit
+                GadgetKind.DYNAMITE -> poses.size shouldBe 0
+                else -> {
+                    verify { display.interpolationDuration = 1 }
+                    poses.size shouldBe if (kind == GadgetKind.SMOKE) 13 else 14
+                    val flight = poses.take(13)
+                    flight.all { it.scale.y == .4f && it.translation.y == 0f } shouldBe true
+                    flight.zipWithNext().all { (a, b) -> a.leftRotation.dot(b.leftRotation) in 0.95f..0.98f } shouldBe true
+                    (abs(flight.first().leftRotation.z) > .02f) shouldBe true
+                    if (kind == GadgetKind.SMOKE) {
+                        verify(exactly = 1) { display.itemStack = match { it.isEmpty } }
+                    } else {
+                        val rest = poses.last()
+                        rest.leftRotation.angle() shouldBe 0f
+                        (abs(64.2 + rest.translation.y + (.875 - 8) * rest.scale.y / 16 - 64) < .00001) shouldBe true
+                    }
+                }
+            }
+        }
+    }
+
+    "instant wall contact keeps separate release and contact cues without a floor offset or repeated spin" {
+        withGadgets {
+            covered = true
+            val poses = mutableListOf<Transformation>()
+            every { display.transformation = any() } answers { poses += firstArg<Transformation>() }
+            gadgets.use(owner, EventItemKind.CROWN_GRENADE) shouldBe true
+            for (key in listOf("arc:gadget_comet_throw", "arc:gadget_land")) {
+                verify(exactly = 1) { owner.playSound(any<Location>(), key, SoundCategory.PLAYERS, any(), 1f) }
+            }
+            scheduler.tick(10)
+            poses.single().translation.y shouldBe 0f
+            verify(exactly = 1) { owner.playSound(any<Location>(), "arc:gadget_land", SoundCategory.PLAYERS, any(), 1f) }
+        }
+    }
+
+    "particle and audio preferences independently gate the scene without stopping the display" {
+        for (audio in listOf(false, true)) withGadgets {
+            every { ui.sounds } returns audio
+            every { ui.particles } returns !audio
+            gadgets.use(owner, EventItemKind.CROWN_GRENADE) shouldBe true
+            scheduler.tick(23)
+            verify(exactly = if (audio) 3 else 0) { owner.playSound(any<Location>(), any<String>(), SoundCategory.PLAYERS, any(), any()) }
+            verify(exactly = if (audio) 2 else 0) { owner.playSound(any<Location>(), any<Sound>(), SoundCategory.PLAYERS, any(), any()) }
+            verify(exactly = if (audio) 0 else 1) {
+                owner.spawnParticle(Particle.FIREWORK, any<Location>(), 14, any<Double>(), any<Double>(), any<Double>(), any<Double>())
+            }
+            verify(exactly = if (audio) 0 else 51) {
+                world.spawnParticle(Particle.DUST_COLOR_TRANSITION, listOf(owner), null, any<Double>(), any<Double>(), any<Double>(),
+                    1, 0.0, 0.0, 0.0, 0.0, any<Particle.DustTransition>(), false)
+            }
+            verify(exactly = 14) { display.transformation = any() }
+        }
+    }
+
+    "only accepted main hand actions without a client placement gesture swing the hand" {
+        withGadgets {
+            val service = mockk<ArcEventsGameplayBoundary>(relaxed = true)
+            val item = mockk<ItemStack>()
+            val ownerId = owner.uniqueId
+            every { service.zombiesAdventure(owner) } returns null
+            every { service.belongsToCurrentMatch(ownerId, item) } returns true
+            var kind = EventItemKind.CROWN_MINE
+            val listener = ArcEventsListener(service, mockk(), EventItemResolver { kind })
+            fun use(action: Action, hand: EquipmentSlot = EquipmentSlot.HAND) =
+                listener.onInteract(PlayerInteractEvent(owner, action, item, null, BlockFace.SELF, hand))
+            every { service.useSpecialItem(owner, any()) } returns false
+            use(Action.RIGHT_CLICK_AIR)
+            every { service.useSpecialItem(owner, any()) } returns true
+            use(Action.RIGHT_CLICK_BLOCK)
+            use(Action.RIGHT_CLICK_AIR, EquipmentSlot.OFF_HAND)
+            verify(exactly = 0) { owner.swingMainHand() }
+            use(Action.RIGHT_CLICK_AIR)
+            kind = EventItemKind.CROWN_GRENADE
+            use(Action.RIGHT_CLICK_BLOCK)
+            use(Action.RIGHT_CLICK_AIR)
+            verify(exactly = 3) { owner.swingMainHand() }
+        }
+    }
+
     "world scenes reject protected actors, stop at arena boundaries, and spare blocks" {
         withGadgets {
             every { world.getEntity(owner.uniqueId) } returns owner
@@ -168,6 +376,7 @@ class CrownGadgetsTest : StringSpec({
             targetZ = 18.0
             gadgets.use(owner, EventItemKind.CROWN_MINE) shouldBe true
             scheduler.tick(300)
+            verify(exactly = 3) { display.transformation = any() }
             hits.size shouldBe 0
             scheduler.timerCount() shouldBe 0
         }
@@ -201,6 +410,7 @@ private class GadgetFixture(val scheduler: TestTaskScheduler) {
     init {
         every { owner.uniqueId } returns UUID.randomUUID()
         every { owner.isOnline } returns true
+        every { owner.resourcePackStatus } returns null
         every { owner.location } answers { Location(world, 1.0, 64.0, 1.0) }
         every { owner.eyeLocation } answers { owner.location.add(0.0, 1.62, 0.0) }
         every { bot.location } answers { Location(world, 1.0, 64.0, targetZ) }

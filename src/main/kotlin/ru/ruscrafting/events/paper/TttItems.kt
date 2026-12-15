@@ -1,11 +1,14 @@
 package ru.ruscrafting.events.paper
 
+import io.papermc.paper.datacomponent.DataComponentTypes
+import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Color
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
+import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.meta.LeatherArmorMeta
@@ -17,15 +20,15 @@ import ru.ruscrafting.events.domain.FishingCatch
 import ru.ruscrafting.events.domain.FishingGear
 import ru.ruscrafting.events.domain.TttRole
 
-enum class EventItemKind {
+enum class EventItemKind(private val itemModel: Key? = null) {
     FISHING_ROD,
     FISHING_WEAPON,
     FISHING_DYNAMITE,
     FISHING_LIVE_CATCH,
     FISHING_CATCH_BAG,
     ARCADE_KNIFE,
-    CROWN_GRENADE,
-    CROWN_MINE,
+    CROWN_GRENADE(Key.key("arc:event_gadgets/crown_grenade")),
+    CROWN_MINE(Key.key("arc:event_gadgets/crown_mine")),
     BREACH_UNIFORM,
     GUIDE,
     SHOP,
@@ -34,10 +37,21 @@ enum class EventItemKind {
     ROUND_REPORT,
     TRAITOR_BLADE,
     TRAITOR_RADAR,
-    TRAITOR_SMOKE,
+    TRAITOR_SMOKE(Key.key("arc:event_gadgets/smoke_grenade")),
     DETECTIVE_SCANNER,
     DETECTIVE_MEDKIT,
-    DETECTIVE_ARMOR,
+    DETECTIVE_ARMOR;
+
+    internal fun applyModel(item: ItemStack, viewer: Player? = null) {
+        val model = itemModel ?: return
+        if (viewer == null || viewer.acceptsGadgetPack()) item.setData(DataComponentTypes.ITEM_MODEL, model)
+    }
+}
+
+// A proxy-supplied pack may have no status on this backend.
+internal fun Player.acceptsGadgetPack() = when (runCatching { resourcePackStatus }.getOrNull()) {
+    null, Status.SUCCESSFULLY_LOADED, Status.ACCEPTED, Status.DOWNLOADED -> true
+    else -> false
 }
 
 data class ShopOffer(
@@ -133,6 +147,7 @@ class TttItems(
         matchId,
         locale.render(offer.nameKey, player),
         locale.lore(offer.loreKey, player),
+        modelViewer = player,
     )
 
     fun purchasedItem(kind: EventItemKind, player: Player, matchId: String): ItemStack {
@@ -157,11 +172,13 @@ class TttItems(
     fun crownGrenade(player: Player, matchId: String): ItemStack = tagged(
         Material.FIREWORK_STAR, EventItemKind.CROWN_GRENADE, matchId,
         locale.render("arcade.crown-grenade-name", player), locale.lore("arcade.crown-grenade-lore", player),
+        modelViewer = player,
     )
 
     fun crownMine(player: Player, matchId: String): ItemStack = tagged(
         Material.AMETHYST_CLUSTER, EventItemKind.CROWN_MINE, matchId,
         locale.render("arcade.crown-mine-name", player), locale.lore("arcade.crown-mine-lore", player),
+        modelViewer = player,
     )
 
     fun zombiesFieldKit(player: Player, matchId: String): ItemStack = tagged(
@@ -269,6 +286,7 @@ class TttItems(
         matchId: String,
         name: Component,
         lore: List<Component>,
+        modelViewer: Player? = null,
     ): ItemStack = ItemStack.of(material).also { item ->
         item.editMeta { meta ->
             meta.displayName(nonItalic(name))
@@ -277,6 +295,7 @@ class TttItems(
             meta.persistentDataContainer.set(matchIdKey, PersistentDataType.STRING, matchId)
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES)
         }
+        kind.applyModel(item, modelViewer)
     }
 
     private fun simple(material: Material, name: Component, amount: Int = 1): ItemStack = ItemStack.of(material, amount).also { item ->

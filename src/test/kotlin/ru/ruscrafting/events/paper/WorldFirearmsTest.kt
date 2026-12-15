@@ -152,6 +152,7 @@ class WorldFirearmsTest : FunSpec({
                 f.player.gameMode = GameMode.SURVIVAL
             }
             verify(exactly = 15) { f.displays.spawnItem(any(), any()) }
+            verify(exactly = 12) { actor.swingMainHand() }
         }
     }
 

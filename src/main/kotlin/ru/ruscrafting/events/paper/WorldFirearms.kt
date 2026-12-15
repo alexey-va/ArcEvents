@@ -103,6 +103,7 @@ class WorldFirearms(
             if (player.gameMode != GameMode.CREATIVE) {
                 player.inventory.setItemInMainHand(if (held.amount == 1) ItemStack.empty() else held.asQuantity(held.amount - 1))
             }
+            if (kind != GadgetKind.DYNAMITE) player.swingMainHand()
         } else {
             val hint = when {
                 gadgets.inUse(player.uniqueId, kind) -> "arcade.crown-busy"

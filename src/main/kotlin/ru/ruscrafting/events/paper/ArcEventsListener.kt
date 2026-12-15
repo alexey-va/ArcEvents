@@ -388,7 +388,10 @@ class ArcEventsListener(
             EventItemKind.TRAITOR_RADAR, EventItemKind.TRAITOR_SMOKE, EventItemKind.DETECTIVE_MEDKIT -> {
                 event.isCancelled = true
                 if (event.hand == EquipmentSlot.HAND && event.action in setOf(Action.RIGHT_CLICK_AIR, Action.RIGHT_CLICK_BLOCK)) {
-                    service.useSpecialItem(player, kind)
+                    val used = service.useSpecialItem(player, kind)
+                    // The client can already predict a placement swing for the cluster against a block.
+                    if (used && (kind == EventItemKind.CROWN_GRENADE ||
+                            kind == EventItemKind.CROWN_MINE && event.action == Action.RIGHT_CLICK_AIR)) player.swingMainHand()
                 }
             }
             EventItemKind.FIREARM -> {

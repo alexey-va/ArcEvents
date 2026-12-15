@@ -6,6 +6,7 @@ import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.Display
+import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -65,7 +66,9 @@ internal class CrownGadgets(
 
     fun use(owner: Player, kind: EventItemKind): Boolean {
         val gadget = gadgetKind(kind) ?: return false
-        return launch(owner, gadget, ItemStack.of(if (gadget == GadgetKind.CRYSTAL) Material.AMETHYST_CLUSTER else Material.NETHER_STAR))
+        val item = ItemStack.of(if (gadget == GadgetKind.CRYSTAL) Material.AMETHYST_CLUSTER else Material.NETHER_STAR)
+        kind.applyModel(item)
+        return launch(owner, gadget, item)
     }
 }
 
@@ -98,7 +101,7 @@ internal abstract class GadgetScenes(
         val scene = if (mine) {
             val floor = at.world.rayTraceBlocks(at, Vector(0, -1, 0), .35, FluidCollisionMode.NEVER, true) ?: return false
             if (floor.hitBlockFace != BlockFace.UP) return false
-            CrownGadget(owner, kind, floor.hitPosition.add(Vector(0.0, .2, 0.0)).toLocation(at.world), null)
+            CrownGadget(owner, kind, floor.hitPosition.add(Vector(0.0, GADGET_CONTACT_OFFSET, 0.0)).toLocation(at.world), null)
         } else {
             val velocity = at.direction.multiply(.88).add(Vector(0.0, .27, 0.0))
             CrownGadget(owner, kind, at.toVector().toLocation(at.world), velocity).also { if (!fly(it)) return false }
@@ -107,10 +110,15 @@ internal abstract class GadgetScenes(
         try {
             scene.display = displays.spawnItem(scene.at, item)
             scene.display.audienceGroup = audience
-            scene.display.billboard = Display.Billboard.CENTER
+            if (kind == GadgetKind.DYNAMITE) {
+                scene.display.billboard = Display.Billboard.CENTER
+            } else {
+                scene.display.billboard = Display.Billboard.FIXED
+                scene.display.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.NONE
+            }
             scene.display.brightness = Display.Brightness(15, 15)
             scene.display.teleportDuration = 1
-            scene.display.interpolationDuration = 2
+            scene.display.interpolationDuration = if (mine || kind == GadgetKind.DYNAMITE) 2 else 1
             scene.display.viewRange = .55f
             draw(scene)
             if (timer == null) timer = Tasks.scheduler.runTimer(1, 1, ::tick)
@@ -137,6 +145,7 @@ internal abstract class GadgetScenes(
         val at = scene.at
         if (!allowedAt(at) || eligible(scene.owner.uniqueId, at.world) !== scene.owner || !at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
         scene.age++
+        if (scene.mine && scene.age <= 6) scene.deploy()
         when {
             scene.pulse >= 0 -> scene.pulse++
             !scene.mine -> {
@@ -177,7 +186,8 @@ internal abstract class GadgetScenes(
             at.add(velocity)
         } else {
             val normal = contact.hitBlockFace?.direction ?: return false
-            scene.at = contact.hitPosition.add(normal.multiply(.2)).toLocation(at.world)
+            scene.onFloor = contact.hitBlockFace == BlockFace.UP
+            scene.at = contact.hitPosition.add(normal.multiply(GADGET_CONTACT_OFFSET)).toLocation(at.world)
             scene.pulse = 0
         }
         return scene.at.blockY in at.world.minHeight until at.world.maxHeight
