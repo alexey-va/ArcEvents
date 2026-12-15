@@ -4,7 +4,7 @@ import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmSpec
 import ru.ruscrafting.events.domain.FirearmProjectile
 
-/** Vendor identities stay separate from the twelve event progression/animation profiles. */
+/** Vendor identities stay separate from the twelve event progression profiles. */
 internal data class PackedFirearm(
     val profile: FirearmId,
     val animated: Boolean = false,
@@ -32,27 +32,7 @@ internal data class PackedFirearm(
 internal val packedFirearms: Map<String, PackedFirearm> = buildMap {
     // Native ArcEvents items use the same sight/reload transport as configured pack guns.
     FirearmId.entries.forEach { put("arcevents:world_${it.name.lowercase()}", PackedFirearm(it, animated = true)) }
-    fun voxel(id: String, gun: PackedFirearm) { put("voxelspawns_megaflintlocks:$id", gun) }
     fun gold(id: String, gun: PackedFirearm) { put("gold_guns:$id", gun) }
-    voxel("vs_pistol", PackedFirearm(FirearmId.FLINTLOCK, animated = true))
-    voxel("vs_revolver", PackedFirearm(FirearmId.REVOLVER, animated = true))
-    voxel("vs_cannon", PackedFirearm(FirearmId.HAND_CANNON, animated = true))
-    voxel("vs_rifle_double", PackedFirearm(FirearmId.DOUBLE_BARREL, animated = true))
-    voxel("vs_pistol3", PackedFirearm(FirearmId.REVOLVER, magazine = 3, cooldown = 12, reload = 42))
-    voxel("vs_pistol_multi", PackedFirearm(FirearmId.REVOLVER, magazine = 4, damage = 6.0,
-        cooldown = 18, reload = 50, rounds = 4, pellets = 4))
-    for (id in listOf("vs_rifle", "vs_rifle_bayonet", "vs_rifle_3")) {
-        voxel(id, PackedFirearm(FirearmId.M1_GARAND, magazine = 1, damage = 13.0, range = 80.0, cooldown = 24, reload = 48))
-    }
-    voxel("vs_rifle_epic", PackedFirearm(FirearmId.M1_GARAND, magazine = 2, damage = 14.0, range = 90.0, cooldown = 22, reload = 52))
-    for (id in listOf("vs_rifle_magic", "vs_rifle_magic2", "vs_rifle_magic3", "vs_rifle_magic4")) {
-        voxel(id, PackedFirearm(FirearmId.M1_GARAND, magazine = 4, damage = 11.0, range = 85.0, cooldown = 18, reload = 48))
-    }
-    for (id in listOf("vs_rifle_alchemy", "vs_rifle_alchemy2", "vs_rifle_alchemy3", "vs_rifle_alchemy4", "vs_rifle_alchemy5")) {
-        voxel(id, PackedFirearm(FirearmId.HAND_CANNON, magazine = 3, damage = 12.0, range = 55.0, cooldown = 24, reload = 54))
-    }
-    voxel("vs_snipe", PackedFirearm(FirearmId.MCMILLAN, magazine = 1, reload = 60))
-    voxel("vs_snipe_epic", PackedFirearm(FirearmId.MCMILLAN, magazine = 3, reload = 64))
     gold("gold_five_seven", PackedFirearm(FirearmId.FIVE_SEVEN, animated = true))
     gold("gold_g36", PackedFirearm(FirearmId.G36, animated = true))
     gold("gold_aek_971", PackedFirearm(FirearmId.AEK_971, animated = true))

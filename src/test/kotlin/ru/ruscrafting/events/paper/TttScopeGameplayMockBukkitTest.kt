@@ -549,8 +549,11 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
             val regular = f.firearms.firearmItem(FirearmId.G36, player, "match")
             text(regular).contains("ПКМ") shouldBe true
             text(regular).contains("ЛКМ") shouldBe true
+            val packedNames = mapOf(FirearmId.FLINTLOCK to "G3A3", FirearmId.REVOLVER to "Beretta ARX200",
+                FirearmId.HAND_CANNON to "M79", FirearmId.DOUBLE_BARREL to "ТОЗ-34")
             for (id in FirearmId.entries) {
                 val scope = f.firearms.refreshItem(f.firearms.firearmItem(id, player, "match", 1), player)
+                packedNames[id]?.let { plain.serialize(requireNotNull(scope.itemMeta.displayName())) shouldBe it }
                 text(scope).contains("ПКМ") shouldBe true
                 text(scope).contains("ПКМ — прицел") shouldBe true
                 text(scope).contains("/events burst — настройки") shouldBe true

@@ -63,7 +63,7 @@ def main() -> None:
     palette_input.write_text(json.dumps({'palette': {str(i): name for i, name in enumerate(sorted(palette_names))}}))
     palette = assets.bake(str(args.client_jar), str(palette_input))
     source_items = ['gold_g36', 'gold_aek_971', 'gold_rpl20', 'gold_vepr_12', 'gold_m1_garand',
-                    'gold_vss_vintorez', 'gold_mcmillan_new', 'vs_rifle_double']
+                    'gold_vss_vintorez', 'gold_mcmillan_new', 'gold_toz_34']
     identities = []
     for item in source_items:
         analysis = json.loads((args.grounding / (item + '.json')).read_text())

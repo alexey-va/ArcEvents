@@ -505,6 +505,13 @@ class WorldFirearmsTest : FunSpec({
             f.player.inventory.setItemInMainHand(fake)
             f.click() shouldBe false
             f.player.inventory.itemInMainHand shouldBe fake
+            val retired = f.gun(loaded = 1).also { item ->
+                item.editMeta { it.persistentDataContainer.set(f.identityKey, PersistentDataType.STRING, "retired:old_item") }
+            }
+            f.player.inventory.setItemInMainHand(retired)
+            f.runtime.state(retired) shouldBe null
+            f.click() shouldBe false
+            f.player.inventory.itemInMainHand shouldBe retired
         }
     }
 
@@ -952,8 +959,9 @@ private class WorldFirearmFixture : AutoCloseable {
                 true
             } else false
         }
+        val nativeIdentity = scopePreviewItemIdentity(plugin) { null }
         runtime = WorldFirearms(plugin, firearms, locale, scopes,
-            { it.itemMeta.persistentDataContainer.get(identityKey, PersistentDataType.STRING) },
+            { it.itemMeta.persistentDataContainer.get(identityKey, PersistentDataType.STRING) ?: nativeIdentity(it) },
             { actionsAllowed }, { _, _ -> targetsAllowed }, shots,
             displays, { settings.ui }, { false }, { now })
         player.teleport(Location(world, 0.0, 64.0, 0.0))
@@ -1010,10 +1018,10 @@ private class WorldFirearmFixture : AutoCloseable {
 }
 
 private val WORLD_GUN_IDS = mapOf(
-    FirearmId.FLINTLOCK to "voxelspawns_megaflintlocks:vs_pistol",
-    FirearmId.REVOLVER to "voxelspawns_megaflintlocks:vs_revolver",
-    FirearmId.HAND_CANNON to "voxelspawns_megaflintlocks:vs_cannon",
-    FirearmId.DOUBLE_BARREL to "voxelspawns_megaflintlocks:vs_rifle_double",
+    FirearmId.FLINTLOCK to "arcevents:world_flintlock",
+    FirearmId.REVOLVER to "arcevents:world_revolver",
+    FirearmId.HAND_CANNON to "arcevents:world_hand_cannon",
+    FirearmId.DOUBLE_BARREL to "arcevents:world_double_barrel",
     FirearmId.FIVE_SEVEN to "gold_guns:gold_five_seven",
     FirearmId.G36 to "gold_guns:gold_g36",
     FirearmId.AEK_971 to "gold_guns:gold_aek_971",

@@ -28,16 +28,16 @@ internal fun scopePreviewItemIdentity(
     return { item ->
         val native = item.itemMeta?.persistentDataContainer?.get(nativeGunKey, PersistentDataType.STRING)
             ?.let { "arcevents:world_${it.lowercase()}" }?.takeIf { it in packedFirearms }
-        // A loaded vendor item carries world_firearm too; its own identity still selects its model and magazine.
-        val vendor = if (apiIdentity != null && plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) apiIdentity(item)
-            else runCatching { nativeScopePreviewItemIdentity(customData(item)) }.getOrNull()
-        vendor ?: native
+        // Loaded vendor items also carry world_firearm. A retired vendor must not become a native item.
+        if (native == null && apiIdentity != null && plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) {
+            apiIdentity(item)
+        } else runCatching { nativeScopePreviewItemIdentity(customData(item), native) }.getOrNull()
     }
 }
 
 /** ItemsAdder 4.0.18 stores these strings inside minecraft:custom_data. */
-internal fun nativeScopePreviewItemIdentity(customData: NBTCompound?): String? {
-    val identity = customData?.getCompoundTagOrNull("itemsadder") ?: return null
+internal fun nativeScopePreviewItemIdentity(customData: NBTCompound?, native: String? = null): String? {
+    val identity = customData?.getCompoundTagOrNull("itemsadder") ?: return native
     val namespace = identity.getStringTagValueOrNull("namespace") ?: return null
     val id = identity.getStringTagValueOrNull("id") ?: return null
     return "$namespace:$id".takeIf { key ->

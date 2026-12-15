@@ -206,6 +206,16 @@ data class NameplateSettings(
 
 data class FirearmVisualSettings(val material: String, val customModelData: Int)
 
+/** Reuse the vendor's visuals only. Event IDs still own their settings, state and progression. */
+internal data class PackedEventVisual(val identity: String, val modelData: Int, val oldModelData: Int)
+
+internal val packedEventVisuals = mapOf(
+    FirearmId.FLINTLOCK to PackedEventVisual("gold_guns:gold_g3a3", 12367, 2100101),
+    FirearmId.REVOLVER to PackedEventVisual("gold_guns:gold_beretta_arx200", 12364, 2100102),
+    FirearmId.HAND_CANNON to PackedEventVisual("gold_guns:gold_m79", 2100009, 2100104),
+    FirearmId.DOUBLE_BARREL to PackedEventVisual("gold_guns:gold_toz_34", 12374, 2100103),
+)
+
 data class LootEffectSettings(
     val enabled: Boolean,
     val material: String,
@@ -510,9 +520,7 @@ class ArcEventsConfig(private val config: Config) {
             specs = FirearmId.entries.associateWith { id ->
                 firearmSpec("weapons.catalog.${id.name.lowercase()}", TttFirearmCatalog.specs.getValue(id))
             },
-            visuals = FirearmId.entries.associateWith { id ->
-                firearmVisual("weapons.visuals.${id.name.lowercase()}", firearmFallback(id))
-            },
+            visuals = FirearmId.entries.associateWith(::firearmVisual),
             lootEffect = LootEffectSettings(
                 enabled = config.bool("weapons.loot-effect.enabled", false),
                 material = config.string("weapons.loot-effect.material", "POTION").trim().uppercase(),
@@ -838,10 +846,16 @@ class ArcEventsConfig(private val config: Config) {
         private fun parseBound(world: String, raw: String): EventLocation? = parseLocation(world, raw)?.copy(yaw = 0f, pitch = 0f)
     }
 
-    private fun firearmVisual(path: String, fallback: String): FirearmVisualSettings = FirearmVisualSettings(
-        material = config.string("$path.material", fallback).trim().uppercase(),
-        customModelData = config.int("$path.custom-model-data", 0),
-    )
+    private fun firearmVisual(id: FirearmId): FirearmVisualSettings {
+        val path = "weapons.visuals.${id.name.lowercase()}"
+        val material = config.string("$path.material", firearmFallback(id)).trim().uppercase()
+        val modelData = config.int("$path.custom-model-data", 0)
+        val packed = packedEventVisuals[id]
+        // Only the old stock pair migrates. Keep explicit operator models and portable vanilla defaults.
+        return if (material == "CROSSBOW" && packed != null && modelData == packed.oldModelData)
+            FirearmVisualSettings("PAPER", packed.modelData)
+        else FirearmVisualSettings(material, modelData)
+    }
 
     private fun firearmSpec(path: String, fallback: FirearmSpec): FirearmSpec = FirearmSpec(
         id = fallback.id,

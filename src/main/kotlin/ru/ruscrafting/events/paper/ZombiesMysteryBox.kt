@@ -258,7 +258,7 @@ internal class ZombiesMysteryBox(
             FirearmId.M1_GARAND to BoundingBox(-1.279500, -.318335, -.078375, 1.055770, .243977, .110625),
             FirearmId.VSS_VINTOREZ to BoundingBox(-1.437000, -.385866, -.062625, 1.025599, .367225, .143959),
             FirearmId.MCMILLAN to BoundingBox(-1.252125, -.426587, -.232358, 1.178625, .338250, .478636),
-            FirearmId.DOUBLE_BARREL to BoundingBox(-.881250, .214706, .159742, .134377, .397653, .341403),
+            FirearmId.DOUBLE_BARREL to BoundingBox(-1.171875, -.352185, .027524, 1.267146, .149970, .138509),
         )
     }
 }

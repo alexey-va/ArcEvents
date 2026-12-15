@@ -345,13 +345,15 @@ updates geometry and wording together without restarting Paper.
 
 ## Firearms and loot
 
-TTT's firearm catalog includes the flintlock pistol, revolver, hand
-cannon, double-barrel shotgun, FN Five-seveN, G36, AEK-971, RPL-20, Vepr-12,
+TTT's firearm catalog displays G3A3, Beretta ARX200, M79, TOZ-34,
+FN Five-seveN, G36, AEK-971, RPL-20, Vepr-12,
 M1 Garand, VSS Vintorez, and McMillan. The server remains authoritative for
-ammo, cooldowns, ray hits, headshots, damage, and match ownership. The parkour
-runtime maps those contracts to stable custom-model-data IDs from the
-`voxelspawns_megaflintlocks` and `gold_guns` ItemsAdder namespaces; bundled
-defaults remain dependency-free vanilla items.
+ammo, cooldowns, ray hits, headshots, damage, and match ownership. Parkour
+uses the `gold_guns` ItemsAdder models. The four established config and
+saved-state keys `flintlock`, `revolver`, `hand_cannon` and `double_barrel`
+map to the first four models above, including on Spawn and Survival.
+Only their original stock material and model ID pairs are remapped on read.
+Bundled defaults remain dependency-free vanilla items.
 
 All firearms fire with LMB, RMB toggles the raised aiming pose, and F reloads.
 With the `original` sound preset, every firearm uses its recorded muzzle clip from the resource pack.
@@ -485,7 +487,7 @@ Returning to Survival or Adventure restores the unchanged magazine rules.
 In Creative, F may play a cosmetic reload; LMB interrupts it immediately and
 fires without spending ammunition. It does not impose a reload requirement.
 
-ArcEvents recognizes 21 `voxelspawns_megaflintlocks` items and 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
+ArcEvents recognizes 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
 
 Accepted hits briefly show a white marker, or an orange marker for a critical
 hit with a bonus. The world rocket flies straight for eight blocks and then spirals around
@@ -524,10 +526,8 @@ Minecraft 1.21.11 inventory presentation disables the native first-person
 attack swing for recognized guns with `minecraft:swing_animation` type `none`.
 Ordinary projection preserves the authoritative item, vendor identity and
 magazine data. Creative inventory copies may retain the cosmetic `none`
-component, without adding ammunition or changing the vendor model. The client's
-special crossbow renderer ignores this type: the four vendor guns backed by a
-crossbow retain their native swing. No crossbow material conversion or client
-mod is included. Actual first-person playback still needs native acceptance.
+component, without adding ammunition or changing the vendor model. Actual
+first-person playback still needs native acceptance.
 The separate server-side main-hand `PlayerArmSwingEvent` is cancelled only
 while a recognized firearm is held, before Paper broadcasts the arm animation
 to observers. Off-hand and ordinary sword/tool swings remain native. Gun
@@ -535,15 +535,16 @@ entity attacks are already cancelled by `PrePlayerAttackEntityEvent` before
 vanilla melee damage and attack sounds; there is no global sound filter.
 
 The client uses the incoming item model to decide whether to lower the hand.
-All 36 stable `_raw` aliases disable hand swaps and use `swap_animation_scale: 0`,
-including the 24 packed variants when returning from a shot or entering a reload.
+All 15 stable `_raw` aliases disable hand swaps and use `swap_animation_scale: 0`,
+including the seven packed variants when returning from a shot or entering a reload.
 Deliberate `_equip_*` transitions retain scale one. Raw aliases preserve the
-vendor pose in each hand, charged/pull variants and GUI properties. Projection
-keeps portable vanilla fallbacks and explicit custom item models intact.
-Publish the 24 packed aliases before activating 0.14.11. The native crossbow
-whack branch and camera recoil are independent of this transition.
+vendor pose in each hand and GUI properties. Projection keeps portable
+vanilla fallbacks and explicit custom item models intact. A Creative copy
+can retain an obsolete raw model. ArcEvents remaps the four former event
+aliases to Gold Guns and shows the vanilla item for retired vendor variants.
+This only changes outgoing inventory and equipment packets.
 
-The twelve animated models use 40 native poses each. The presentation follows
+The eight animated models use 40 native poses each. The presentation follows
 the existing reload timer and preserves the entrance and return motion on short
 reloads. The ammunition display shows a ten-step progress bar, including on
 packed variants without their own frame set. Third-person models use the original vendor grip transforms
@@ -554,12 +555,11 @@ Handling sounds and clicks follow the reloading player and are audible only to t
 The event or ordinary-world owner controls inventory, ammunition and reload
 acceptance. Cancelling or replacing the held
 gun invalidates its presentation, and completion restores the current item.
-Publish the additive `arc:event_sights/*_reload_*` pack assets before activating
-this version, including the two `*_observer_hold` and their observer reload
-aliases; the generator and validation live in the ops sight asset recipe.
+The four remapped event profiles use the existing `arc:event_sights/packed/gold_guns/`
+aliases for presentation and retain their original gameplay settings.
 
-Muzzle positions use the actual catalog barrel faces and native hip/aim item
-transforms, with separate left-hand and scoped poses. Flash, tracer birth and
+The original gameplay offsets remain stable across cosmetic model changes,
+with separate left-hand and scoped poses. Flash, tracer birth and
 the simulated bullet share one safe muzzle origin. The projectile converges
 on the camera ray, then retains configured spread and gravity. Tracer display
 roots stay unrotated so their world-direction transform is applied once.
@@ -575,12 +575,11 @@ never clears a cancelled damage event or breaks blocks. See the
 [Creative exception](docs/economy/creative-firearms-20261102.md).
 
 For aiming outside an event, use an event `HOST` or
-`RELAY` node outside protected event areas, obtain one of the 12 mapped vendor guns through
+`RELAY` node outside protected event areas, obtain one of the 15 mapped vendor guns through
 the ordinary `/arc items` catalog, hold it in the main hand, switch to first person and click
 RMB. A second click lowers it. This requires `arcevents.scope-preview` (default
-`true`, with explicit permission denials still respected) and an exact supported ItemsAdder identity from `gold_guns` or
-`voxelspawns_megaflintlocks`; renaming an unrelated item does not qualify.
-When ItemsAdder is not enabled, the same 12 vendor items are recognized from
+`true`, with explicit permission denials still respected) and an exact supported ItemsAdder identity from `gold_guns`.
+When ItemsAdder is not enabled, the same 15 vendor items are recognized from
 their saved `minecraft:custom_data` compound `itemsadder.{namespace,id}` through
 PacketEvents. This does not require installing ItemsAdder on that node; obtain
 the vendor item on a node that provides its catalog.

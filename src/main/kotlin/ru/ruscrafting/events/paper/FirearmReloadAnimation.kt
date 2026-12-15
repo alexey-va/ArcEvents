@@ -7,7 +7,6 @@ import kotlin.math.roundToInt
 /** Visual sampling only. The reload owner remains authoritative for time, ammunition and cancellation. */
 internal object FirearmReloadAnimation {
     const val FRAME_COUNT = 40
-    val modelKeys = FirearmId.entries.flatMap { id -> (0 until FRAME_COUNT).map { model(id, it) } }.toSet()
 
     fun frame(elapsedTicks: Int, durationTicks: Int): Int {
         require(durationTicks > 0)
@@ -21,8 +20,7 @@ internal object FirearmReloadAnimation {
         return edge + ((tick - edge).toDouble() * (FRAME_COUNT - 1 - 2 * edge) / (last - 2 * edge)).roundToInt()
     }
 
-    fun model(id: FirearmId, frame: Int): String =
-        "arc:event_sights/${id.name.lowercase()}_reload_${frame.toString().padStart(2, '0')}"
+    fun frameName(frame: Int): String = "reload_${frame.toString().padStart(2, '0')}"
 
     class Cue(progress: Double, val sound: Sound, val pitch: Float) {
         val frame = (progress * (FRAME_COUNT - 1)).roundToInt()

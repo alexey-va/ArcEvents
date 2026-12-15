@@ -35,6 +35,7 @@ import org.bukkit.inventory.ItemStack
 import ru.arc.core.ScheduledTask
 import ru.arc.core.Tasks
 import ru.arc.paper.display.PaperPacketDisplays
+import ru.ruscrafting.events.config.packedEventVisuals
 import ru.ruscrafting.events.domain.FirearmId
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -56,27 +57,31 @@ internal data class FirearmScopeTarget(val matchId: String?, val firearm: Firear
 private const val SHOT_FRAMES = 3
 private val HAND_FRAMES = listOf("hip", "aim", "equip_hip", "equip_aim")
 private val FIRE_FRAMES = (1..SHOT_FRAMES).flatMap { listOf("fire_raw_$it", "fire_hip_$it", "fire_aim_$it") }
-private val SCOPE_MODEL_FRAMES = HAND_FRAMES + FIRE_FRAMES + listOf("raise_1", "raise_2", "raise_3")
-private val OBSERVER_HOLD_PREFIXES = listOf(FirearmId.DOUBLE_BARREL, FirearmId.HAND_CANNON)
-    .map { "arc:event_sights/${it.name.lowercase()}_" }
-private val OBSERVER_MODEL_KEYS = OBSERVER_HOLD_PREFIXES.map { "${it}observer_hold" }.toSet() +
-    OBSERVER_HOLD_PREFIXES.flatMap { prefix -> FIRE_FRAMES.map { "$prefix${it}_observer" } } +
-    FirearmReloadAnimation.modelKeys.filter { key -> OBSERVER_HOLD_PREFIXES.any { key.startsWith(it) } }.map { "${it}_observer" }
-private val SCOPE_MODEL_KEYS = FirearmId.entries.flatMap { id ->
-    SCOPE_MODEL_FRAMES.map { frame -> "arc:event_sights/${id.name.lowercase()}_$frame" }
+private val SCOPE_MODEL_FRAMES = HAND_FRAMES + FIRE_FRAMES + listOf("raise_1", "raise_2", "raise_3") +
+    (0 until FirearmReloadAnimation.FRAME_COUNT).map(FirearmReloadAnimation::frameName)
+private val ANIMATED_EVENT_PROFILES = FirearmId.entries.filterNot { it in packedEventVisuals }
+private val SCOPE_MODEL_KEYS = ANIMATED_EVENT_PROFILES.flatMap { id ->
+    SCOPE_MODEL_FRAMES.map { frame -> sightModel(id, frame) }
 }.toSet() + packedFirearms.filterValues { !it.animated }.keys.flatMap { identity ->
     (HAND_FRAMES + FIRE_FRAMES).map { frame -> packedSightModel(identity, frame) }
-} + FirearmReloadAnimation.modelKeys + OBSERVER_MODEL_KEYS
+}
 private val FIREARMS_BY_ID = FirearmId.entries.associateBy { it.name }
+private val RETIRED_EVENT_RAW = packedEventVisuals.keys.associate { id ->
+    "event_sights/${id.name.lowercase()}_raw" to sightModel(id, "raw")
+}
 
 internal fun packedSightModel(identity: String, frame: String): String =
     "arc:event_sights/packed/${identity.replace(':', '/')}_$frame"
 
+private fun sightModel(id: FirearmId, frame: String, nativeItemId: String? = null): String =
+    (nativeItemId ?: packedEventVisuals[id]?.identity)?.let { packedSightModel(it, frame) }
+        ?: "arc:event_sights/${id.name.lowercase()}_$frame"
+
 private fun packetFirearm(item: PacketItemStack): FirearmId? {
     val data = item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null)
     val event = data?.getCompoundTagOrNull("PublicBukkitValues")
-    val identity = nativeScopePreviewItemIdentity(data)
-    return scopePreviewFirearm(identity) ?: if (
+    if (data?.getCompoundTagOrNull("itemsadder") != null) return scopePreviewFirearm(nativeScopePreviewItemIdentity(data))
+    return if (
         event?.getStringTagValueOrNull("arcevents:event_item") == EventItemKind.FIREARM.name
     ) FIREARMS_BY_ID[event.getStringTagValueOrNull("arcevents:firearm")]
     else FIREARMS_BY_ID[event?.getStringTagValueOrNull("arcevents:world_firearm")]
@@ -94,26 +99,40 @@ private fun packetTarget(item: PacketItemStack, slot: Int): FirearmScopeTarget? 
         val id = FIREARMS_BY_ID[tags.getStringTagValueOrNull("arcevents:firearm")] ?: return null
         return FirearmScopeTarget(match, id, slot)
     }
-    nativeScopePreviewItemIdentity(data)?.let { return packedScopeTarget(it, slot) }
+    if (data.getCompoundTagOrNull("itemsadder") != null) {
+        return nativeScopePreviewItemIdentity(data)?.let { packedScopeTarget(it, slot) }
+    }
     val id = FIREARMS_BY_ID[tags?.getStringTagValueOrNull("arcevents:world_firearm")] ?: return null
     return FirearmScopeTarget(null, id, slot)
 }
 
+/** Creative copies can retain a raw alias even after its vendor leaves the pack. Only edit the outgoing copy. */
+private fun projectSavedRaw(
+    item: PacketItemStack,
+    model: ResourceLocation? = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation,
+): PacketItemStack {
+    if (model?.namespace != "arc" || !model.key.endsWith("_raw")) return item
+    val replacement = RETIRED_EVENT_RAW[model.key]?.let(::ResourceLocation)
+        ?: if (model.key.startsWith("event_sights/packed/voxelspawns_megaflintlocks/vs_")) item.type.name else return item
+    return item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(replacement)) }
+}
+
 /** Raw aliases keep the vendor geometry but disable the separate native equip-height dip. */
 internal fun firearmClientItem(item: PacketItemStack, protocol: Int): PacketItemStack {
-    if (protocol < ClientVersion.V_1_21_11.protocolVersion || item.isEmpty) return item
+    if (protocol < ClientVersion.V_1_21_4.protocolVersion || item.isEmpty) return item
+    val model = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation
+    val current = projectSavedRaw(item, model)
+    if (current !== item || protocol < ClientVersion.V_1_21_11.protocolVersion) return firearmWithoutSwing(current, protocol)
     val identity = nativeScopePreviewItemIdentity(item.getComponent(ComponentTypes.CUSTOM_DATA).orElse(null))
     val packed = packedFirearms[identity]
     val firearm = if (identity == null) packetFirearm(item) else packed?.profile
-    val model = item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation
     val vendorModel = identity != null ||
         item.getComponent(ComponentTypes.CUSTOM_MODEL_DATA_LISTS).orElse(null)?.floats?.firstOrNull()?.let { it.isFinite() && it > 0f } == true
     // Preserve operator-owned custom models and all temporary scope/reload frames.
     // Bundled event guns without resource-pack model data retain their portable vanilla fallback.
     val displayed = if (firearm != null && vendorModel && (model == null || model == item.type.name)) item.copy().also {
         // The incoming model controls hand lowering. Keep the vendor pose on the final shot tick.
-        val raw = if (identity != null && packed?.animated == false) packedSightModel(identity, "raw")
-            else "arc:event_sights/${firearm.name.lowercase()}_raw"
+        val raw = sightModel(firearm, "raw", identity.takeIf { packed?.animated == false })
         it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(raw)))
     } else item
     return firearmWithoutSwing(displayed, protocol)
@@ -396,8 +415,8 @@ class TttScopes internal constructor(
             refreshMovement(scope)
         }
         val frame = FirearmReloadAnimation.frame(elapsed, duration)
-        val model = if (scope.target.nativeItemId == null) FirearmReloadAnimation.model(scope.target.firearm, frame) else null
-        val next = Frame(model, null, reloading = true)
+        val animated = scope.target.nativeItemId == null && scope.target.firearm in ANIMATED_EVENT_PROFILES
+        val next = Frame(if (animated) model(scope.target, FirearmReloadAnimation.frameName(frame)) else null, null, reloading = true)
         if (scope.frame != next) showPose(scope, reload.sourceItem, next, updateZoom = elapsed == 0)
         if (reload.sounds && elapsed == 0 && duration > 1) {
             scope.player.playSound(scope.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
@@ -631,7 +650,7 @@ class TttScopes internal constructor(
                 scope.connection.send(WrapperPlayServerSetPlayerInventory(scope.target.heldSlot, realHeld))
             }
         }
-        val currentHand = packetItem(scope.player.inventory.itemInMainHand)
+        val currentHand = projectSavedRaw(packetItem(scope.player.inventory.itemInMainHand))
         observers(scope.player).filter { it.uniqueId != playerId && it.canSee(scope.player) }.forEach { observer ->
             val client = connection(observer) ?: return@forEach
             dispatch(client) {
@@ -705,13 +724,18 @@ class TttScopes internal constructor(
         }
         if (event.packetType == PacketType.Play.Server.ENTITY_EQUIPMENT) {
             val packet = WrapperPlayServerEntityEquipment(event)
-            val source = entities[packet.entityId] ?: return
-            if (source.playerId == playerId) return
-            val frame = source.frame
-            if (!frame.twoHanded) return
-            packet.equipment = packet.equipment.map {
-                if (it.slot == PacketEquipmentSlot.MAIN_HAND && source.matches(it.item)) Equipment(it.slot, observerItem(it.item, frame)) else it
+            val source = entities[packet.entityId]?.takeUnless { it.playerId == playerId }
+            val frame = source?.frame
+            var updated: MutableList<Equipment>? = null
+            for ((index, entry) in packet.equipment.withIndex()) {
+                val projected = if (source != null && frame?.twoHanded == true &&
+                    entry.slot == PacketEquipmentSlot.MAIN_HAND && source.matches(entry.item)
+                ) observerItem(entry.item, frame) else projectSavedRaw(entry.item)
+                if (projected === entry.item) continue
+                if (updated == null) updated = packet.equipment.toMutableList()
+                updated[index] = Equipment(entry.slot, projected)
             }
+            packet.equipment = updated ?: return
             event.markForReEncode(true)
             return
         }
@@ -765,10 +789,8 @@ class TttScopes internal constructor(
 
     /** Only remote equipment is a charged crossbow: native two-handed support for aim, fire and reload. */
     private fun observerItem(item: PacketItemStack, frame: Frame): PacketItemStack {
-        if (item.isEmpty || frame.model == null || !frame.twoHanded) return item
-        val prefix = OBSERVER_HOLD_PREFIXES.firstOrNull { frame.model.startsWith(it) }
-        val model = if (prefix == null) frame.model else if (frame.reloading || frame.shot != 0) "${frame.model}_observer" else "${prefix}observer_hold"
-        val displayed = item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(model))) }
+        if (item.isEmpty || frame.model == null || !frame.twoHanded) return projectSavedRaw(item)
+        val displayed = item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model))) }
         return PacketItemStack.builder().type(ItemTypes.CROSSBOW).amount(displayed.amount)
             .components(displayed.components).version(displayed.version).registryHolder(displayed.registryHolder).build().also {
                 it.setComponent(ComponentTypes.CHARGED_PROJECTILES, ChargedProjectiles(listOf(PacketItemStack.builder().type(ItemTypes.ARROW).build())))
@@ -780,7 +802,7 @@ class TttScopes internal constructor(
         private val PREVIEW_MODES = setOf(GameMode.SURVIVAL, GameMode.ADVENTURE, GameMode.CREATIVE)
 
         private fun model(target: FirearmScopeTarget, frame: String): String =
-            target.nativeItemId?.let { packedSightModel(it, frame) } ?: "arc:event_sights/${target.firearm.name.lowercase()}_$frame"
+            sightModel(target.firearm, frame, target.nativeItemId)
 
         internal fun open(displays: PaperPacketDisplays, laserEnabled: () -> Boolean, authorized: (Player, FirearmScopeTarget) -> Boolean): TttScopes = TttScopes(connection = { player ->
             PacketEvents.getAPI().playerManager.getUser(player)?.let { user ->

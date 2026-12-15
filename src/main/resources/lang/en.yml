@@ -550,10 +550,10 @@ weapon:
   sound-preset-echo: 'Echo'
   sound-selection: '<prefix> <#e6fff3>Gunshot sound across all servers: <#92bed8><preset><#e6fff3>.'
   sound-usage: '<prefix> <#e6fff3>Global gunshot sound:<newline>  <#92bed8>/arcevents admin sound [1|2|3|original|default]<newline>  <#e6fff3>default restores the original sounds.'
-  flintlock-name: '<#e3b341><bold>Flintlock pistol'
-  revolver-name: '<#e3b341><bold>Revolver'
-  hand_cannon-name: '<#e3b341><bold>Hand cannon'
-  double_barrel-name: '<#e3b341><bold>Double-barrel shotgun'
+  flintlock-name: '<#e3b341><bold>G3A3'
+  revolver-name: '<#e3b341><bold>Beretta ARX200'
+  hand_cannon-name: '<#e3b341><bold>M79'
+  double_barrel-name: '<#e3b341><bold>TOZ-34'
   five_seven-name: '<#e3b341><bold>FN Five-seveN'
   g36-name: '<#e3b341><bold>G36'
   aek_971-name: '<#e3b341><bold>AEK-971'
@@ -608,10 +608,10 @@ weapon:
   no-ammo-actionbar: '<#ff5b6e><bold>No reserve ammunition'
   reload-complete-actionbar: '<#55ff88><bold>Ready  <#ffffff><loaded>/<#ffffff><magazine>'
   kind:
-    firearm-flintlock: '<#f2f0e6>flintlock pistol'
-    firearm-revolver: '<#f2f0e6>revolver'
-    firearm-hand_cannon: '<#f2f0e6>hand cannon'
-    firearm-double_barrel: '<#f2f0e6>double-barrel shotgun'
+    firearm-flintlock: '<#f2f0e6>G3A3'
+    firearm-revolver: '<#f2f0e6>Beretta ARX200'
+    firearm-hand_cannon: '<#f2f0e6>M79'
+    firearm-double_barrel: '<#f2f0e6>TOZ-34'
     firearm-five_seven: '<#f2f0e6>FN Five-seveN'
     firearm-g36: '<#f2f0e6>G36'
     firearm-aek_971: '<#f2f0e6>AEK-971'
@@ -1267,7 +1267,7 @@ fishing:
     machete-description: "Hits harder than a knife, with a slower swing."
     pistol-name: <#ffb277>Five-SeveN
     pistol-description: "Single shots and a generous magazine."
-    shotgun-name: "<#e3b341>Double-barrel shotgun"
+    shotgun-name: "<#e3b341>TOZ-34"
     shotgun-description: "Strong up close; reload after two shots."
     burst_rifle-name: <#ffb277>G36
     burst_rifle-description: "The default burst fires three rounds. Use /events burst to change its length."

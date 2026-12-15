@@ -10,10 +10,9 @@ private data class MuzzlePoint(val x: Double, val y: Double, val z: Double)
 private data class MuzzleProfile(val hipRight: MuzzlePoint, val rawLeft: MuzzlePoint, val scopedLeft: MuzzlePoint, val aim: MuzzlePoint)
 
 /**
- * Barrel-face centers from the shipped vendor models and event_sights hip/aim transforms.
+ * Gameplay offsets retain the original profile measurements across cosmetic model changes.
  * Camera coordinates: +X right, +Y up, -Z forward, in blocks. Native 1.21.11 settled hand pose.
  * The source fixture records the selected element, model hashes and native transform inputs.
- * Double-barrel uses its right barrel; one trigger still consumes the existing single round.
  */
 private val MUZZLES = mapOf(
     FirearmId.FLINTLOCK to MuzzleProfile(

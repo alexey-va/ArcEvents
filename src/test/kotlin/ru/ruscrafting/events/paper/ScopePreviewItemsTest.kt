@@ -12,12 +12,8 @@ import ru.ruscrafting.events.domain.FirearmId
 import org.yaml.snakeyaml.Yaml
 
 class ScopePreviewItemsTest : StringSpec({
-    "preview recognizes thirty-six vendor firearms and twelve native world profiles" {
+    "preview recognizes only the fifteen Gold Guns identities and twelve native world profiles" {
         val ids = mapOf(
-            "voxelspawns_megaflintlocks:vs_pistol" to FirearmId.FLINTLOCK,
-            "voxelspawns_megaflintlocks:vs_revolver" to FirearmId.REVOLVER,
-            "voxelspawns_megaflintlocks:vs_cannon" to FirearmId.HAND_CANNON,
-            "voxelspawns_megaflintlocks:vs_rifle_double" to FirearmId.DOUBLE_BARREL,
             "gold_guns:gold_five_seven" to FirearmId.FIVE_SEVEN,
             "gold_guns:gold_g36" to FirearmId.G36,
             "gold_guns:gold_aek_971" to FirearmId.AEK_971,
@@ -26,13 +22,19 @@ class ScopePreviewItemsTest : StringSpec({
             "gold_guns:gold_m1_garand" to FirearmId.M1_GARAND,
             "gold_guns:gold_vss_vintorez" to FirearmId.VSS_VINTOREZ,
             "gold_guns:gold_mcmillan_new" to FirearmId.MCMILLAN,
+            "gold_guns:gold_g3a3" to FirearmId.M1_GARAND,
+            "gold_guns:gold_beretta_arx200" to FirearmId.G36,
+            "gold_guns:gold_toz_34" to FirearmId.DOUBLE_BARREL,
+            "gold_guns:gold_vsk" to FirearmId.VSS_VINTOREZ,
+            "gold_guns:gold_m79" to FirearmId.HAND_CANNON,
+            "gold_guns:gold_rg_6" to FirearmId.HAND_CANNON,
+            "gold_guns:gold_rpg_7" to FirearmId.HAND_CANNON,
         )
         ids.forEach { (id, firearm) ->
             scopePreviewFirearm(id) shouldBe firearm
             nativeScopePreviewItemIdentity(itemsAdderCustomData(id.substringBefore(':'), id.substringAfter(':'))) shouldBe id
         }
-        ids.values.toSet() shouldBe FirearmId.entries.toSet()
-        packedFirearms.keys.count { !it.startsWith("arcevents:") } shouldBe 36
+        packedFirearms.keys.filterNot { it.startsWith("arcevents:") }.toSet() shouldBe ids.keys
         packedFirearms.keys.count { it.startsWith("arcevents:") } shouldBe 12
         FirearmId.entries.forEach { profile ->
             packedFirearms.getValue("arcevents:world_${profile.name.lowercase()}").profile shouldBe profile
@@ -43,7 +45,7 @@ class ScopePreviewItemsTest : StringSpec({
             gun.spec(ru.ruscrafting.events.domain.TttFirearmCatalog.specs.getValue(gun.profile)).validated()
             packedScopeTarget(identity, 0)?.nativeItemId shouldBe identity.takeUnless { gun.animated }
         }
-        listOf(null, "gold_guns:not_a_gun", "voxelspawns_megaflintlocks:missing", "gold_g36", " gold_guns:gold_g36", "GOLD_GUNS:GOLD_G36")
+        listOf(null, "gold_guns:not_a_gun", "gold_g36", " gold_guns:gold_g36", "GOLD_GUNS:GOLD_G36")
             .forEach { scopePreviewFirearm(it) shouldBe null }
     }
 
@@ -98,6 +100,7 @@ class ScopePreviewItemsTest : StringSpec({
             } }
             val variant = itemsAdderCustomData("gold_guns", "gold_beretta_arx200")
             scopePreviewItemIdentity(plugin) { variant }(loaded) shouldBe "gold_guns:gold_beretta_arx200"
+            scopePreviewItemIdentity(plugin) { itemsAdderCustomData("retired", "old_item") }(loaded) shouldBe null
             scopePreviewItemIdentity(plugin) { null }(loaded) shouldBe "arcevents:world_g36"
             // Also cover a plugin present by name without its optional API classes.
             paper.createSimplePlugin("ItemsAdder")

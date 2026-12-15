@@ -15,7 +15,7 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 class FirearmMuzzleGeometryTest : StringSpec({
-    "all gun anchors match the independent vendor and scope native transform fixture" {
+    "all gameplay anchors match the original transform fixture across cosmetic changes" {
         val source = javaClass.getResourceAsStream("/firearm-muzzle-source.json")!!.bufferedReader().use {
             JsonParser.parseReader(it).asJsonObject
         }

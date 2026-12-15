@@ -16,7 +16,9 @@ Each window starts with three broad packet-rendered spruce boards and three conn
 
 The exact eight mapped models were resolved from the canonical ItemsAdder declarations and the downloaded 1.21.11 pack. Explicit `resource.model_id` allocations were checked against every modern item dispatcher in all five downloaded public pack variants. The tracked allocation cache lacks those fixed IDs, so the analyzer received a **synthetic offline input cache** built only from the verified explicit declarations; the live/cache files were not edited. Its provenance is `/private/tmp/zombies-grounding-ia/provenance.json`.
 
-Runtime entity position is (-4,67,-21.2), context FIXED, entity scale (.6,.6,.6), zero translation, identity left/right rotations, yaw 0. The analyzer separately applies the native ItemDisplay Y180 base after the item context. These are deliberately suspended weapons, not grounded props. The lowest current mesh point is Y=66.545654 and the highest is Y=67.397653. The reports' Y=66.25 reference plane is a clearance check, not a claimed physical contact; the preview uses the **current runtime pose**, never the analyzer's suggested grounding adjustment. Actual client pack delivery and native rendering were not observed by these reports.
+Runtime entity position is (-4,67,-21.2), context FIXED, entity scale (.6,.6,.6), zero translation, identity left/right rotations, yaw 0. The analyzer separately applies the native ItemDisplay Y180 base after the item context. The suspended models span Y=66.545654 to Y=67.367225. The Y=66.25 plane checks clearance. The preview uses the **current runtime pose**. Actual client pack delivery and native rendering were not observed by these reports.
+
+On 2026-12-15 the last row was remeasured from the Gold Guns source declaration and model in the same display context. The resulting mesh bounds drive the click area in `ZombiesMysteryBox` without changing the chest location or timing.
 
 | Item | Material/CMD | Resolved model SHA256 | Current Y bounds |
 | --- | --- | --- | --- |
@@ -27,7 +29,7 @@ Runtime entity position is (-4,67,-21.2), context FIXED, entity scale (.6,.6,.6)
 | `gold_guns:gold_m1_garand` | PAPER/2100004 | `cb0084aedeab2d05189b0b05dc1b55e97e477bd95ddadc3494879028f7937e26` | 66.681665..67.243977 |
 | `gold_guns:gold_vss_vintorez` | PAPER/2100008 | `b0abae6c6c790db06900599fbab96f9d273be95712e6a8322d0f4a4340d4d7d4` | 66.614134..67.367225 |
 | `gold_guns:gold_mcmillan_new` | PAPER/2100005 | `46b004acf02a9f9c19164870eef99e28fd58bd00dc499d416ec4ec9197168339` | 66.573413..67.338250 |
-| `voxelspawns_megaflintlocks:vs_rifle_double` | CROSSBOW/2100103 | `1dbf61f7b18e84eb618c83d60c7b1d40492bb9ee759691d7873a5a0160017a31` | 67.214706..67.397653 |
+| `gold_guns:gold_toz_34` | PAPER/12374 | `9b3deea2efb430b789831a7a2c318bcbf48a80876dcb5cefef8e4d877eaae4ea` | 66.647815..67.149970 |
 
 ## Reproduce and inspect
 

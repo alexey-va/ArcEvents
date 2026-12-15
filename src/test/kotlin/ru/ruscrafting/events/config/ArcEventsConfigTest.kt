@@ -528,10 +528,10 @@ class ArcEventsConfigTest : StringSpec({
         deadwood.lootSpawns.isEmpty() shouldBe true
         deadwood.weaponCount shouldBe 0
         config.weapons.visuals.mapValues { (_, visual) -> visual.customModelData } shouldBe mapOf(
-            FirearmId.FLINTLOCK to 2100101,
-            FirearmId.REVOLVER to 2100102,
-            FirearmId.HAND_CANNON to 2100104,
-            FirearmId.DOUBLE_BARREL to 2100103,
+            FirearmId.FLINTLOCK to 12367,
+            FirearmId.REVOLVER to 12364,
+            FirearmId.HAND_CANNON to 2100009,
+            FirearmId.DOUBLE_BARREL to 12374,
             FirearmId.FIVE_SEVEN to 2100002,
             FirearmId.G36 to 2100003,
             FirearmId.AEK_971 to 2100001,
@@ -545,6 +545,46 @@ class ArcEventsConfigTest : StringSpec({
         config.packetChatIsolationEnabled shouldBe true
         config.weapons.lootEffect.enabled shouldBe false
         config.weapons.lootEffect.customModelData.values.toSet() shouldBe setOf(2, 3, 4, 5, 6)
+    }
+
+    "native world items and practice share Parkour's Gold Guns models" {
+        val host = ArcEventsConfig.inspect(opsRoot().resolve("parkour/plugins/ArcEvents"))
+        for (server in listOf("classic", "classic_survival")) {
+            val relay = ArcEventsConfig.inspect(opsRoot().resolve("$server/plugins/ArcEvents"))
+            for (id in packedEventVisuals.keys) {
+                host.weapons.visual(id).material shouldBe "PAPER"
+                relay.weapons.visual(id) shouldBe host.weapons.visual(id)
+            }
+        }
+    }
+
+    "old stock visual pairs migrate without touching custom models or the event catalog" {
+        val root = Files.createTempDirectory("arcevents-visuals-")
+        try {
+            val path = root.resolve("config.yml")
+            val initial = ArcEventsConfig.load(root)
+            val original = Files.readString(path)
+            val old = original
+                .replace("flintlock: {material: IRON_HORSE_ARMOR, custom-model-data: 0}", "flintlock: {material: CROSSBOW, custom-model-data: 2100101}")
+                .replace("revolver: {material: IRON_HORSE_ARMOR, custom-model-data: 0}", "revolver: {material: CROSSBOW, custom-model-data: 2100102}")
+                .replace("hand_cannon: {material: BLAZE_ROD, custom-model-data: 0}", "hand_cannon: {material: CROSSBOW, custom-model-data: 2100104}")
+                .replace("double_barrel: {material: CROSSBOW, custom-model-data: 0}", "double_barrel: {material: CROSSBOW, custom-model-data: 2100103}")
+            Files.writeString(path, old)
+            repeat(2) {
+                val upgraded = ArcEventsConfig.load(root).weapons
+                upgraded.specs shouldBe initial.weapons.specs
+                upgraded.visual(FirearmId.FLINTLOCK) shouldBe FirearmVisualSettings("PAPER", 12367)
+                upgraded.visual(FirearmId.REVOLVER) shouldBe FirearmVisualSettings("PAPER", 12364)
+                upgraded.visual(FirearmId.HAND_CANNON) shouldBe FirearmVisualSettings("PAPER", 2100009)
+                upgraded.visual(FirearmId.DOUBLE_BARREL) shouldBe FirearmVisualSettings("PAPER", 12374)
+            }
+            Files.writeString(path, old.replace("2100101", "9876").replace("CROSSBOW, custom-model-data: 2100102", "PAPER, custom-model-data: 2100102"))
+            val custom = ArcEventsConfig.inspect(root).weapons
+            custom.visual(FirearmId.FLINTLOCK) shouldBe FirearmVisualSettings("CROSSBOW", 9876)
+            custom.visual(FirearmId.REVOLVER) shouldBe FirearmVisualSettings("PAPER", 2100102)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
     }
 
     "a weapon pickup cannot be configured with zero reserve ammunition" {

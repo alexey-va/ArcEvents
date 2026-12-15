@@ -1,11 +1,10 @@
 {
   "source_manifest_sha256": "514596bf9c4979b010059b62c61da2b6ac9f47967d1b5241d94fcf1fe9d08da9",
   "client_sha1": "ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd",
-  "contract": "Steady native first-person transform; 70 degree hand projection. Default standing world FOV only. No bob/equip/recoil or third-person arm emulation.",
+  "contract": "Steady native first-person transform. 70 degree hand projection. Default standing world FOV only. No bob/equip/recoil or third-person arm emulation. Rows without a model key preserve gameplay offsets from the original profile independently of the current cosmetic model.",
   "weapons": [
     {
       "weapon": "flintlock",
-      "model": "voxelspawns_megaflintlocks:item/vs_pistol",
       "model_sha256": "63911a11af45ae3fc6e0fec9a85c2e431ec422493b23123208f46fac1e03c5a8",
       "element": 4,
       "anchor_model": [
@@ -86,7 +85,6 @@
     },
     {
       "weapon": "revolver",
-      "model": "voxelspawns_megaflintlocks:item/vs_revolver",
       "model_sha256": "daa5c1fdb0c01e7df99ed12999aaffbea059f7f2176941e58715c76fd76da38c",
       "element": 4,
       "anchor_model": [
@@ -167,7 +165,6 @@
     },
     {
       "weapon": "hand_cannon",
-      "model": "voxelspawns_megaflintlocks:item/vs_cannon",
       "model_sha256": "3725805d4a4803e3305e8895a69133379a0e4e35521221ef6c65031771c6c746",
       "element": [
         1,
@@ -251,7 +248,6 @@
     },
     {
       "weapon": "double_barrel",
-      "model": "voxelspawns_megaflintlocks:item/vs_rifle_double",
       "model_sha256": "b2a4428b2e99998d4da77011e8a0c9a52b9cc9dbefad01ebfaf612f256037237",
       "element": 6,
       "anchor_model": [

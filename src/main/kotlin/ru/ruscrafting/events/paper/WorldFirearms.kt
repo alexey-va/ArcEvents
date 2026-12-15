@@ -194,8 +194,7 @@ class WorldFirearms(
 
     private fun firearmId(item: ItemStack?): FirearmId? {
         if (item == null || item.isEmpty || item.itemMeta.persistentDataContainer.has(eventItemKey)) return null
-        return scopePreviewFirearm(itemIdentity(item)) ?: item.itemMeta.persistentDataContainer
-            .get(firearmKey, PersistentDataType.STRING)?.let { runCatching { FirearmId.valueOf(it) }.getOrNull() }
+        return scopePreviewFirearm(itemIdentity(item))
     }
 
     private fun eligible(player: Player): Boolean = !closed && player.isOnline && !player.isDead &&

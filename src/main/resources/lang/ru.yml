@@ -550,10 +550,10 @@ weapon:
   sound-preset-echo: 'Объёмный'
   sound-selection: '<prefix> <#e6fff3>Звук выстрелов на всех серверах: <#92bed8><preset><#e6fff3>.'
   sound-usage: '<prefix> <#e6fff3>Общий звук выстрелов:<newline>  <#92bed8>/arcevents admin sound [1|2|3|original|default]<newline>  <#e6fff3>default — исходные звуки.'
-  flintlock-name: '<#e3b341><bold>Кремнёвый пистолет'
-  revolver-name: '<#e3b341><bold>Револьвер'
-  hand_cannon-name: '<#e3b341><bold>Ручная пушка'
-  double_barrel-name: '<#e3b341><bold>Двуствольное ружьё'
+  flintlock-name: '<#e3b341><bold>G3A3'
+  revolver-name: '<#e3b341><bold>Beretta ARX200'
+  hand_cannon-name: '<#e3b341><bold>M79'
+  double_barrel-name: '<#e3b341><bold>ТОЗ-34'
   five_seven-name: '<#e3b341><bold>FN Five-seveN'
   g36-name: '<#e3b341><bold>G36'
   aek_971-name: '<#e3b341><bold>АЕК-971'
@@ -608,10 +608,10 @@ weapon:
   no-ammo-actionbar: '<#ff5b6e><bold>Нет патронов в запасе'
   reload-complete-actionbar: '<#55ff88><bold>Готово  <#ffffff><loaded>/<#ffffff><magazine>'
   kind:
-    firearm-flintlock: '<#f2f0e6>кремнёвый пистолет'
-    firearm-revolver: '<#f2f0e6>револьвер'
-    firearm-hand_cannon: '<#f2f0e6>ручная пушка'
-    firearm-double_barrel: '<#f2f0e6>двуствольное ружьё'
+    firearm-flintlock: '<#f2f0e6>G3A3'
+    firearm-revolver: '<#f2f0e6>Beretta ARX200'
+    firearm-hand_cannon: '<#f2f0e6>M79'
+    firearm-double_barrel: '<#f2f0e6>ТОЗ-34'
     firearm-five_seven: '<#f2f0e6>FN Five-seveN'
     firearm-g36: '<#f2f0e6>G36'
     firearm-aek_971: '<#f2f0e6>АЕК-971'
@@ -1267,7 +1267,7 @@ fishing:
     machete-description: "Сильнее ножа, но с более медленным ударом."
     pistol-name: <#ffb277>Five-SeveN
     pistol-description: "Одиночные выстрелы и большой магазин."
-    shotgun-name: "<#e3b341>Двустволка"
+    shotgun-name: "<#e3b341>ТОЗ-34"
     shotgun-description: "Дробь сильна вблизи; два выстрела до перезарядки."
     burst_rifle-name: <#ffb277>G36
     burst_rifle-description: "Штатная очередь — три патрона. Изменить длину можно через /events burst."
