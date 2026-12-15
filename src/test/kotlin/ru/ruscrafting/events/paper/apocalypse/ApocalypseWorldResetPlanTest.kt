@@ -14,12 +14,28 @@ import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.paper.ArcEventsCommand
+import ru.ruscrafting.events.paper.ArenaWorldPaths
 import ru.ruscrafting.events.paper.EventWork
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class ApocalypseWorldResetPlanTest : StringSpec({
+    "a modern reset checks the live dimension and refuses targets in either storage layout" {
+        ResetFixture().use { f ->
+            val paths = ArenaWorldPaths(f.root, f.root.resolve("custom"))
+            Files.createDirectories(paths.root)
+            Files.move(f.root.resolve(OLD), paths.folder(OLD))
+            val plan = ApocalypseWorldResetPlan(OLD, f.id, 42L, NEXT, emptyList())
+            val plugin = f.root.resolve("plugins/ArcEvents")
+            plan.inspectPaths(paths, plugin) shouldBe emptyList()
+            val legacy = Files.createDirectory(f.root.resolve(NEXT))
+            plan.inspectPaths(paths, plugin) shouldBe listOf("target_directory")
+            Files.move(legacy, paths.folder(NEXT))
+            plan.inspectPaths(paths, plugin) shouldBe listOf("target_directory")
+        }
+    }
+
     "only canonical unused names can select a new generation" {
         listOf("../world", "arcevents_x/../world", "arcevents_A", "arcevents_" + "x".repeat(49)).forEach {
             ApocalypseWorldResetPlan.targetProblem(OLD, it) shouldBe "invalid_world_name"
@@ -134,7 +150,7 @@ private class ResetFixture : AutoCloseable {
     fun report(records: List<ApocalypsePlayerRecord> = emptyList(), occupants: Int = 0, online: Int = 0, busy: Int = 0,
         checkpoint: Boolean = false, registered: Boolean = false, changed: Boolean = false): String {
         val plan = ApocalypseWorldResetPlan(OLD, id, seed, NEXT, records)
-        plan.inspect(root, plugin, object : EventWork {
+        plan.inspect(ArenaWorldPaths(root), plugin, object : EventWork {
             override fun <T> compute(action: () -> T) =
                 runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
             override fun <T> onMain(action: () -> T) = compute(action)

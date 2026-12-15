@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.bukkit.Server
 import org.bukkit.World
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
@@ -14,17 +15,35 @@ import ru.arc.core.LifecycleTaskScope
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
+internal interface DimensionServer : Server {
+    fun getLevelDirectory(): Path
+}
+
 class ArenaStageUnloadTest : FunSpec({
-    listOf("released", "occupied", "replaced", "shutdown", "permanent veto").forEach { result ->
+    test("only temporary imports bypass native spawn search in an empty world") {
+        val generator = EmptyArenaChunkGenerator()
+        val random = java.util.Random(1L)
+        val world = mockk<World>()
+        every { world.name } returns "${ArenaStagingFiles.PREFIX}fixture"
+        generator.getFixedSpawnLocation(world, random)?.world shouldBe world
+        every { world.name } returns "events_fishing"
+        generator.getFixedSpawnLocation(world, random) shouldBe null
+    }
+
+    listOf("released", "dimension", "occupied", "replaced", "shutdown", "permanent veto").forEach { result ->
         test("native stage unload after a Paper veto: $result") {
             failOnUnsupportedMockBukkitOperation {
                 MockBukkitTestRuntime.open().use { paper ->
                     val plugin = paper.createSimplePlugin("ArenaStageUnloadTest")
                     val root = Files.createDirectories(plugin.dataFolder.toPath()).toAbsolutePath().normalize()
-                    val stage = root.resolve("${ArenaStagingFiles.PREFIX}fixture")
+                    val level = root.resolve("custom")
+                    val modern = result == "dimension"
+                    val container = if (modern) Files.createDirectories(level.resolve("dimensions/minecraft")) else root
+                    val stage = container.resolve("${ArenaStagingFiles.PREFIX}fixture")
                     val worldId = UUID.randomUUID()
                     val players = mutableListOf<Player>()
                     val world = mockk<World>(relaxed = true) {
@@ -34,13 +53,18 @@ class ArenaStageUnloadTest : FunSpec({
                     }
                     every { world.players } answers { players }
                     var registered: World? = world
+                    val nativeServer = if (modern) mockk<DimensionServer>(relaxed = true) {
+                        every { getLevelDirectory() } returns level
+                    } else mockk<Server>(relaxed = true)
+                    every { nativeServer.worldContainer } returns root.toFile()
+                    every { nativeServer.worlds } returns emptyList()
+                    every { nativeServer.getWorld(worldId) } answers { registered }
+                    every { nativeServer.getWorld(stage.fileName.toString()) } answers { registered }
                     val owner = mockk<Plugin>(relaxed = true) {
+                        every { server } returns nativeServer
                         every { dataFolder } returns root.toFile()
-                        every { server.worldContainer } returns root.toFile()
-                        every { server.worlds } returns emptyList()
-                        every { server.getWorld(worldId) } answers { registered }
-                        every { server.getWorld(stage.fileName.toString()) } answers { registered }
                     }
+                    ArenaWorldPaths.from(owner.server).root shouldBe container
                     val scope = LifecycleTaskScope(BukkitTaskScheduler(plugin))
                     val native = BudgetedTaskQueue(scope)
                     val runtime = RuntimeEventWork(mockk(), scope, native, mockk(), plugin.name)
@@ -53,7 +77,7 @@ class ArenaStageUnloadTest : FunSpec({
                     var tick = 0
                     every { server.unloadWorld(world, true) } answers {
                         attempts += tick
-                        (result == "released" && attempts.size == 2).also { if (it) registered = null }
+                        ((result == "released" || modern) && attempts.size == 2).also { if (it) registered = null }
                     }
                     every { server.unloadWorld(world, false) } returns true
                     try {
@@ -70,9 +94,9 @@ class ArenaStageUnloadTest : FunSpec({
                             }
                         }
                         unload.isDone shouldBe true
-                        unload.isCompletedExceptionally shouldBe (result != "released")
+                        unload.isCompletedExceptionally shouldBe (result != "released" && !modern)
                         attempts.size shouldBe when (result) {
-                            "released" -> 2
+                            "released", "dimension" -> 2
                             "permanent veto" -> 40
                             else -> 1
                         }

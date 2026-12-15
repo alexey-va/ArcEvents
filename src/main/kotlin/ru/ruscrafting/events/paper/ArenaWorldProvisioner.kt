@@ -18,7 +18,7 @@ import ru.ruscrafting.events.config.NodeMode
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
@@ -31,8 +31,8 @@ import kotlin.streams.asSequence
 class ArenaWorldProvisioner(private val plugin: Plugin,
     private val tickets: ru.arc.paper.chunk.PaperChunkTicketRegistry = ru.arc.paper.chunk.PaperChunkTicketRegistry(plugin),
 ) : AutoCloseable {
-    private val container = plugin.server.worldContainer.toPath().toAbsolutePath().normalize()
-    private val staging = ArenaStagingFiles(container)
+    private val paths = ArenaWorldPaths.from(plugin.server)
+    private val staging = ArenaStagingFiles(paths.root)
     private val libraryRoot = plugin.dataFolder.toPath().resolve("data/prepared-arena-sources").toAbsolutePath().normalize()
     private var leases = linkedSetOf<ru.arc.paper.chunk.PaperChunkTicketLease>()
     private var leaseReleaseFailure: Throwable? = null
@@ -62,8 +62,9 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
         require(enabled.isEmpty() || settings.nodeMode == NodeMode.HOST) { "Only a HOST node may provision an arena world" }
         initialPoints = enabled.associate { it.id to mandatoryPoints(it) }
         val existing = enabled.associate { it.world to plugin.server.getWorld(it.world)?.uid }
-        val loadedWorldNames = plugin.server.worlds.mapTo(hashSetOf()) { it.name }
+        val loadedWorldNames = plugin.server.worlds.flatMapTo(hashSetOf()) { listOf(it.name, it.name.lowercase()) }
         return work.compute {
+            paths.checkRoot()
             val recovery = staging.recover(loadedWorldNames)
             if (recovery.removed > 0) plugin.logger.info("Removed ${recovery.removed} interrupted owned arena stages")
             if (recovery.retainedLegacy.isNotEmpty()) plugin.logger.warning(
@@ -90,21 +91,22 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
     }
 
     private fun prepare(arena: ArenaSettings, existing: UUID?): PreparedArena {
-        val folder = directChild(container, arena.world)
-        require(!Files.isSymbolicLink(folder)) { "Arena world directory must not be a symbolic link" }
-        val existed = Files.exists(folder)
-        require(!existed || Files.isDirectory(folder)) { "Arena path must be a directory" }
+        val folder = if (arena.template.isEmpty()) directChild(paths.container, arena.world) else paths.folder(arena.world)
+        val source = if (arena.template.isEmpty()) folder else paths.source(arena.world)
+        val existed = !Files.notExists(source, NOFOLLOW_LINKS)
+        require(!existed || Files.isDirectory(source, NOFOLLOW_LINKS)) { "Arena path must be a directory" }
         val builtIn = isGeneratedArenaTemplate(arena.template)
         val packaged = PackagedArenaTemplates.find(arena.template)
         val imported = ReviewedImportedArenaTemplates.find(arena.template)
         require(arena.template.isEmpty() || builtIn || packaged != null || imported != null) { "Arena template ${arena.template} is not reviewed" }
-        if (packaged != null || imported != null) requireGlobalCommandBlocksDisabled(container)
+        if (packaged != null || imported != null) requireGlobalCommandBlocksDisabled(paths.container)
         if (arena.template.isNotEmpty() && (existing != null || existed)) {
-            requireMarker(arena, folder.resolve(ARENA_TEMPLATE_MARKER))
-            if (packaged != null) requirePackagedWorld(folder, arena, packaged)
-            if (imported != null) requireReviewedImportedWorld(folder, arena, imported)
+            requireMarker(arena, source.resolve(ARENA_TEMPLATE_MARKER))
+            if (packaged != null) requirePackagedWorld(source, arena, packaged)
+            if (imported != null) requireReviewedImportedWorld(source, arena, imported)
+            paths.preserveOwnership(source, arena.template)
         }
-        if (builtIn && !existed) staging.createGeneratedWorld(arena.world, arena.template)
+        if (builtIn && !existed) staging.createGeneratedWorld(folder.fileName.toString(), arena.template)
         if (imported != null && !existed) error("Reviewed imported arena world ${arena.world} is missing")
         val files = if (!existed && packaged != null) loadPackagedFiles(packaged) else emptyMap()
         return PreparedArena(arena, folder, existed, existing, builtIn, packaged, imported, files, arenaChunks(arena))
@@ -129,6 +131,10 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
                     else -> creator.generator(EmptyArenaChunkGenerator())
                 }
                 requireNotNull(creator.createWorld()) { "Could not load arena world ${arena.world}" }
+            }
+            if (arena.template.isNotEmpty()) require(world.name == arena.world &&
+                world.worldFolder.toPath().toAbsolutePath().normalize() == prepared.folder) {
+                "Loaded arena world does not match its verified directory: ${arena.world}"
             }
             configure(world, arena, settings)
             world
@@ -235,7 +241,11 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
                     "ARC shared schematic service is required for the first import of ${arena.id}"
                 }.open(plugin.name, libraryRoot)
             }
-        return ready.thenCompose { work.compute { staging.create(arena.world, arena.template) } }.thenCompose { stage ->
+        return ready.thenCompose { work.compute {
+            staging.create(prepared.folder.fileName.toString(), arena.template).also {
+                check(paths.source(it.fileName.toString()) == it) { "Arena stage conflicts with a legacy world" }
+            }
+        } }.thenCompose { stage ->
         val owned = mutableListOf<ru.arc.paper.chunk.PaperChunkTicketLease>()
         var unloaded = false
         var finalizing = false
@@ -272,7 +282,9 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
             }
             writeOwnership(stage, arena, template, prepared.files)
             check(!closed && work.isCurrent()) { "Arena stage ${stage.fileName} retired before publication" }
-            Files.move(stage, prepared.folder, StandardCopyOption.ATOMIC_MOVE)
+            check(paths.source(arena.world) == prepared.folder) { "A legacy world appeared during arena preparation" }
+            // Same filesystem. Do not let ATOMIC_MOVE replace a concurrently created foreign directory.
+            Files.move(stage, prepared.folder)
             Files.deleteIfExists(prepared.folder.resolve(ArenaStagingFiles.INTENT))
             Unit
         } }.handle { _, failure -> failure }.thenCompose { failure ->
@@ -307,7 +319,7 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
     }
 
     private fun requireIsolatedStage(stage: Path, world: World) {
-        check(stage.parent == container && stage.fileName.toString().startsWith(ArenaStagingFiles.PREFIX) &&
+        check(stage.parent == paths.root && stage.fileName.toString().startsWith(ArenaStagingFiles.PREFIX) &&
             world.name == stage.fileName.toString() && world.worldFolder.toPath().toAbsolutePath().normalize() == stage &&
             plugin.server.getWorld(world.uid) === world && plugin.server.getWorld(world.name) === world) {
             "Arena stage ${stage.fileName} changed identity; its folder is retained"
@@ -451,7 +463,7 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
                 stageReleased = true
                 attempt {
                     val world = requireNotNull(detachedStage)
-                    requireIsolatedStage(container.resolve(world.name), world)
+                    requireIsolatedStage(paths.root.resolve(world.name), world)
                     check(server.unloadWorld(world, false)) { "Owned arena stage remains loaded; its folder is retained" }
                 }
             }
@@ -528,13 +540,13 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
     }
 
     private fun requireMarker(arena: ArenaSettings, marker: Path) {
-        require(Files.isRegularFile(marker) && Files.size(marker) <= 128L && Files.readString(marker).trim() == arena.template) {
+        require(Files.isRegularFile(marker, NOFOLLOW_LINKS) && Files.size(marker) <= 128L && Files.readString(marker).trim() == arena.template) {
             "Refusing to adopt an unmarked arena world ${arena.world}"
         }
     }
 
     private fun requirePackagedWorld(worldFolder: Path, arena: ArenaSettings, template: PackagedArenaTemplate) {
-        require(Files.isRegularFile(worldFolder.resolve("level.dat"))) { "Packaged arena is missing level.dat" }
+        paths.requireWorldData(worldFolder)
         val sourceManifest = worldFolder.resolve(SOURCE_MANIFEST)
         require(Files.isRegularFile(sourceManifest) && Files.size(sourceManifest) in 1..MAX_MANIFEST_BYTES) {
             "Packaged arena is missing its bounded source manifest"
@@ -601,7 +613,7 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
         arena: ArenaSettings,
         template: ReviewedImportedArenaTemplate,
     ) {
-        require(Files.isRegularFile(worldFolder.resolve("level.dat"))) { "Imported arena is missing level.dat" }
+        paths.requireWorldData(worldFolder)
         val sourceManifest = worldFolder.resolve(SOURCE_MANIFEST)
         require(Files.isRegularFile(sourceManifest) && Files.size(sourceManifest) in 1..MAX_MANIFEST_BYTES) {
             "Imported arena is missing its bounded source manifest"
@@ -758,14 +770,10 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
             return x.flatMap { cx -> z.map { cz -> cx to cz } }
         }
 
-        private const val SOURCE_MANIFEST = ".arcevents-source.json"
-        private const val SOURCE_ARTIFACTS = ".arcevents-source"
         private const val SOURCE_MANIFEST_FORMAT = 2
         private const val IMPORTED_SOURCE_MANIFEST_FORMAT = 1
         private const val STAGE_PREFIX = ".arcevents-stage-"
         private const val SCHEMATIC_BASE_Y = 64
-        private const val MAX_MANIFEST_BYTES = 16_384L
-        private const val MAX_RESOURCE_BYTES = 64 * 1024 * 1024
         private const val MAX_WORLD_FILES = 20_000
         private const val MAX_WORLD_BYTES = 2_147_483_648L
         private const val MAX_ARENA_CHUNKS = 1_024L

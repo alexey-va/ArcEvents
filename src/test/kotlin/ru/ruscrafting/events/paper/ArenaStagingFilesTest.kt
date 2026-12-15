@@ -13,7 +13,7 @@ class ArenaStagingFilesTest : FunSpec({
         val world = "events_fishing"
         store.createGeneratedWorld(world, FishingArenaGenerator.TEMPLATE)
         Files.readString(container.resolve(world).resolve(ARENA_TEMPLATE_MARKER)).trim() shouldBe FishingArenaGenerator.TEMPLATE
-        (ArenaWorldGeneratorRegistry.generatorFor(container, world) is FishingArenaGenerator) shouldBe true
+        (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), world) is FishingArenaGenerator) shouldBe true
         // An interruption before native generation leaves the final world intact on the next startup.
         store.recover(emptySet()).removed shouldBe 0
         Files.isDirectory(container.resolve(world)) shouldBe true
@@ -59,6 +59,10 @@ class ArenaStagingFilesTest : FunSpec({
         store.recover(emptySet()).removed shouldBe 1
         Files.exists(stage) shouldBe false
         shouldThrow<IllegalArgumentException> { store.createGeneratedWorld("another_fishing", "fishing-v4") }
+        val prototype = "apocalypse-v1:68200133"
+        store.create("arcevents_apocalypse_v1", prototype)
+        store.recover(emptySet()).removed shouldBe 1
+        shouldThrow<IllegalArgumentException> { store.createGeneratedWorld("another_prototype", prototype) }
     }
 
     test("recovery never removes a loaded staging world") {

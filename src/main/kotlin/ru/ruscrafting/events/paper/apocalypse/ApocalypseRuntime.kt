@@ -48,6 +48,7 @@ import ru.ruscrafting.events.domain.apocalypse.*
 import ru.ruscrafting.events.network.QueueState
 import ru.ruscrafting.events.paper.EventWork
 import ru.ruscrafting.events.paper.ArenaStagingFiles
+import ru.ruscrafting.events.paper.ArenaWorldPaths
 import ru.ruscrafting.events.paper.ARENA_TEMPLATE_MARKER
 import ru.ruscrafting.events.paper.TttFirearms
 import ru.ruscrafting.events.paper.canManageEventMenus
@@ -75,7 +76,7 @@ private data class ApocalypseCheckpoint(
 
 private data class PreparedApocalypseWorld(
     val journal: DurableRecordJournal<ApocalypseCheckpoint>, val checkpoint: ApocalypseCheckpoint,
-    val objectiveSites: ApocalypseObjectiveSites,
+    val objectiveSites: ApocalypseObjectiveSites, val folder: Path,
 )
 
 private data class ApocalypseGuideRoutes(
@@ -370,7 +371,7 @@ class ApocalypseRuntime internal constructor(
         plugin.server.onlinePlayers.forEach(::handleJoin)
     }
 
-    private fun prepareWorld(root: Path, folder: Path): PreparedApocalypseWorld {
+    private fun prepareWorld(root: Path, worlds: ArenaWorldPaths): PreparedApocalypseWorld {
         val source = layout
         require(source is ApocalypseOriginalLayout && source.seed == options.seed) { "Apocalypse source layout identity changed" }
         val gson = Gson()
@@ -387,23 +388,28 @@ class ApocalypseRuntime internal constructor(
                 s.spawners.values.forEach { it.validated() }
             })
         val checkpoint = checkpointJournal.loadOrNull("world") ?: ApocalypseCheckpoint(seed = options.seed)
+        val folder = worlds.source(options.world)
         val marker = folder.resolve(ARENA_TEMPLATE_MARKER)
         val identity = "${ApocalypseOriginalGenerator.TEMPLATE}:${options.seed}"
         if (Files.exists(folder, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             require(!Files.isSymbolicLink(folder) && Files.isRegularFile(marker) && !Files.isSymbolicLink(marker)) {
                 "Apocalypse world exists without its generator ownership marker: ${options.world}"
             }
-            require(Files.readString(marker).trim() == identity) { "Apocalypse world seed/generator identity changed" }
+            require(Files.size(marker) in 1..128L && Files.readString(marker).trim() == identity) { "Apocalypse world seed/generator identity changed" }
+            worlds.preserveOwnership(folder, identity)
         } else {
             ArenaStagingFiles(folder.parent).createGeneratedWorld(options.world, identity)
         }
-        return PreparedApocalypseWorld(checkpointJournal, checkpoint, ApocalypseObjectiveSites(source))
+        return PreparedApocalypseWorld(checkpointJournal, checkpoint, ApocalypseObjectiveSites(source), worlds.folder(options.world))
     }
 
     private fun openWorld(prepared: PreparedApocalypseWorld) {
         val target = plugin.server.getWorld(options.world) ?: requireNotNull(WorldCreator(options.world).seed(options.seed)
             .generator(ApocalypseOriginalGenerator(options.seed, requireNotNull(sourceLayout))).generateStructures(false)
             .apply { if (campaignOwner != null) keepSpawnLoaded(net.kyori.adventure.util.TriState.FALSE) }.createWorld())
+        require(target.name == options.world && target.worldFolder.toPath().toAbsolutePath().normalize() == prepared.folder) {
+            "Loaded Apocalypse world does not match its verified directory"
+        }
         require(target.generator is ApocalypseOriginalGenerator && target.seed == options.seed) { "Loaded Apocalypse world has a different generator or seed" }
         world = target
         target.difficulty = Difficulty.HARD
@@ -647,7 +653,7 @@ class ApocalypseRuntime internal constructor(
         val sourceName = source.name
         val sourceId = source.uid
         val store = requireNotNull(storage)
-        val worlds = plugin.server.worldContainer.toPath()
+        val worlds = ArenaWorldPaths.from(plugin.server)
         val root = plugin.dataFolder.toPath()
         inspectingWorldReset = true
         val inspection = work.compute {
@@ -672,7 +678,7 @@ class ApocalypseRuntime internal constructor(
         } }
     }
 
-    private fun stageWorldReset(target: String, plan: ApocalypseWorldResetPlan, worlds: Path, root: Path, reply: (String) -> Unit) {
+    private fun stageWorldReset(target: String, plan: ApocalypseWorldResetPlan, worlds: ArenaWorldPaths, root: Path, reply: (String) -> Unit) {
         // The final main-thread check and admission fence are contiguous. No new expedition may capture an origin
         // against the retiring generation while the worker persists the setting or the host awaits its restart.
         resetTarget = target
@@ -1521,8 +1527,8 @@ class ApocalypseRuntime internal constructor(
         if (openingWorld && sourceLayout?.isDone == true) {
             val preparation = worldPreparation ?: run {
                 val root = plugin.dataFolder.toPath()
-                val folder = plugin.server.worldContainer.toPath().resolve(options.world)
-                work.compute { prepareWorld(root, folder) }.also { worldPreparation = it }
+                val worlds = ArenaWorldPaths.from(plugin.server)
+                work.compute { prepareWorld(root, worlds) }.also { worldPreparation = it }
             }
             if (!preparation.isDone || !canOpen) return
             openingWorld = false

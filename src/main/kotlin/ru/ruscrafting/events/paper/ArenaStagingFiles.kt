@@ -1,6 +1,7 @@
 package ru.ruscrafting.events.paper
 
 import com.google.gson.Gson
+import ru.ruscrafting.events.paper.apocalypse.ApocalypseChunkGenerator
 import ru.ruscrafting.events.paper.apocalypse.ApocalypseOriginalGenerator
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -11,7 +12,7 @@ import java.util.Comparator
 import java.util.UUID
 import kotlin.io.path.name
 
-/** Worker-only ownership proof for temporary arena worlds. Unmarked legacy folders are retained. */
+/** Ownership proof for temporary arena worlds. Unmarked legacy folders are retained. */
 internal class ArenaStagingFiles(container: Path) {
     private val container = container.toAbsolutePath().normalize()
     private data class Intent(val format: Int, val stage: String, val world: String, val template: String)
@@ -29,12 +30,18 @@ internal class ArenaStagingFiles(container: Path) {
     }
 
     /** Publish a marked directory before Paper can write even the first chunk. Worker-only. */
-    fun createGeneratedWorld(world: String, template: String) = synchronized(generatedStages) {
+    fun createGeneratedWorld(world: String, template: String) {
         require(isGeneratedMarker(template))
+        publishOwned(world, template) { stage ->
+            Files.writeString(stage.resolve(ARENA_TEMPLATE_MARKER), "$template\n",
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC)
+        }
+    }
+
+    fun publishOwned(world: String, template: String, write: (Path) -> Unit) = synchronized(generatedStages) {
         val destination = container.resolve(world)
         val stage = create(world, template)
-        Files.writeString(stage.resolve(ARENA_TEMPLATE_MARKER), "$template\n",
-            StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC)
+        write(stage)
         FileChannel.open(stage, StandardOpenOption.READ).use { it.force(true) }
         // Same filesystem. The ordinary move rejects an existing target, even an empty foreign folder.
         Files.move(stage, destination)
@@ -86,7 +93,8 @@ internal class ArenaStagingFiles(container: Path) {
         val intent = gson.fromJson(Files.readString(marker), Intent::class.java)
         require(intent.format == 1 && intent.stage == stage.name && intent.world.isNotBlank() &&
             container.resolve(intent.world).normalize().parent == container &&
-            (PackagedArenaTemplates.find(intent.template) != null || isGeneratedMarker(intent.template) ||
+            (PackagedArenaTemplates.find(intent.template) != null || ReviewedImportedArenaTemplates.find(intent.template) != null ||
+                isGeneratedMarker(intent.template, allowPrototype = true) ||
                 intent.template in retiredArenaTemplates)) {
             "Arena staging ownership does not match its path"
         }
@@ -98,8 +106,11 @@ internal class ArenaStagingFiles(container: Path) {
         // Arena startup recovery and Apocalypse provisioning can run on different I/O workers.
         private val generatedStages = Any()
 
-        private fun isGeneratedMarker(template: String): Boolean = isGeneratedArenaTemplate(template) ||
-            template.substringAfter(':', "").toLongOrNull()?.let { template == "${ApocalypseOriginalGenerator.TEMPLATE}:$it" } == true
+        private fun isGeneratedMarker(template: String, allowPrototype: Boolean = false): Boolean = isGeneratedArenaTemplate(template) ||
+            template.substringAfter(':', "").toLongOrNull()?.let {
+                template == "${ApocalypseOriginalGenerator.TEMPLATE}:$it" ||
+                    allowPrototype && template == "${ApocalypseChunkGenerator.TEMPLATE}:$it"
+            } == true
     }
 }
 

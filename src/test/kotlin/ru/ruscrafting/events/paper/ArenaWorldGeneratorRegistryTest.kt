@@ -12,13 +12,13 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
         Files.writeString(original.resolve(ARENA_TEMPLATE_MARKER), "apocalypse-original-v1:68200133")
         val deferred = EmptyArenaChunkGenerator()
         var requested: Long? = null
-        ArenaWorldGeneratorRegistry.generatorFor(container, original.fileName.toString()) { seed ->
+        ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), original.fileName.toString()) { seed ->
             requested = seed; deferred
         } shouldBe deferred
         requested shouldBe 68200133L
         val legacy = Files.createDirectory(container.resolve("arcevents_apocalypse_v1"))
         Files.writeString(legacy.resolve(ARENA_TEMPLATE_MARKER), "apocalypse-v1:68200133")
-        (ArenaWorldGeneratorRegistry.generatorFor(container, legacy.fileName.toString()) is ru.ruscrafting.events.paper.apocalypse.ApocalypseChunkGenerator) shouldBe true
+        (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), legacy.fileName.toString()) is ru.ruscrafting.events.paper.apocalypse.ApocalypseChunkGenerator) shouldBe true
     }
 
     "packaged arena keeps an empty border generator across server restarts" {
@@ -26,8 +26,8 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
         val arena = Files.createDirectory(container.resolve("events_b5"))
         Files.writeString(arena.resolve(ARENA_TEMPLATE_MARKER), "ttt-minecraft-b5-v1\n")
 
-        val firstLoad = ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString())
-        val secondLoad = ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString())
+        val firstLoad = ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString())
+        val secondLoad = ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString())
 
         (firstLoad is EmptyArenaChunkGenerator) shouldBe true
         (secondLoad is EmptyArenaChunkGenerator) shouldBe true
@@ -38,7 +38,7 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
         val arena = Files.createDirectory(container.resolve("events_inferno"))
         Files.writeString(arena.resolve(ARENA_TEMPLATE_MARKER), "cs2-inferno-v1\n")
 
-        (ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString()) is EmptyArenaChunkGenerator) shouldBe true
+        (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString()) is EmptyArenaChunkGenerator) shouldBe true
     }
 
     "built-in arena restores its deterministic generator" {
@@ -46,7 +46,7 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
         val arena = Files.createDirectory(container.resolve("events_citadel"))
         Files.writeString(arena.resolve(ARENA_TEMPLATE_MARKER), TttCitadelBlueprint.TEMPLATE + "\n")
 
-        (ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString()) is TttCitadelChunkGenerator) shouldBe true
+        (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString()) is TttCitadelChunkGenerator) shouldBe true
     }
 
     "fishing archipelago restores its deterministic generator" {
@@ -54,7 +54,7 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
         val arena = Files.createDirectory(container.resolve(FishingArenaGenerator.TEMPLATE))
         Files.writeString(arena.resolve(ARENA_TEMPLATE_MARKER), FishingArenaGenerator.TEMPLATE + "\n")
 
-        (ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString()) is FishingArenaGenerator) shouldBe true
+        (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString()) is FishingArenaGenerator) shouldBe true
     }
 
     "retired minigame worlds retain their chunks and marker across upgrades" {
@@ -65,7 +65,7 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
             val arena = Files.createDirectory(container.resolve(template))
             val marker = arena.resolve(ARENA_TEMPLATE_MARKER)
             Files.writeString(marker, "$template\n")
-            (ArenaWorldGeneratorRegistry.generatorFor(container, template) is EmptyArenaChunkGenerator) shouldBe true
+            (ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), template) is EmptyArenaChunkGenerator) shouldBe true
             Files.readString(marker) shouldBe "$template\n"
         }
     }
@@ -73,13 +73,13 @@ class ArenaWorldGeneratorRegistryTest : StringSpec({
     "unowned worlds get no generator and corrupt owned markers fail closed" {
         val container = Files.createTempDirectory("arcevents-generator-boundary-")
         Files.createDirectory(container.resolve("ordinary_world"))
-        ArenaWorldGeneratorRegistry.generatorFor(container, "ordinary_world") shouldBe null
-        ArenaWorldGeneratorRegistry.generatorFor(container, "../ordinary_world") shouldBe null
+        ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), "ordinary_world") shouldBe null
+        ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), "../ordinary_world") shouldBe null
 
         val arena = Files.createDirectory(container.resolve("events_unknown"))
         Files.writeString(arena.resolve(ARENA_TEMPLATE_MARKER), "unreviewed-template\n")
         shouldThrow<IllegalStateException> {
-            ArenaWorldGeneratorRegistry.generatorFor(container, arena.fileName.toString())
+            ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths(container), arena.fileName.toString())
         }
     }
 })

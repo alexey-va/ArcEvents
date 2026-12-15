@@ -3,6 +3,7 @@ package ru.ruscrafting.events.paper.apocalypse
 import ru.arc.paper.playerstate.PaperLocationSnapshot
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import org.bukkit.configuration.file.YamlConfiguration
+import ru.ruscrafting.events.paper.ArenaWorldPaths
 import ru.ruscrafting.events.paper.EventWork
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -25,7 +26,7 @@ internal class ApocalypseWorldResetPlan(
     private val affected = mutableListOf<String>()
 
     /** Only one origin envelope is prepared and bound at a time. Native item binding uses Paper's budgeted queue. */
-    fun inspect(worlds: Path, pluginRoot: Path, work: EventWork): CompletableFuture<Unit> {
+    fun inspect(worlds: ArenaWorldPaths, pluginRoot: Path, work: EventWork): CompletableFuture<Unit> {
         check(targetProblem(current, target) == null)
         var inspected = work.compute { pathProblems.addAll(inspectPaths(worlds, pluginRoot)); Unit }
         val codec = PaperPlayerStateCodec()
@@ -55,10 +56,11 @@ internal class ApocalypseWorldResetPlan(
         return inspected
     }
 
-    fun inspectPaths(worlds: Path, pluginRoot: Path): List<String> = buildList {
-        val source = worlds.resolve(current)
+    fun inspectPaths(worlds: ArenaWorldPaths, pluginRoot: Path): List<String> = buildList {
+        worlds.checkRoot()
+        val source = worlds.folder(current)
         val journalRoot = pluginRoot.resolve("data/apocalypse")
-        if (listOf(worlds, source, pluginRoot, pluginRoot.resolve("data"), journalRoot)
+        if (listOf(source, pluginRoot, pluginRoot.resolve("data"), journalRoot)
                 .any { !Files.isDirectory(it, NOFOLLOW_LINKS) }) {
             add("unsafe_directory")
             return@buildList
@@ -69,7 +71,8 @@ internal class ApocalypseWorldResetPlan(
                 bytes.size > 128 || bytes.toString(Charsets.UTF_8).trim() != "${ApocalypseOriginalGenerator.TEMPLATE}:$seed"
             }) add("source_marker")
         // notExists also refuses an inaccessible path and treats dangling links as existing entries.
-        if (!Files.notExists(worlds.resolve(target), NOFOLLOW_LINKS)) add("target_directory")
+        if (!Files.notExists(worlds.folder(target), NOFOLLOW_LINKS) ||
+            !Files.notExists(worlds.container.resolve(target), NOFOLLOW_LINKS)) add("target_directory")
         if (!Files.notExists(journalRoot.resolve("world-$target"), NOFOLLOW_LINKS)) add("target_checkpoint")
         val registry = pluginRoot.resolveSibling("My_Worlds").resolve("worlds.yml")
         if (!Files.notExists(registry, NOFOLLOW_LINKS)) {

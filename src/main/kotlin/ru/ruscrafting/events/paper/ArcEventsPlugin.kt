@@ -109,7 +109,7 @@ open class ArcEventsPlugin : JavaPlugin() {
      * an ArcEvents world during a later server start.
      */
     override fun getDefaultWorldGenerator(worldName: String, id: String?): ChunkGenerator? =
-        ArenaWorldGeneratorRegistry.generatorFor(server.worldContainer.toPath(), worldName) { seed ->
+        ArenaWorldGeneratorRegistry.generatorFor(ArenaWorldPaths.from(server), worldName) { seed ->
             ru.ruscrafting.events.paper.apocalypse.ApocalypseOriginalGenerator(seed, originalContent().layout(seed))
         }
 
