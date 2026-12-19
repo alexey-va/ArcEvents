@@ -145,7 +145,7 @@ class ArcEventsLocale(
             "arena.state.ready", "arena.state.active", "arena.state.next", "arena.state.unavailable",
             "admin.summary", "admin.unknown", "admin.panel-hint",
             "admin.arena-unavailable", "admin.arena-selected", "admin.arena-selection-failed",
-            "admin.start-recovery-pending", "debug.disabled", "debug.usage",
+            "admin.start-recovery-pending", "qa.disabled", "qa.zombies-usage", "debug.usage",
             "debug.applied", "debug.rejected", "debug.reason.mutations-disabled", "debug.reason.wrong-node",
             "arcade.gungame-title", "arcade.gungame-name", "arcade.disasters-title", "arcade.disasters-name",
             "arcade.crown-title", "arcade.crown-name", "arcade.crown-guide-name", "arcade.crown-briefing", "dialog.crown-overview",

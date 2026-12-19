@@ -293,11 +293,16 @@ class ArcEventsCommandTest : StringSpec({
         scheduler.executeImmediate()
         verify(exactly = 1) { zombiesService.startZombiesPractice(player, ZombiesDifficulty.HARD) }
 
+        val help = arrayOf("qa", "zombies")
+        zombiesCommand.onCommand(player, command, "arcevents", help) shouldBe true
+        verify(exactly = 1) { locale.render("qa.disabled", player, emptyMap()) }
         every { config.debugEnabled } returns true
         val difficulty = arrayOf("qa", "zombies", "difficulty", "hard")
         zombiesCommand.onCommand(player, command, "arcevents", difficulty) shouldBe true
         zombiesCommand.onTabComplete(player, command, "arcevents", arrayOf("qa", "zombies", "")) shouldBe emptyList()
         every { config.debugMutationsAllowed } returns true
+        zombiesCommand.onCommand(player, command, "arcevents", help) shouldBe true
+        verify(exactly = 1) { locale.render("qa.zombies-usage", player, emptyMap()) }
         zombiesCommand.onCommand(player, command, "arcevents", difficulty + "extra") shouldBe true
         zombiesCommand.onCommand(player, command, "arcevents", arrayOf("qa", "bootstrap", "zombies")) shouldBe true
         verify(exactly = 0) { zombiesService.debugZombiesDifficulty(any()) }

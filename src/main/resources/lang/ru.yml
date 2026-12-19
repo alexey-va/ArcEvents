@@ -842,8 +842,11 @@ admin-dialog:
     write_failed: 'Не удалось сохранить настройки сброса. Проверьте журнал сервера.'
     commit_unknown: 'Проверьте файл apocalypse.yml и журнал сервера. Результат записи не подтверждён.'
 
-debug:
+qa:
   disabled: '<prefix> <#c42323>Тестовые команды выключены.'
+  zombies-usage: '<prefix> <#e6fff3>Отладка «Зомби» <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [режим] <#8c8c8c>— сложность теста<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   Для отладки выбери режим, кроме classic.<newline><#92bed8>   bootstrap zombies [игрок …] <#8c8c8c>— старт на арене<newline><#92bed8>   zombies status <#8c8c8c>— состояние теста<newline><#92bed8>   zombies [wave N|spawn тип|airdrop] <#8c8c8c>— сценарии<newline><#92bed8>   zombies grant [игрок] <#8c8c8c>— тестовые припасы<newline><#92bed8>   zombies gear [игрок] [предмет] <#8c8c8c>— применить<newline><#92bed8>   cleanup <#8c8c8c>— завершение теста'
+
+debug:
   usage: |-
     <prefix> <#e6fff3>Отладочный стенд
     <#8c8c8c>   <#92bed8>[status]|[player]|[network]|[arenas]|[recovery]|[bodies] <#8c8c8c>— снимки
@@ -852,7 +855,6 @@ debug:
     <#8c8c8c>   <#92bed8>[weapon]|[ammo]|[item]|[loot] <#8c8c8c>— снаряжение
     <#8c8c8c>   <#92bed8>[discover]|[dna]|[call]|[menu]|[close] <#8c8c8c>— улики и GUI
     <#8c8c8c>   <#92bed8>zombies <#8c8c8c>— отладка режима «Зомби»
-  zombies-usage: '<prefix> <#e6fff3>Отладка «Зомби» <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [режим] <#8c8c8c>— сложность теста<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   Для отладки выбери режим, кроме classic.<newline><#92bed8>   bootstrap zombies [игрок …] <#8c8c8c>— старт на арене<newline><#92bed8>   zombies status <#8c8c8c>— состояние теста<newline><#92bed8>   zombies [wave N|spawn тип|airdrop] <#8c8c8c>— сценарии<newline><#92bed8>   zombies grant [игрок] <#8c8c8c>— тестовые припасы<newline><#92bed8>   zombies gear [игрок] [предмет] <#8c8c8c>— применить<newline><#92bed8>   cleanup <#8c8c8c>— завершение теста'
   applied: '<prefix> <#2bba43>Отладочное действие выполнено: <#e3b341><action><#e6fff3>.'
   rejected: '<prefix> <#c42323>Действие <#e3b341><action> <#c42323>не выполнено<#8c8c8c>: <#f2f0e6><reason><#8c8c8c>.'
   reason:

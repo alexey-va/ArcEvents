@@ -415,7 +415,7 @@ class ArcEventsCommand internal constructor(
             "recovery" -> return sender.sendEventMessage(Component.text(service.qaRecovery()))
         }
         if (!sender.hasPermission("arcevents.debug")) return deny(sender)
-        if (!settings().debugEnabled) return sender.sendEventMessage(locale.render("debug.disabled", sender))
+        if (!settings().debugEnabled) return sender.sendEventMessage(locale.render("qa.disabled", sender))
         if (action == "bodies") {
             service.qaBodies().ifEmpty { listOf(ArcEventsDebug.qa("server" to settings().serverId, "bodies" to 0)) }
                 .forEach { sender.sendEventMessage(Component.text(it)) }
@@ -523,7 +523,7 @@ class ArcEventsCommand internal constructor(
     ) {
         val action = args.firstOrNull()?.lowercase()
         if (action == null || admin && action == "help" && args.size == 1) {
-            return reply(locale.render(if (admin) "admin.zombies-usage" else "debug.zombies-usage", sender))
+            return reply(locale.render(if (admin) "admin.zombies-usage" else "qa.zombies-usage", sender))
         }
         if (action == "status" && args.size == 1) {
             return reply(Component.text(service.zombiesPracticeStatus()))

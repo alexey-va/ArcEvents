@@ -27,20 +27,38 @@ class LocaleContractTest : StringSpec({
         }
     }
 
-    "upgrading an existing locale adds Crown Hunt and Breach without replacing local help or custom values" {
+    "upgrading existing locales adds QA, Crown Hunt and Breach without replacing legacy or custom values" {
         val root = Files.createTempDirectory("arcevents-crown-upgrade-")
         try {
             Files.createDirectories(root.resolve("lang"))
-            for (language in listOf("ru", "en")) {
-                Files.writeString(root.resolve("lang/$language.yml"),
-                    "command:\n  help: 'Local help'\narcade:\n  gungame-name: 'Local name'\n")
+            val files = listOf("ru", "en").associateWith { root.resolve("lang/$it.yml") }
+            for (file in files.values) {
+                Files.writeString(file, """
+                    command:
+                      help: 'Local help'
+                    arcade:
+                      gungame-name: 'Local name'
+                    debug:
+                      disabled: 'Debug is disabled in config.yml.'
+                      zombies-usage: '/arcevents debug'
+                """.trimIndent())
             }
             ArcEventsLocale.mergeMissingFiles(root)
             ArcEventsLocale.validateFiles(root)
-            for (language in listOf("ru", "en")) {
+            val upgraded = files.mapValues { Files.readString(it.value) }
+            ArcEventsLocale.mergeMissingFiles(root)
+            for ((language, file) in files) {
+                Files.readString(file) shouldBe upgraded.getValue(language)
                 val config = Config(root, "lang/$language.yml")
                 config.string("command.help") shouldBe "Local help"
                 config.string("arcade.gungame-name") shouldBe "Local name"
+                config.string("debug.disabled") shouldBe "Debug is disabled in config.yml."
+                config.string("debug.zombies-usage") shouldBe "/arcevents debug"
+                visible(config.string("qa.disabled")).trim() shouldBe
+                    if (language == "ru") "Тестовые команды выключены." else "Test commands are disabled."
+                val usage = config.string("qa.zombies-usage")
+                usage.contains("(/arcevents qa)") shouldBe true
+                usage.contains("/arcevents debug") shouldBe false
                 config.string("command.crown-help").contains("/events crown") shouldBe true
                 config.string("command.breach-help").contains("/events breach") shouldBe true
                 config.string("command.breach-help").contains("/events cs") shouldBe true

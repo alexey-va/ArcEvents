@@ -842,8 +842,11 @@ admin-dialog:
     write_failed: 'The reset settings could not be saved. Check the server log.'
     commit_unknown: 'Check apocalypse.yml and the server log. The write outcome could not be confirmed.'
 
-debug:
+qa:
   disabled: '<prefix> <#c42323>Test commands are disabled.'
+  zombies-usage: '<prefix> <#e6fff3>Zombies QA controls <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [mode] <#8c8c8c>— next test difficulty<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   For testing, choose any mode except classic.<newline><#92bed8>   bootstrap zombies [player …] <#8c8c8c>— start in the arena<newline><#92bed8>   zombies status <#8c8c8c>— test status<newline><#92bed8>   zombies [wave N|spawn kind|airdrop] <#8c8c8c>— scenarios<newline><#92bed8>   zombies grant [player] <#8c8c8c>— test supplies<newline><#92bed8>   zombies gear [player] [item] <#8c8c8c>— use equipment<newline><#92bed8>   cleanup <#8c8c8c>— stop the test'
+
+debug:
   usage: |-
     <prefix> <#e6fff3>Debug harness
     <#8c8c8c>   <#92bed8>[status]|[player]|[network]|[arenas]|[recovery]|[bodies] <#8c8c8c>— snapshots
@@ -852,7 +855,6 @@ debug:
     <#8c8c8c>   <#92bed8>[weapon]|[ammo]|[item]|[loot] <#8c8c8c>— equipment
     <#8c8c8c>   <#92bed8>[discover]|[dna]|[call]|[menu]|[close] <#8c8c8c>— evidence and GUI
     <#8c8c8c>   <#92bed8>zombies <#8c8c8c>— Zombies debug controls
-  zombies-usage: '<prefix> <#e6fff3>Zombies QA controls <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [mode] <#8c8c8c>— next test difficulty<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   For testing, choose any mode except classic.<newline><#92bed8>   bootstrap zombies [player …] <#8c8c8c>— start in the arena<newline><#92bed8>   zombies status <#8c8c8c>— test status<newline><#92bed8>   zombies [wave N|spawn kind|airdrop] <#8c8c8c>— scenarios<newline><#92bed8>   zombies grant [player] <#8c8c8c>— test supplies<newline><#92bed8>   zombies gear [player] [item] <#8c8c8c>— use equipment<newline><#92bed8>   cleanup <#8c8c8c>— stop the test'
   applied: '<prefix> <#2bba43>Debug action applied: <#e3b341><action><#e6fff3>.'
   rejected: '<prefix> <#c42323>Action <#e3b341><action> <#c42323>was rejected<#8c8c8c>: <#f2f0e6><reason><#8c8c8c>.'
   reason:
