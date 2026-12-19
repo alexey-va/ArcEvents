@@ -143,6 +143,7 @@ class ArcEventsLocale(
             "arena.auto.name", "arena.citadel.name", "arena.ttt-minecraft-b5.name", "arena.inferno.name", "arena.mirage.name",
             "arena.nuke.name", "arena.fishing.name", "arena.riot-in-prison.name", "arena.deadwood.name", "arena.disasters.name",
             "arena.state.ready", "arena.state.active", "arena.state.next", "arena.state.unavailable",
+            "admin.summary", "admin.unknown", "admin.panel-hint",
             "admin.arena-unavailable", "admin.arena-selected", "admin.arena-selection-failed",
             "admin.start-recovery-pending", "debug.disabled", "debug.usage",
             "debug.applied", "debug.rejected", "debug.reason.mutations-disabled", "debug.reason.wrong-node",

@@ -90,6 +90,13 @@ data class ServiceSnapshot(
     val secondsRemaining: Long,
 )
 
+internal data class EventAdminStatus(
+    val phase: MatchPhase?,
+    val players: Int,
+    val queue: Int?,
+    val recovery: Int?,
+)
+
 enum class AdminStopResult { MATCH, RESERVATION, NO_MATCH }
 
 enum class DebugMutationResult {
@@ -1588,6 +1595,48 @@ class ArcEventsService(
             "players" to locale.text(current.participants.size),
             "time" to locale.text(formatTime(phaseRemainingSeconds(current).toLong())),
         )))
+    }
+
+    /** Reads only cached state. The gameplay snapshot can revalidate arenas and inspect the recovery catalog. */
+    internal fun adminStatus(): EventAdminStatus = EventAdminStatus(
+        phase = phase(),
+        players = match?.participants?.size ?: arcade.current?.participants?.size ?: reservation?.entries?.size ?: 0,
+        queue = network.queueSize.takeIf { redisConnected() && network.queueUpdatedAtMs != null },
+        recovery = escrow.recoveryBacklog().takeUnless { recoveryCatalogFailureLogged },
+    )
+
+    internal fun debugSnapshot(): String {
+        val current = settings()
+        val state = adminStatus()
+        val now = clock()
+        val nodes = network.nodeSnapshot()
+        val host = nodes.getOrNull(nodes.binarySearchBy(current.hostServer) { it.serverId })
+        return ArcEventsDebug.snapshot(
+            "version" to plugin.pluginMeta.version,
+            "ready" to started,
+            "server" to current.serverId,
+            "mode" to current.nodeMode,
+            "player_state" to current.playerStateMode,
+            "redis" to if (redisConnected()) "up" else "down",
+            "host" to current.hostServer,
+            "host_age_ms" to (host?.let { now - it.heartbeatAtMs } ?: "unknown"),
+            "host_phase" to (host?.let { it.phase?.name ?: "idle" } ?: "unknown"),
+            "host_arena_ready" to (host?.arenaReady ?: "unknown"),
+            "queue" to (state.queue ?: "unknown"),
+            "queue_age_ms" to (network.queueUpdatedAtMs?.let { now - it } ?: "unknown"),
+            "game" to (currentMode()?.id ?: "-"),
+            "phase" to (state.phase?.name ?: "idle"),
+            "participants" to state.players,
+            "reserved" to (reservation?.entries?.size ?: 0),
+            "arrived" to arrivals.size,
+            "arriving" to arrivalOperations.size,
+            "preparing" to (preparingPlayers != null),
+            "recovery" to (state.recovery ?: "unavailable"),
+            "recovery_read_failures" to recoveryReadFailures.size,
+            "cleanup_retry" to (cleanupRetryTask != null),
+            "projectiles" to projectiles.size,
+            "lab_actions" to current.debugMutationsAllowed,
+        )
     }
 
     fun qaStatus(): String {

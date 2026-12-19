@@ -90,6 +90,12 @@ class EventNetworkCoordinator(
 ) : AutoCloseable {
     @Volatile
     var queueSize: Int = 0
+        private set(value) {
+            field = value
+            queueUpdatedAtMs = clock()
+        }
+    @Volatile
+    internal var queueUpdatedAtMs: Long? = null
         private set
     @Volatile
     private var nodes: List<HostNode> = emptyList()

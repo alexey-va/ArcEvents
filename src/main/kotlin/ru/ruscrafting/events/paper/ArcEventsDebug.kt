@@ -24,6 +24,8 @@ class ArcEventsDebug(
     )
 
     companion object {
+        fun snapshot(vararg fields: Pair<String, Any?>): String = line("ARCEVENTS_DEBUG", fields.asList())
+
         fun qa(vararg fields: Pair<String, Any?>): String = line("ARCEVENTS_QA", fields.toList())
 
         private fun line(prefix: String, fields: List<Pair<String, Any?>>): String = buildString {

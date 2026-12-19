@@ -679,6 +679,9 @@ chat:
     global: '<#7bb6d8>round'
 
 admin:
+  summary: '<prefix> <#e8dfd2>Local match — <phase><newline>  <#e8dfd2>Players <white><players><#8c8c8c>, <#e8dfd2>in queue <white><queue><newline>  <#e8dfd2>Awaiting recovery <white><recovery><newline>  <#92bed8>/events admin start <#e8dfd2>— start TTT<newline>  <#92bed8>/events admin recover <#e8dfd2>— restore items'
+  unknown: '<#f4d87a>unknown'
+  panel-hint: '  <#92bed8>/events admin ttt <#e8dfd2>— open mode controls'
   arena-unavailable: '<prefix> <#c42323>Arena not ready: check its world and points.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
@@ -840,7 +843,7 @@ admin-dialog:
     commit_unknown: 'Check apocalypse.yml and the server log. The write outcome could not be confirmed.'
 
 debug:
-  disabled: '<prefix> <#c42323>Debug is disabled in config.yml.'
+  disabled: '<prefix> <#c42323>Test commands are disabled.'
   usage: |-
     <prefix> <#e6fff3>Debug harness
     <#8c8c8c>   <#92bed8>[status]|[player]|[network]|[arenas]|[recovery]|[bodies] <#8c8c8c>— snapshots
@@ -849,17 +852,7 @@ debug:
     <#8c8c8c>   <#92bed8>[weapon]|[ammo]|[item]|[loot] <#8c8c8c>— equipment
     <#8c8c8c>   <#92bed8>[discover]|[dna]|[call]|[menu]|[close] <#8c8c8c>— evidence and GUI
     <#8c8c8c>   <#92bed8>zombies <#8c8c8c>— Zombies debug controls
-  zombies-usage: |-
-    <prefix> <#e6fff3>Zombies debug controls <#8c8c8c>(/arcevents debug)
-    <#92bed8>   zombies difficulty [mode] <#8c8c8c>— difficulty for the next test
-    <#e8dfd2>   classic, easy, hard, hardcore, insane
-    <#8c8c8c>   Choose easy, hard, hardcore or insane to test the mechanics.
-    <#92bed8>   bootstrap zombies [player …] <#8c8c8c>— start in the dedicated arena
-    <#92bed8>   zombies status <#8c8c8c>— test status
-    <#92bed8>   zombies [wave N|spawn kind|airdrop] <#8c8c8c>— scenarios
-    <#92bed8>   zombies grant [player] <#8c8c8c>— test supplies
-    <#92bed8>   zombies gear [player] [item] <#8c8c8c>— use equipment
-    <#92bed8>   cleanup <#8c8c8c>— stop the test
+  zombies-usage: '<prefix> <#e6fff3>Zombies QA controls <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [mode] <#8c8c8c>— next test difficulty<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   For testing, choose any mode except classic.<newline><#92bed8>   bootstrap zombies [player …] <#8c8c8c>— start in the arena<newline><#92bed8>   zombies status <#8c8c8c>— test status<newline><#92bed8>   zombies [wave N|spawn kind|airdrop] <#8c8c8c>— scenarios<newline><#92bed8>   zombies grant [player] <#8c8c8c>— test supplies<newline><#92bed8>   zombies gear [player] [item] <#8c8c8c>— use equipment<newline><#92bed8>   cleanup <#8c8c8c>— stop the test'
   applied: '<prefix> <#2bba43>Debug action applied: <#e3b341><action><#e6fff3>.'
   rejected: '<prefix> <#c42323>Action <#e3b341><action> <#c42323>was rejected<#8c8c8c>: <#f2f0e6><reason><#8c8c8c>.'
   reason:

@@ -319,19 +319,25 @@ relays together before offering the arcade modes to a mixed-version network.
   three blocks, or preview all mandatory points with client-only particles.
 - `/arcevents qa status|player|network|arenas|recovery` — stable read-only output with the
   `ARCEVENTS_QA` prefix.
-- `/arcevents debug help|status|player|network|arenas|recovery|bodies` — lab snapshots.
-- `/arcevents debug start` reserves the real distributed queue; `bootstrap
+- `/events admin` — current mode controls in a match, otherwise a short local
+  status with queue, recovery and common actions. Also works in the local console.
+- `/events debug [status]` — local console only, including when test commands
+  are disabled. Reads cached counters, host heartbeat age and recovery state
+  without validating worlds or contacting Redis.
+- `/arcevents qa bodies` — lab evidence records.
+- `/arcevents qa start` reserves the real distributed queue; `bootstrap
   [ttt|gungame|crown|breach|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
   `advance`, `end <innocents|traitors>`, `timer <seconds>`, and `cleanup` drive
   round lifecycle cases.
-- `/arcevents debug credit|role|health|kill|revive` changes one participant;
+- `/arcevents qa credit|role|health|kill|revive` changes one participant;
   `weapon|ammo|item` supplies match-tagged equipment; `loot
   status|respawn|clear` controls map pickups.
-- `/arcevents debug discover|dna|call` drives body-evidence scenarios; `menu
+- `/arcevents qa discover|dna|call` drives body-evidence scenarios; `menu
   <player> <main|help|admin|arenas|shop|roster|report>` and `close` target either UI
   frontend without manual navigation.
 
-Every debug command requires `arcevents.debug` and `debug.enabled`. Mutations
+All QA commands require `arcevents.qa`. Lab checks and actions additionally require
+`arcevents.debug` and `debug.enabled`. Mutations
 also require the exact current `server-id` in `debug.allowed-server-ids`; the
 bundled and production configs allow only `lab`, while production keeps debug
 disabled. Tab completion covers actions, players, roles, teams, equipment,
@@ -754,7 +760,7 @@ The arena lease owns the visuals and effects, including cleanup on cancel or
 disconnect. The practice kit and wallet expire with the match.
 [Balance assumptions and scenarios](docs/economy/zombies-field-practice-20261124.md).
 
-Permission-gated host QA can use `/arcevents debug bootstrap zombies PlayerName`.
+Permission-gated host QA can use `/arcevents qa bootstrap zombies PlayerName`.
 `debug status` exposes wave, phase, alive, pending, `zombies_box` and comma-separated
 `zombies_boards` counts; `debug player` exposes local points, weapon, status,
 power level and remaining self-revives. These are

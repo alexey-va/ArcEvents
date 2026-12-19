@@ -3,6 +3,8 @@ package ru.ruscrafting.events.paper
 import net.kyori.adventure.text.Component
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import org.bukkit.command.TabExecutor
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
@@ -40,16 +42,31 @@ class ArcEventsCommand internal constructor(
     private val adminModes = EventMode.entries.map(EventMode::id) + "apocalypse"
     private val modeNames = mapOf("modes" to Component.text(adminModes.chunked(4).joinToString(",\n  ") { it.joinToString() }))
 
+    private fun CommandSender.isLocalConsole() = this is ConsoleCommandSender && this !is RemoteConsoleCommandSender
+    private fun CommandSender.canManageEvents() = isLocalConsole() || (this is Player && isOnline && hasPermission("arcevents.admin"))
+
     private fun help(sender: CommandSender) = locale.render("command.help", sender)
         .append(Component.newline()).append(locale.render("command.crown-help", sender))
         .append(Component.newline()).append(locale.render("command.breach-help", sender))
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
-        val burst = args.getOrNull(0).equals("burst", true)
+        val root = args.firstOrNull()?.lowercase()
+        if (root == "debug") {
+            if (!sender.isLocalConsole()) deny(sender)
+            else if (args.size == 1 || args.size == 2 && args[1].equals("status", true)) {
+                sender.sendEventMessage(Component.text(service.debugSnapshot()))
+            } else sender.sendEventMessage(Component.text("/events debug [status]"))
+            return true
+        }
+        if ((root == "admin" && !sender.canManageEvents()) ||
+            (args.getOrNull(1).equals("debug", true) && root in setOf("admin", "qa", "apocalypse", "help"))) {
+            deny(sender)
+            return true
+        }
+        val burst = root == "burst"
         val tune = args.getOrNull(0).equals("admin", true) && args.getOrNull(1).equals("gun", true)
         if (burst || tune) {
-            if (tune && !sender.hasPermission("arcevents.admin")) deny(sender)
-            else player(sender)?.let { menu.openFirearmSettings(it, tune, args.drop(if (tune) 2 else 1)) }
+            player(sender)?.let { menu.openFirearmSettings(it, tune, args.drop(if (tune) 2 else 1)) }
             return true
         }
         if (sender is Player && (campaigns?.command(sender, args.toList()) == true || apocalypse?.command(sender, args.toList()) == true)) return true
@@ -90,7 +107,6 @@ class ArcEventsCommand internal constructor(
             "reload" -> sendReload(sender)
             "admin" -> admin(sender, args.drop(1))
             "qa" -> qa(sender, args.drop(1))
-            "debug" -> debug(sender, args.drop(1))
             "help" -> sender.sendEventMessage(help(sender))
             else -> sender.sendEventMessage(locale.render("command.unknown", sender, mapOf("input" to Component.text(args[0].take(32)))))
         }
@@ -98,12 +114,12 @@ class ArcEventsCommand internal constructor(
     }
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String> {
-        if (!sender.hasPermission("arcevents.play")) return emptyList()
+        if (!sender.isLocalConsole() && !sender.hasPermission("arcevents.play")) return emptyList()
         val root = args.firstOrNull()?.lowercase()
+        if (root == "debug" && !sender.isLocalConsole()) return emptyList()
         if (args.size > 1) {
-            if (root in setOf("admin", "qa", "debug") && !sender.hasPermission("arcevents.$root")) return emptyList()
-            if (root == "debug" && (!settings().debugEnabled ||
-                    args.size > 2 && !settings().debugMutationsAllowed && args[1].lowercase() !in DEBUG_READ_ACTIONS)) return emptyList()
+            if (root == "admin" && !sender.canManageEvents()) return emptyList()
+            if (root == "qa" && args.size > 2 && args[1].lowercase() !in qaActions(sender)) return emptyList()
         }
         val options = when (args.size) {
             1 -> buildList {
@@ -112,9 +128,9 @@ class ArcEventsCommand internal constructor(
                     if (sender.hasPermission("arcevents.teamchat")) add("team")
                 }
                 add("help")
-                if (sender.hasPermission("arcevents.admin")) addAll(listOf("admin", "reload"))
+                if (sender.canManageEvents()) addAll(listOf("admin", "reload"))
                 if (sender.hasPermission("arcevents.qa")) add("qa")
-                if (sender.hasPermission("arcevents.debug") && settings().debugEnabled) add("debug")
+                if (sender.isLocalConsole()) add("debug")
             }
             2 -> when (args[0].lowercase()) {
                 "apocalypse" -> if (sender is Player && campaigns != null) buildList {
@@ -130,8 +146,8 @@ class ArcEventsCommand internal constructor(
                     if (sender is Player) listOf("menu", "weapons", "gun", "solo", "apocalypse") + EventMode.entries.map(EventMode::id) else listOf("zombies")
                 "burst" -> if (sender is Player) listOf("1", "3", "6", "full", "default", "menu") else emptyList()
                 "zombies" -> if (sender is Player && service.isBuilderZombiesWorld(sender)) listOf("ready") else emptyList()
-                "qa" -> listOf("status", "player", "network", "arenas", "recovery")
-                "debug" -> if (settings().debugMutationsAllowed) DEBUG_ACTIONS else DEBUG_READ_ACTIONS
+                "qa" -> qaActions(sender)
+                "debug" -> listOf("status")
                 else -> emptyList()
             }
             else -> nestedCompletions(sender, args)
@@ -161,7 +177,7 @@ class ArcEventsCommand internal constructor(
             if (args.size == 3 && action == "sound") return ADMIN_SOUND_PRESETS
             if (args.size == 4 && action == "apocalypse-reset") return listOf("confirm")
         }
-        if (root != "debug") return emptyList()
+        if (root != "qa") return emptyList()
         if (action == "zombies") return zombiesPracticeCompletions(sender, args, admin = false)
         return when (args.size) {
             3 -> when (action) {
@@ -230,9 +246,16 @@ class ArcEventsCommand internal constructor(
     }
 
     internal fun admin(sender: CommandSender, args: List<String>, reply: (Component) -> Unit = sender::sendEventMessage) {
-        if (!sender.hasPermission("arcevents.admin")) return reply(locale.render("command.no-permission", sender))
+        if (!sender.canManageEvents()) return reply(locale.render("command.no-permission", sender))
         val action = args.firstOrNull()?.lowercase()
-        if (action == null || action == "menu" || args.size == 1 && (action == "apocalypse" || parseMode(action) != null)) {
+        if (action == null) {
+            if (sender is Player && (apocalypse?.isPlaying(sender.uniqueId) == true ||
+                service.currentMode() != null && service.isParticipant(sender.uniqueId))) {
+                openAdminPanel(sender, null, reply)
+            } else sendAdminSummary(sender, reply)
+            return
+        }
+        if (action == "menu" || args.size == 1 && (action == "apocalypse" || parseMode(action) != null)) {
             if (sender !is Player) return reply(help(sender))
             if (action == "menu" && args.size > 2) return reply(locale.render("command.admin-mode-choice", sender, modeNames))
             val selection = if (action == "menu") args.getOrNull(1)?.lowercase() else action
@@ -269,7 +292,7 @@ class ArcEventsCommand internal constructor(
                 val given = target != null && apocalypse?.giveGuide(target, hold = true) == true
                 reply(locale.render("apocalypse.guide." + if (given) "item-given" else "item-unavailable", sender))
             }
-            "status" -> sender.sendEventMessage(Component.text(service.qaStatus()))
+            "status" -> sendAdminSummary(sender, reply)
             "player" -> sender.sendEventMessage(Component.text(service.qaPlayer(args.getOrNull(1).orEmpty().take(16))))
             "network" -> sendNetwork(sender)
             "arenas" -> sendArenas(sender)
@@ -317,6 +340,18 @@ class ArcEventsCommand internal constructor(
         }
     }
 
+    private fun sendAdminSummary(sender: CommandSender, reply: (Component) -> Unit) {
+        val status = service.adminStatus()
+        fun count(value: Int?) = value?.let(locale::text) ?: locale.render("admin.unknown", sender)
+        reply(locale.render("admin.summary", sender, mapOf(
+            "phase" to locale.render("phase.${status.phase?.name?.lowercase() ?: "idle"}", sender),
+            "players" to count(status.players),
+            "queue" to count(status.queue),
+            "recovery" to count(status.recovery),
+        )))
+        if (sender is Player) reply(locale.render("admin.panel-hint", sender))
+    }
+
     private fun openAdminPanel(player: Player, selection: String?, reply: (Component) -> Unit) {
         val id = player.uniqueId
         val expedition = selection == "apocalypse" || selection == null && apocalypse?.isPlaying(id) == true
@@ -351,7 +386,7 @@ class ArcEventsCommand internal constructor(
     }
 
     private fun sendReload(sender: CommandSender, reply: (Component) -> Unit = sender::sendEventMessage) {
-        if (!sender.hasPermission("arcevents.admin")) return deny(sender)
+        if (!sender.canManageEvents()) return deny(sender)
         reload().whenComplete { outcome, failure ->
             if (plugin.isEnabled) Tasks.scheduler.runSync {
                 if (!plugin.isEnabled) return@runSync
@@ -363,41 +398,33 @@ class ArcEventsCommand internal constructor(
         }
     }
 
-    private fun qa(sender: CommandSender, args: List<String>) {
-        if (!sender.hasPermission("arcevents.qa")) return deny(sender)
-        when (args.firstOrNull()?.lowercase() ?: "status") {
-            "status" -> sender.sendEventMessage(Component.text(service.qaStatus()))
-            "player" -> sender.sendEventMessage(Component.text(service.qaPlayer(args.getOrNull(1).orEmpty().take(16))))
-            "network" -> sendNetwork(sender)
-            "arenas" -> sendArenas(sender)
-            "recovery" -> sender.sendEventMessage(Component.text(service.qaRecovery()))
-            else -> sender.sendEventMessage(Component.text(service.qaStatus()))
-        }
+    private fun qaActions(sender: CommandSender): List<String> {
+        if (!sender.hasPermission("arcevents.qa")) return emptyList()
+        if (!sender.hasPermission("arcevents.debug") || !settings().debugEnabled) return QA_READ_ACTIONS
+        return if (settings().debugMutationsAllowed) QA_ACTIONS else QA_READ_ACTIONS + "bodies"
     }
 
-    private fun debug(sender: CommandSender, args: List<String>) {
-        if (!sender.hasPermission("arcevents.debug")) return deny(sender)
-        if (!settings().debugEnabled) {
-            sender.sendEventMessage(locale.render("debug.disabled", sender))
-            return
-        }
-        val action = args.firstOrNull()?.lowercase() ?: "help"
+    private fun qa(sender: CommandSender, args: List<String>) {
+        if (!sender.hasPermission("arcevents.qa")) return deny(sender)
+        val action = args.firstOrNull()?.lowercase() ?: "status"
         when (action) {
-            "help" -> return sender.sendEventMessage(locale.render("debug.usage", sender))
             "status" -> return sender.sendEventMessage(Component.text(service.qaStatus()))
             "player" -> return sender.sendEventMessage(Component.text(service.qaPlayer(args.getOrNull(1).orEmpty().take(16))))
             "network" -> return sendNetwork(sender)
             "arenas" -> return sendArenas(sender)
             "recovery" -> return sender.sendEventMessage(Component.text(service.qaRecovery()))
-            "bodies" -> {
-                service.qaBodies().ifEmpty { listOf(ArcEventsDebug.qa("server" to settings().serverId, "bodies" to 0)) }
-                    .forEach { sender.sendEventMessage(Component.text(it)) }
-                return
-            }
+        }
+        if (!sender.hasPermission("arcevents.debug")) return deny(sender)
+        if (!settings().debugEnabled) return sender.sendEventMessage(locale.render("debug.disabled", sender))
+        if (action == "bodies") {
+            service.qaBodies().ifEmpty { listOf(ArcEventsDebug.qa("server" to settings().serverId, "bodies" to 0)) }
+                .forEach { sender.sendEventMessage(Component.text(it)) }
+            return
         }
         if (!settings().debugMutationsAllowed) {
             return debugResult(sender, action, DebugMutationResult.MUTATIONS_DISABLED)
         }
+        if (action == "help") return sender.sendEventMessage(locale.render("debug.usage", sender))
         if (action == "zombies") return zombiesPractice(sender, args.drop(1), admin = false)
         if (action == "start") {
             sendStartResult(sender, StartMessageAudience.DEBUG)
@@ -690,8 +717,9 @@ class ArcEventsCommand internal constructor(
     private fun parseZombiesDifficulty(raw: String?): ZombiesDifficulty? = ZombiesDifficulty.entries.firstOrNull { it.name.equals(raw, true) }
 
     companion object {
-        private val DEBUG_READ_ACTIONS = listOf("help", "status", "player", "network", "arenas", "recovery", "bodies")
-        internal val DEBUG_ACTIONS = DEBUG_READ_ACTIONS + listOf(
+        private val QA_READ_ACTIONS = listOf("status", "player", "network", "arenas", "recovery")
+        internal val QA_ACTIONS = QA_READ_ACTIONS + listOf(
+            "help", "bodies",
             "start", "bootstrap", "advance", "end", "timer", "credit", "role", "health",
             "weapon", "ammo", "item", "kill", "revive", "discover", "dna", "call",
             "loot", "menu", "close", "cleanup", "zombies",

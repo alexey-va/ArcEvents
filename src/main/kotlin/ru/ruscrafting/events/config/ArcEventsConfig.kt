@@ -26,6 +26,8 @@ enum class NodeMode { RELAY, HOST }
 
 enum class PlayerStateMode { PRESERVE, DISPOSABLE }
 
+private val WORLD_NAME = Regex("[A-Za-z0-9_./-]{1,64}")
+
 data class EventLocation(
     val world: String,
     val x: Double,
@@ -35,8 +37,8 @@ data class EventLocation(
     val pitch: Float = 0f,
 ) {
     fun validated(): EventLocation = apply {
-        require(world.matches(Regex("[A-Za-z0-9_./-]{1,64}"))) { "Invalid world name" }
-        require(listOf(x, y, z).all(Double::isFinite)) { "Location coordinates must be finite" }
+        require(world.matches(WORLD_NAME)) { "Invalid world name" }
+        require(x.isFinite() && y.isFinite() && z.isFinite()) { "Location coordinates must be finite" }
         require(y in -2048.0..2048.0) { "Location Y is outside the supported range" }
         require(yaw.isFinite() && pitch.isFinite()) { "Location rotation must be finite" }
     }

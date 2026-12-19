@@ -130,8 +130,8 @@ class OperatorContractTest : StringSpec({
         effectiveClientProtocol(774, null) shouldBe 774
     }
 
-    "debug command catalog covers round player combat evidence equipment and GUI scenarios" {
-        ArcEventsCommand.DEBUG_ACTIONS.containsAll(listOf(
+    "QA command catalog covers round player combat evidence equipment and GUI scenarios" {
+        ArcEventsCommand.QA_ACTIONS.containsAll(listOf(
             "bootstrap", "advance", "end", "timer", "role", "health", "weapon", "ammo",
             "item", "kill", "revive", "discover", "dna", "call", "loot", "menu", "cleanup",
         )) shouldBe true

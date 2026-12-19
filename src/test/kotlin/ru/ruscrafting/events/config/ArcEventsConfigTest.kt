@@ -13,6 +13,20 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ArcEventsConfigTest : StringSpec({
+    "event locations preserve world alphabet bounds and reject non-finite coordinates" {
+        val point = EventLocation("world_0/Area-2.overworld".padEnd(64, 'a'), 0.0, -2048.0, 0.0)
+        point.validated() shouldBe point
+        point.copy(y = 2048.0).validated()
+        for (invalid in listOf("", "a b", "line\n", point.world + "a")) {
+            shouldThrow<IllegalArgumentException> { point.copy(world = invalid).validated() }
+        }
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            shouldThrow<IllegalArgumentException> { point.copy(x = invalid).validated() }
+            shouldThrow<IllegalArgumentException> { point.copy(y = invalid).validated() }
+            shouldThrow<IllegalArgumentException> { point.copy(z = invalid).validated() }
+        }
+    }
+
     "muzzle sound presets validate strictly and reload during an active round" {
         val root = Files.createTempDirectory("arcevents-sound-preset-")
         try {
@@ -499,9 +513,17 @@ class ArcEventsConfigTest : StringSpec({
         arena.operational(16) shouldBe false
     }
 
+    "a missing profile in a sparse ops checkout is never populated by the test" {
+        val root = Files.createTempDirectory("arcevents-sparse-ops-")
+        try {
+            val absent = root.resolve("parkour/plugins/ArcEvents")
+            shouldThrow<java.nio.file.NoSuchFileException> { inspectProfile(absent) }
+            Files.exists(absent) shouldBe false
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "reviewed Parkour host offers the six combat maps and all three dedicated arcade arenas" {
-        val repository = opsRoot()
-        val config = ArcEventsConfig.inspect(repository.resolve("parkour/plugins/ArcEvents"))
+        val config = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
 
         config.arenas.map(ArenaSettings::id) shouldBe listOf(
             "deadwood",
@@ -548,9 +570,9 @@ class ArcEventsConfigTest : StringSpec({
     }
 
     "native world items and practice share Parkour's Gold Guns models" {
-        val host = ArcEventsConfig.inspect(opsRoot().resolve("parkour/plugins/ArcEvents"))
+        val host = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
         for (server in listOf("classic", "classic_survival")) {
-            val relay = ArcEventsConfig.inspect(opsRoot().resolve("$server/plugins/ArcEvents"))
+            val relay = inspectProfile(opsRoot().resolve("$server/plugins/ArcEvents"))
             for (id in packedEventVisuals.keys) {
                 host.weapons.visual(id).material shouldBe "PAPER"
                 relay.weapons.visual(id) shouldBe host.weapons.visual(id)
@@ -622,10 +644,10 @@ class ArcEventsConfigTest : StringSpec({
     }
 
     "the host accepts every production relay as an origin for entry and return" {
-        val host = ArcEventsConfig.inspect(opsRoot().resolve("parkour/plugins/ArcEvents"))
+        val host = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
         val relays = listOf("classic/plugins", "classic_survival/plugins", "slimefun/configuration/plugins")
         for (path in relays) {
-            val relay = ArcEventsConfig.inspect(opsRoot().resolve("$path/ArcEvents"))
+            val relay = inspectProfile(opsRoot().resolve("$path/ArcEvents"))
             relay.hostServer shouldBe host.serverId
             (relay.serverId in host.network.allowedOrigins) shouldBe true
         }
@@ -768,6 +790,15 @@ class ArcEventsConfigTest : StringSpec({
     }
 }) {
     companion object {
+        // Config creates a bundled default if its target is absent, even on inspect.
+        private fun inspectProfile(source: Path): ArcEventsConfig {
+            val root = Files.createTempDirectory("arcevents-inspect-")
+            try {
+                Files.copy(source.resolve("config.yml"), root.resolve("config.yml"))
+                return ArcEventsConfig.inspect(root)
+            } finally { root.toFile().deleteRecursively() }
+        }
+
         private fun opsRoot(): Path = System.getProperty("ruscrafting.opsRoot")?.let(Path::of)
             ?: throw TestAbortedException("RusCrafting ops checkout is not configured")
 

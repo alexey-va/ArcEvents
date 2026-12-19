@@ -679,6 +679,9 @@ chat:
     global: '<#7bb6d8>раунд'
 
 admin:
+  summary: '<prefix> <#e8dfd2>Матч на сервере — <phase><newline>  <#e8dfd2>Участников <white><players><#8c8c8c>, <#e8dfd2>в очереди <white><queue><newline>  <#e8dfd2>Ждут восстановления <white><recovery><newline>  <#92bed8>/events admin start <#e8dfd2>— начать «Тайные роли»<newline>  <#92bed8>/events admin recover <#e8dfd2>— вернуть вещи'
+  unknown: '<#f4d87a>нет данных'
+  panel-hint: '  <#92bed8>/events admin ttt <#e8dfd2>— открыть панель режима'
   arena-unavailable: '<prefix> <#c42323>Арена не готова: проверьте мир и точки.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
   zombies-usage: |-
@@ -840,7 +843,7 @@ admin-dialog:
     commit_unknown: 'Проверьте файл apocalypse.yml и журнал сервера. Результат записи не подтверждён.'
 
 debug:
-  disabled: '<prefix> <#c42323>Debug выключен в config.yml.'
+  disabled: '<prefix> <#c42323>Тестовые команды выключены.'
   usage: |-
     <prefix> <#e6fff3>Отладочный стенд
     <#8c8c8c>   <#92bed8>[status]|[player]|[network]|[arenas]|[recovery]|[bodies] <#8c8c8c>— снимки
@@ -849,17 +852,7 @@ debug:
     <#8c8c8c>   <#92bed8>[weapon]|[ammo]|[item]|[loot] <#8c8c8c>— снаряжение
     <#8c8c8c>   <#92bed8>[discover]|[dna]|[call]|[menu]|[close] <#8c8c8c>— улики и GUI
     <#8c8c8c>   <#92bed8>zombies <#8c8c8c>— отладка режима «Зомби»
-  zombies-usage: |-
-    <prefix> <#e6fff3>Отладка «Зомби» <#8c8c8c>(/arcevents debug)
-    <#92bed8>   zombies difficulty [режим] <#8c8c8c>— сложность следующего теста
-    <#e8dfd2>   classic, easy, hard, hardcore, insane
-    <#8c8c8c>   Выбери easy, hard, hardcore или insane для отладки механик.
-    <#92bed8>   bootstrap zombies [игрок …] <#8c8c8c>— запуск на выделенной арене
-    <#92bed8>   zombies status <#8c8c8c>— состояние теста
-    <#92bed8>   zombies [wave N|spawn тип|airdrop] <#8c8c8c>— сценарии
-    <#92bed8>   zombies grant [игрок] <#8c8c8c>— тестовые припасы
-    <#92bed8>   zombies gear [игрок] [предмет] <#8c8c8c>— использование снаряжения
-    <#92bed8>   cleanup <#8c8c8c>— завершение теста
+  zombies-usage: '<prefix> <#e6fff3>Отладка «Зомби» <#8c8c8c>(/arcevents qa)<newline><#92bed8>   zombies difficulty [режим] <#8c8c8c>— сложность теста<newline><#e8dfd2>   classic, easy, hard, hardcore, insane<newline><#8c8c8c>   Для отладки выбери режим, кроме classic.<newline><#92bed8>   bootstrap zombies [игрок …] <#8c8c8c>— старт на арене<newline><#92bed8>   zombies status <#8c8c8c>— состояние теста<newline><#92bed8>   zombies [wave N|spawn тип|airdrop] <#8c8c8c>— сценарии<newline><#92bed8>   zombies grant [игрок] <#8c8c8c>— тестовые припасы<newline><#92bed8>   zombies gear [игрок] [предмет] <#8c8c8c>— применить<newline><#92bed8>   cleanup <#8c8c8c>— завершение теста'
   applied: '<prefix> <#2bba43>Отладочное действие выполнено: <#e3b341><action><#e6fff3>.'
   rejected: '<prefix> <#c42323>Действие <#e3b341><action> <#c42323>не выполнено<#8c8c8c>: <#f2f0e6><reason><#8c8c8c>.'
   reason:

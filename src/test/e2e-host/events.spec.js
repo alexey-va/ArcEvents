@@ -154,13 +154,13 @@ async function startTtt(players, admin) {
 
 async function qaPlayer(admin, player, pattern) {
   const marker = admin.getMessageBufferIndex();
-  admin.chat(`/arcevents debug player ${player.username}`);
+  admin.chat(`/arcevents qa player ${player.username}`);
   await expect(admin).toHaveReceivedMessage(pattern, { since: marker, timeout: 5000 });
 }
 
 async function grantTraitorBlade(admin, traitor) {
   const marker = admin.getMessageBufferIndex();
-  admin.chat(`/arcevents debug item ${traitor.username} traitor_blade`);
+  admin.chat(`/arcevents qa item ${traitor.username} traitor_blade`);
   await expect(admin).toHaveReceivedMessage(/Debug action applied: item/i, { since: marker, timeout: 5000 });
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const slot = traitor.bot.inventory.slots.findIndex((item) => JSON.stringify(item).includes('TRAITOR_BLADE'));
@@ -321,7 +321,7 @@ test('TTT continues after a traitor blade win and restores the original state on
     const first = await startTtt(players, admin);
     for (const entry of players) {
       const marker = admin.getMessageBufferIndex();
-      admin.chat(`/arcevents debug player ${entry.username}`);
+      admin.chat(`/arcevents qa player ${entry.username}`);
       try {
         await expect(admin).toHaveReceivedMessage(new RegExp(`player=${entry.username}.*phase=active.*role=traitor`, 'i'), { since: marker, timeout: 5000 });
         traitor = entry;
