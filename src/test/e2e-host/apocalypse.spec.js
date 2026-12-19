@@ -251,7 +251,8 @@ async function openAfterSourceCheckpoint(player,block) {
   while(true) {
     const window=await Promise.race([opening,pause(250)]);
     if(window)return window;
-    if(!bot.currentWindow&&player.messageBuffer.slice(since).some(line=>line.includes('Your transfer is in progress.'))) {
+    // Match the English apocalypse.pending response, never a chat message containing it.
+    if(!bot.currentWindow&&player.messageBuffer.slice(since).includes('Please wait a moment.')) {
       since=player.getMessageBufferIndex();
       console.log('[Apocalypse native] Retrying source chest after pending checkpoint');
       await bot.activateBlock(block);
