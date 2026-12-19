@@ -9,6 +9,8 @@ import io.mockk.verify
 import net.kyori.adventure.text.Component
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -97,10 +99,17 @@ class ApocalypseWorldResetPlanTest : StringSpec({
         val runtime = mockk<ApocalypseRuntime>()
         val cmd = ArcEventsCommand(mockk(), mockk(), mockk(), mockk(), locale, { mockk() },
             { error("unexpected reload") }, runtime)
-        val sender = mockk<CommandSender>(relaxed = true)
+        val sender = mockk<ConsoleCommandSender>(relaxed = true)
         val command = mockk<Command>()
         every { sender.hasPermission("arcevents.play") } returns true
         val args = arrayOf("admin", "apocalypse-reset-plan", NEXT)
+        for (indirect in listOf(mockk<CommandSender>(relaxed = true), mockk<RemoteConsoleCommandSender>(relaxed = true))) {
+            every { indirect.hasPermission(any<String>()) } returns true
+            cmd.onCommand(indirect, command, "events", args) shouldBe true
+            cmd.onCommand(indirect, command, "events", arrayOf("admin", "apocalypse-reset", NEXT, "confirm")) shouldBe true
+            cmd.onTabComplete(indirect, command, "events", arrayOf("admin", "apoc")) shouldBe emptyList()
+        }
+        verify(exactly = 0) { runtime.queueWorldReset(any(), any(), any()) }
         cmd.onCommand(sender, command, "events", args) shouldBe true
         cmd.onTabComplete(sender, command, "events", arrayOf("admin", "apoc")) shouldBe emptyList()
         verify(exactly = 0) { runtime.planWorldReset(any(), any()) }

@@ -43,7 +43,8 @@ class ArcEventsCommand internal constructor(
     private val modeNames = mapOf("modes" to Component.text(adminModes.chunked(4).joinToString(",\n  ") { it.joinToString() }))
 
     private fun CommandSender.isLocalConsole() = this is ConsoleCommandSender && this !is RemoteConsoleCommandSender
-    private fun CommandSender.canManageEvents() = isLocalConsole() || (this is Player && isOnline && hasPermission("arcevents.admin"))
+    private fun CommandSender.canManageEvents() =
+        (isLocalConsole() || (this is Player && isOnline)) && hasPermission("arcevents.admin")
 
     private fun help(sender: CommandSender) = locale.render("command.help", sender)
         .append(Component.newline()).append(locale.render("command.crown-help", sender))
@@ -270,8 +271,7 @@ class ArcEventsCommand internal constructor(
                     val reason = if (target == null) "usage" else "host_unavailable"
                     sender.sendEventMessage(Component.text(ApocalypseWorldResetPlan.blocked(reason)))
                 } else apocalypse.planWorldReset(target) { result ->
-                    if (sender.hasPermission("arcevents.admin") && (sender !is Player || sender.isOnline))
-                        sender.sendEventMessage(Component.text(result))
+                    if (sender.canManageEvents()) sender.sendEventMessage(Component.text(result))
                 }
             }
             "apocalypse-reset" -> {
@@ -284,7 +284,7 @@ class ArcEventsCommand internal constructor(
                     return reply(locale.render("admin-dialog.reset-usage", sender))
                 }
                 val owner = apocalypse ?: return reply(Component.text(ApocalypseWorldResetPlan.blocked("host_unavailable")))
-                val authorized = { sender.hasPermission("arcevents.admin") && (sender !is Player || sender.isOnline) }
+                val authorized = { sender.canManageEvents() }
                 owner.queueWorldReset(target, authorized) { result -> if (authorized()) reply(Component.text(result)) }
             }
             "guide" -> {
