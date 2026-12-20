@@ -9,21 +9,30 @@ runs separately. The TTT case checks the full four-player role allocation
 through the administrator and rejects a regular opponent's request for the
 traitor's role. Both suites use Paper 26.3 build 277. The locked Mineflayer
 client uses Minecraft 26.3 protocol 777. Client rendering remains outside
-these tests. The shared CI runner rejects filtered suites. The
-`TEST_FILES` and `TEST_NAMES` selections below are for local diagnosis only.
+these tests.
+The shared runner rejects empty files in the selected HOST profile and
+unexpected name filters. Each CI profile has its own server and Redis service.
 
-For the authored combat maps, replace `arena` in the staged isolated HOST
-configuration with `arenas.deadwood` and `arenas.riot-in-prison` from the
-Parkour profile. The isolated host needs WorldEdit for ArcCore's schematic
-service and `enable-command-block=false`. Give `ARC_EVENTS_E2E_AUTHORED_ARENAS`
-the `arenas` mapping as JSON and select `TEST_FILES=authored-maps.spec.js`
-with `TEST_TIMEOUT=180000` to allow a fresh paste before the first match.
-These cases check public queue start, distinct safe spawns, walking out of the
-spawn and exact restoration of the roster.
-Add `solo-practice.spec.js` to `TEST_FILES` and select `Admin solo TTT`,
-`Admin solo Gun Game` and `Admin solo Breach` in `TEST_NAMES` to exercise the
-same arenas in practice. The Breach case requires the authored Deadwood map.
-The ordinary `/events cs` card and both rules pages run on either host profile.
+## Imported combat maps
+
+The arenas job installs WorldEdit 7.4.6 from Modrinth, checks its SHA-512,
+and disables command blocks. The two schematics ship in ArcEvents. The
+small test layout in `authored-arenas.json` uses open lanes on those maps
+and 16 independent loot points in the prison. The Parkour server configuration
+is tested separately in ops.
+
+With the shared client installed, use the same host environment as the standard
+job and stage the verified WorldEdit JAR in `build/paper-e2e/WorldEdit.jar`.
+Set `ARC_EVENTS_E2E_HOST=1`, `TEST_TIMEOUT=180000` and
+`ARC_EVENTS_E2E_AUTHORED_ARENAS` to the compact JSON object in that file.
+Run the shared runner with `build/plugwright-host --shared-client=e2e-host --profile plugwrightTest`.
+Clear the arena variable for the standard HOST profile. Let Gradle select the
+files in both profiles. Use a fresh run directory for each server.
+
+The arena tests start public TTT and Gun Game matches, check distinct safe
+spawns, walk out of spawn and verify restoration of every participant.
+Solo TTT and Gun Game run on both layouts. The Deadwood scenario also checks
+the Breach uniform, team weapons, defending bot and unchanged public statistics.
 
 The Fishing case starts a solo expedition from the public menu. It walks to the
 quay, casts into the generated water, reels in a native bite, then evacuates and
@@ -55,7 +64,7 @@ docker run --rm -d --name arcevents-e2e-redis \
   redis:7.4-alpine redis-server --requirepass e2e-secret
 TEST_TIMEOUT=60000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright --shared-client plugwrightTest
 ARC_EVENTS_E2E_HOST=1 TEST_TIMEOUT=120000 \
-  bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright-host --shared-client=e2e-host plugwrightTest
+  bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright-host --shared-client=e2e-host --profile plugwrightTest
 docker stop arcevents-e2e-redis
 ```
 

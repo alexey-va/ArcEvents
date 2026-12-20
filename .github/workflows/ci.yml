@@ -26,7 +26,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@1346f3a75e6012700ad3a36161eace8e0fa41bad
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon test shadowJar --build-cache
         env:
@@ -70,7 +70,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@1346f3a75e6012700ad3a36161eace8e0fa41bad
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Verify Docker daemon
         run: docker info
@@ -85,6 +85,10 @@ jobs:
           if-no-files-found: error
 
   e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [standard, arenas]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -106,26 +110,40 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@1346f3a75e6012700ad3a36161eace8e0fa41bad
-      - uses: alexey-va/arc-core/.github/actions/paper-e2e@1346f3a75e6012700ad3a36161eace8e0fa41bad
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
+      - uses: alexey-va/arc-core/.github/actions/paper-e2e@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
         with:
           redis-economy: 'true'
       - name: Configure disposable Redis credentials
         run: docker exec "${{ job.services.redis.id }}" redis-cli CONFIG SET requirepass e2e-secret
       - name: Test ArcEvents on real Paper
+        if: matrix.profile == 'standard'
         shell: bash
         run: |
           bash "$PAPER_E2E_RUN" build/plugwright --shared-client plugwrightTest
-      - name: Test hosted arcade modes and Apocalypse on real Paper
+      - name: Install WorldEdit for Deadwood and Riot in Prison
+        if: matrix.profile == 'arenas'
+        run: |
+          arenas=$(node -p "JSON.stringify(require('./src/test/e2e-host/authored-arenas.json'))")
+          echo "ARC_EVENTS_E2E_AUTHORED_ARENAS=$arenas" >> "$GITHUB_ENV"
+          cd build/paper-e2e
+          curl --fail --silent --show-error --location --retry 4 --max-time 120 \
+            https://cdn.modrinth.com/data/1u6JkXh5/versions/YFnqiUlL/worldedit-bukkit-7.4.6.jar -o WorldEdit.jar
+          echo '1fe3975132857093f971fed9efc601299bfa76fa7885f52a542fee41e7a0165ca9cb3cbcf5ae244474887d774d650b0db6f8f79aa80f98b245dea44f1c1b4152  WorldEdit.jar' | sha512sum --check --strict
+      - name: Test the selected ArcEvents host profile on real Paper
         env:
-          # Includes asynchronous arena readiness and the complete twelve-weapon progression.
-          TEST_TIMEOUT: "120000"
+          ARC_EVENTS_E2E_HOST: "1"
+          PROFILE: ${{ matrix.profile }}
+          TEST_TIMEOUT: ${{ matrix.profile == 'arenas' && '180000' || '120000' }}
         shell: bash
         run: |
-          set -o pipefail
+          if [[ "$PROFILE" == arenas ]]; then
+            : "${ARC_EVENTS_E2E_AUTHORED_ARENAS:?missing arena settings}"
+          fi
           sed -i 's/16379/6379/g' src/test/e2e/fixtures/host-redis.yml
-          ARC_EVENTS_E2E_HOST=1 bash "$PAPER_E2E_RUN" build/plugwright-host --shared-client=e2e-host plugwrightTest
+          bash "$PAPER_E2E_RUN" build/plugwright-host --shared-client=e2e-host --profile plugwrightTest
       - name: Verify the loot and city markers from the six archives used by the host
+        if: matrix.profile == 'standard'
         env:
           RUSCRAFTING_APOCALYPSE_SOURCES: ${{ github.workspace }}/build/plugwright-host/plugins/ArcEvents/content/apocalypse-original
         run: |
@@ -136,7 +154,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: arc-events-paper-e2e
+          name: arc-events-paper-e2e-${{ matrix.profile }}
+          if-no-files-found: error
           retention-days: 7
           path: |
             build/plugwright-e2e.log

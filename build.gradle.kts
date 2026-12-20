@@ -161,9 +161,14 @@ tasks.withType<me.drownek.plugwright.AbstractPlugwrightTask>().configureEach {
     dependsOn(verifyE2eProvider)
 }
 
+val hostE2e = providers.environmentVariable("ARC_EVENTS_E2E_HOST").orNull == "1"
+val authoredArenas = providers.environmentVariable("ARC_EVENTS_E2E_AUTHORED_ARENAS").orNull
+require(authoredArenas == null || (hostE2e && authoredArenas.isNotBlank())) {
+    "Imported arenas need a non-empty settings object and an isolated HOST"
+}
+
 plugwright {
     minecraftVersion.set("26.3")
-    val hostE2e = providers.environmentVariable("ARC_EVENTS_E2E_HOST").orNull == "1"
     runDir.set(layout.buildDirectory.dir(if (hostE2e) "plugwright-host" else "plugwright"))
     testsDir.set(layout.buildDirectory.dir(if (hostE2e) "paper-client/e2e-host" else "paper-client/e2e"))
     downloadNode.set(true)
@@ -195,10 +200,28 @@ plugwright {
             "plugins/ArcEvents/modules/redis.yml",
             projectDir.resolve(if (hostE2e) "src/test/e2e/fixtures/host-redis.yml" else "src/test/e2e/fixtures/redis.yml"),
         )
-        if (hostE2e) file("plugins/ArcEvents/config.yml", projectDir.resolve("src/test/e2e/fixtures/host-config.yml"))
+        if (hostE2e) {
+            val host = projectDir.resolve("src/test/e2e/fixtures/host-config.yml")
+            if (authoredArenas == null) {
+                file("plugins/ArcEvents/config.yml", host)
+            } else {
+                // A multi-arena configuration takes precedence over the Citadel fallback.
+                file("plugins/ArcEvents/config.yml", host.readText() + "\narenas: $authoredArenas\n")
+                file("plugins/WorldEdit.jar", rootProject.file("build/paper-e2e/WorldEdit.jar"))
+            }
+        }
     }
 }
 
 tasks.named<me.drownek.plugwright.PlugwrightTestTask>("plugwrightTest") {
     serverJarPath.set(rootProject.file("build/paper-e2e/paper.jar").absolutePath)
+    if (hostE2e) {
+        // Each profile must run every selected spec with at least one test.
+        val imported = authoredArenas != null
+        val profiles = fileTree("src/test/e2e-host") { include("*.spec.js") }.files
+            .map { it.name.removeSuffix(".spec.js") }
+            .filter { (it == "authored-maps") == imported }.sorted()
+        require(profiles.isNotEmpty()) { "No ArcEvents HOST test files for this profile" }
+        testFiles.set(profiles.joinToString(","))
+    }
 }
