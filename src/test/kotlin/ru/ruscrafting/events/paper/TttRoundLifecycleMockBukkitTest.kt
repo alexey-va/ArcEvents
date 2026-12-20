@@ -74,13 +74,27 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
         }
     }
 
-    test("weapon preparation accepts equal arena settings returned as distinct objects") {
+    test("pending weapon preparation accepts an equivalent arena after configuration reload") {
         TttRoundFixture().use { fixture ->
             fixture.reloadRuntime { it.replace("weapons:\n  enabled: false", "weapons:\n  enabled: true") }
-            fixture.startActiveRound()
+            val current = slot<() -> Boolean>()
+            val pending = CompletableFuture<Unit>()
+            every { fixture.lootSpawner.spawnAsync(any(), any(), capture(current)) } returns pending
+            val preparation = fixture.startPreparingRound()
+            preparation.isDone shouldBe false
             val arena = requireNotNull(fixture.arenaPool.active())
+            current.captured() shouldBe true
+
+            fixture.reloadRuntime { it }
+
             (fixture.arenaPool.active() === arena) shouldBe false
             fixture.arenaPool.active() shouldBe arena
+            current.captured() shouldBe true
+            pending.complete(Unit)
+            preparation.join() shouldBe DebugMutationResult.APPLIED
+            fixture.service.debugAdvance() shouldBe DebugMutationResult.APPLIED
+            fixture.service.debugAdvance() shouldBe DebugMutationResult.APPLIED
+            fixture.service.phase() shouldBe MatchPhase.ACTIVE
             verify(exactly = 1) { fixture.lootSpawner.spawnAsync(any(), arena, any()) }
         }
     }
@@ -345,6 +359,20 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
                 val event = org.bukkit.event.block.BlockBreakEvent(location.block, fixture.players.first())
                 fixture.paper.callEvent(event)
                 event.isCancelled shouldBe true
+
+                fun flow(from: Location, to: Location): Boolean {
+                    val flow = org.bukkit.event.block.BlockFromToEvent(from.block, to.block)
+                    fixture.paper.callEvent(flow)
+                    return flow.isCancelled
+                }
+                val edge = location.clone().apply { x = 60.0 }
+                val outside = edge.clone().add(1.0, 0.0, 0.0)
+                flow(edge, outside) shouldBe true
+                flow(outside, edge) shouldBe true
+                flow(outside, outside.clone().add(1.0, 0.0, 0.0)) shouldBe false
+                fixture.service.withinProtectedArena(edge.clone().apply { x = Math.nextUp(x) }) shouldBe false
+                val other = fixture.paper.addSimpleWorld("ordinary_flow")
+                flow(Location(other, 60.0, 64.0, 0.0), Location(other, 59.0, 64.0, 0.0)) shouldBe false
             }
         }
     }

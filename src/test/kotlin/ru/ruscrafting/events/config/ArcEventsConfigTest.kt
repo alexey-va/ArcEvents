@@ -13,6 +13,37 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ArcEventsConfigTest : StringSpec({
+    "arena lookups reuse the validated snapshot and cannot change another reader's protection" {
+        val root = Files.createTempDirectory("arcevents-arena-snapshot-")
+        try {
+            val file = root.resolve("config.yml")
+            ArcEventsConfig.load(root)
+            val original = Files.readString(file)
+                .replace("  spawns: []", "  spawns: ['1,64,1']")
+                .replace("  loot-spawns: []", "  loot-spawns: ['2,64,1']")
+            Files.writeString(file, original)
+            val current = ArcEventsConfig.inspect(root)
+            val arenas = current.arenas
+            val arena = arenas.single()
+            arena.enabled shouldBe false
+            arena.playerSpawn.x shouldBe 1.0
+            arena.lootSpawns.single().x shouldBe 2.0
+            (current.arenas === arenas) shouldBe true
+            (current.arena === arena) shouldBe true
+            shouldThrow<UnsupportedOperationException> { (arenas as MutableList).clear() }
+            shouldThrow<UnsupportedOperationException> { (arena.spawns as MutableList).clear() }
+            shouldThrow<UnsupportedOperationException> { (arena.lootSpawns as MutableList).clear() }
+
+            Files.writeString(file, original.replace("'1,64,1'", "'3,64,1'"))
+            val candidate = ArcEventsConfig.inspect(root)
+            ArcEventsReloadPolicy.validate(current, candidate, matchOrReservationActive = false)
+            candidate.arena.playerSpawn.x shouldBe 3.0
+            current.arena.playerSpawn.x shouldBe 1.0
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
     "event locations preserve world alphabet bounds and reject non-finite coordinates" {
         val point = EventLocation("world_0/Area-2.overworld".padEnd(64, 'a'), 0.0, -2048.0, 0.0)
         point.validated() shouldBe point

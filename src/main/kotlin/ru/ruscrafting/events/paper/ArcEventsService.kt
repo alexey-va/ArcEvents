@@ -2208,12 +2208,15 @@ class ArcEventsService(
     override fun withinArena(location: Location): Boolean {
         arcade.builderZombiesArea?.let { return it.contains(location) }
         val bounds = arenaPool.active()?.bounds ?: return false
-        return bounds.contains(location.eventLocation())
+        return bounds.contains(location)
     }
 
     override fun withinProtectedArena(location: Location): Boolean = settings().arenas.any { arena ->
-        arena.enabled && arena.bounds?.contains(location.eventLocation()) == true
+        arena.enabled && arena.bounds?.contains(location) == true
     }
+
+    private fun EventBounds.contains(location: Location): Boolean =
+        contains(location.world.name, location.x, location.y, location.z)
 
     fun arenaBounds(): EventBounds? = arenaPool.active()?.bounds
 
@@ -3087,7 +3090,7 @@ class ArcEventsService(
         if (!settings().weapons.enabled) return CompletableFuture.completedFuture(Unit)
         val arena = arenaPool.active() ?: return CompletableFuture.completedFuture(Unit)
         return cleanupLoot().thenCompose { onMain {
-            // Config getters return fresh immutable arena values, not a stable object identity.
+            // A configuration reload can replace the snapshot with an equivalent arena during preparation.
             check(started && match?.matchId == current.matchId && arenaPool.active() == arena) { "Loot preparation superseded" }
             lootSpawner.spawnAsync(current, arena) { started && match?.matchId == current.matchId && arenaPool.active() == arena }
         }.thenCompose { it } }

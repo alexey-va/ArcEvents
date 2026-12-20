@@ -56,8 +56,10 @@ data class EventBounds(
         require(volume() <= MAX_VOLUME) { "Arena volume exceeds the safety limit" }
     }
 
-    fun contains(location: EventLocation): Boolean = location.world == minimum.world &&
-        location.x in minimum.x..maximum.x && location.y in minimum.y..maximum.y && location.z in minimum.z..maximum.z
+    fun contains(location: EventLocation): Boolean = contains(location.world, location.x, location.y, location.z)
+
+    internal fun contains(world: String, x: Double, y: Double, z: Double): Boolean = world == minimum.world &&
+        x in minimum.x..maximum.x && y in minimum.y..maximum.y && z in minimum.z..maximum.z
 
     private fun volume(): Double =
         (maximum.x - minimum.x) * (maximum.y - minimum.y) * (maximum.z - minimum.z)
@@ -540,8 +542,10 @@ class ArcEventsConfig(private val config: Config) {
             arenas.any { it.enabled && it.id == EventMode.BREACH.primaryArenaId && it.template == "deadwood-v1" }
     }
 
-    val arenas: List<ArenaSettings>
-        get() = config.keys("arenas").sorted().map { id -> parseArena(id, "arenas.$id") }
+    // Validation resolves this once per candidate. Block protection can read the same snapshot
+    // for both ends of a flow, even on relays with no enabled arenas.
+    val arenas: List<ArenaSettings> by lazy {
+        val all = config.keys("arenas").sorted().map { id -> parseArena(id, "arenas.$id") }
             .ifEmpty { listOf(parseArena("default", "arena")) }
             .let { configured ->
                 if (nodeMode == NodeMode.HOST && config.bool("arcade.disasters.arena.enabled", false)) {
@@ -561,6 +565,8 @@ class ArcEventsConfig(private val config: Config) {
                     configured + zombiesArena()
                 } else configured
             }
+        java.util.List.copyOf(all)
+    }
 
     private fun zombiesArena(): ArenaSettings {
         val world = when (val configured = config.string("arcade.zombies.arena.world", "arcevents_zombies_store")) {
@@ -889,6 +895,7 @@ class ArcEventsConfig(private val config: Config) {
         val minimum = parseBound(world, config.string("$path.minimum", ""))
         val maximum = parseBound(world, config.string("$path.maximum", ""))
         val lootSpawns = config.stringList("$path.loot-spawns", emptyList()).mapNotNull { parseLocation(world, it) }
+        val spawns = config.stringList("$path.spawns", emptyList()).mapNotNull { parseLocation(world, it) }
         return ArenaSettings(
             id = id.trim().lowercase(),
             enabled = config.bool("$path.enabled", false),
@@ -897,8 +904,8 @@ class ArcEventsConfig(private val config: Config) {
             lobby = lobby,
             spectator = spectator,
             bounds = if (minimum != null && maximum != null) EventBounds(minimum, maximum) else null,
-            spawns = config.stringList("$path.spawns", emptyList()).mapNotNull { parseLocation(world, it) },
-            lootSpawns = lootSpawns,
+            spawns = java.util.List.copyOf(spawns),
+            lootSpawns = java.util.List.copyOf(lootSpawns),
             weaponCount = config.int("$path.weapon-count", lootSpawns.indices.count { it % 4 != 3 }),
         )
     }
