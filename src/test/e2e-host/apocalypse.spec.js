@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import nbt from 'prismarine-nbt';
 import { expect, test } from '@drownek/plugwright';
 import { Vec3 } from 'vec3';
-import { clickAction, waitForQa } from './qa.js';
+import { clickAction, shiftSwap, swapHands, waitForQa } from './qa.js';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Component patches are keyed by type; native save/login may reorder their wire entries.
 const itemState = i => i && {name:i.name,count:i.count,nbt:i.nbt,components:[...(i.components??[])].sort((a,b)=>a.type.localeCompare(b.type))};
@@ -349,9 +349,16 @@ test('Apocalypse enters through the native menu and opens actionable guide route
     const trackSince=player.getMessageBufferIndex();
     apocClick(player,place,'track_supplies');
     await expect(player).toHaveReceivedMessage(/^Marked on your map — Bunker supply room\.\n[^\n]+\n\s*X -?\d+ · Y -?\d+ · Z -?\d+$/,{since:trackSince});
-    const strip=/^<[ NSEW◇↑↓←→]{73}>$/u;
+    // The selected target reserves 12 of 73 cells in ARC's text fallback, except occupied ones.
+    const strip=/^<[ NSEW◇↑↓←→]{61,63}>$/u;
     const bars=()=>player.bot.bossBars.filter(bar=>strip.test(String(bar.title)));
-    const compass=await until(()=>bars().find(bar=>/[◇↑↓←→]/u.test(String(bar.title))),'The compass did not mark the supply room');
+    const compass=await until(()=>bars().find(bar=>/[◇↑↓]/u.test(String(bar.title))),'The compass did not mark the supply room ahead');
+    const direction=()=>String(bars().find(bar=>bar.entityUUID===compass.entityUUID)?.title);
+    const yaw=player.bot.entity.yaw;
+    await player.bot.look(yaw+Math.PI/2,0,true);
+    await until(()=>direction().endsWith('→>'),'Turning left did not point back to the supply room on the right');
+    await player.bot.look(yaw,0,true);
+    await until(()=>/[◇↑↓]/u.test(direction()),'Turning back did not restore the supply room mark');
     assert.equal(bars().length,1,'Tracking opened duplicate compass bars');
     assert.equal(items(player),expedition,'Reading and marking a place changed expedition items');
     let fresh=await screenAfter(()=>player.chat('/arcevents apocalypse guide'),isJournal,'The journal command did not reopen its cover');
@@ -380,20 +387,13 @@ test('Shift+F opens Apocalypse administration from the field journal only for st
   const journal = screen => apocButton(screen, 'equipment') && apocButton(screen, 'leave');
   const next = async (action, predicate, message) => {
     const since = dialogs.screens.length;
-    action();
+    await action();
     return until(() => dialogs.screens.slice(since).find(predicate), message);
   };
-  function shiftSwap() {
-    player.bot.setControlState('sneak', true);
-    try {
-      // Vanilla ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND.
-      player.bot._client.write('block_dig', {status: 6, location: new Vec3(0, 0, 0), face: 0, sequence: 0});
-    } finally { player.bot.setControlState('sneak', false); }
-  }
   try {
     player.chat('/arcevents apocalypse');
     await players(observer, 1);
-    const guest = await next(shiftSwap, journal, 'Shift+F did not open the field journal for the participant');
+    const guest = await next(() => shiftSwap(player), journal, 'Shift+F did not open the field journal for the participant');
     assert.match(JSON.stringify(guest.title), /Field journal/);
     assert.ok(!apocButton(guest, 'admin'), 'An ordinary player saw the administration entry');
     const guestClears = dialogs.clears;
@@ -401,7 +401,7 @@ test('Shift+F opens Apocalypse administration from the field journal only for st
     await until(() => dialogs.clears > guestClears, 'The field journal did not close');
 
     await player.makeOp();
-    const staff = await next(shiftSwap, journal, 'Shift+F did not reopen the field journal for the administrator');
+    const staff = await next(() => shiftSwap(player), journal, 'Shift+F did not reopen the field journal for the administrator');
     assert.match(JSON.stringify(apocButton(staff, 'admin')?.label), /Admin panel/);
     const staffClears = dialogs.clears;
     const panel = await next(() => apocClick(player, staff, 'admin'),
@@ -459,6 +459,9 @@ test('Apocalypse ordinary city chest stocks a pistol with usable rounds only onc
     const ammo = chest.containerItems().find(item => pdc(item, 'world_ammunition') !== undefined);
     assert.ok(gun && ammo, 'The city chest did not contain the paired gun and ammo');
     assert.equal(pdc(gun, 'world_loaded_rounds'), 0);
+    for (const type of ['attack_animation', 'interact_animation']) {
+      assert.deepEqual(gun.components.find(component => component.type === type)?.data, { type: 'none', duration: 6 }, type);
+    }
     assert.equal(ammo.count, 24);
     assert.ok(chest.containerItems().some(item => item.name === 'bread'), 'The original chest contents disappeared');
     await moveSourceStack(player, chest, gun);
@@ -470,7 +473,7 @@ test('Apocalypse ordinary city chest stocks a pistol with usable rounds only onc
       'Opening the city chest again reissued the cache');
     reopened.close();
     await player.bot.equip(player.bot.inventory.items().find(item => pdc(item, 'world_firearm') === 'FIVE_SEVEN'), 'hand');
-    player.bot._client.write('block_dig', {status: 6, location: new Vec3(0, 0, 0), face: 0, sequence: 0});
+    swapHands(player);
     await until(() => Number(pdc(player.bot.heldItem, 'world_loaded_rounds')) > 0, 'The found rounds did not reload the pistol', 12000);
     player.chat('/arcevents leave');
     await players(admin, 0);
@@ -510,7 +513,7 @@ test('Apocalypse original armories and ammo supply usable native firearms and cr
     assert.equal(loaded(),0,'Original unloaded gun was given a free native magazine');
     admin.chat(`/effect give ${player.username} minecraft:resistance 30 255 true`);await pause(200);
     admin.chat(`/gamemode survival ${player.username}`);await pause(200);
-    player.bot._client.write('block_dig',{status:6,location:new Vec3(0,0,0),face:0,sequence:0});
+    swapHands(player);
     await until(()=>Number(loaded())>0,'Source firearm did not reload with source ammo',12000);
     const beforeShot=Number(loaded());
     admin.chat(`/execute at ${player.username} run summon minecraft:zombie ~2 ~ ~ {NoAI:1b,Tags:["apoc_gun_qa"]}`);

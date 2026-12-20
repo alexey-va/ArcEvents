@@ -8,9 +8,10 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.14.21"
+version = "0.14.22"
 description = "Cross-server custom events for RusCrafting"
 
+val packetEventsVersion = "2.15.1"
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
     kotlin.srcDir("src/integrationTest/kotlin")
     compileClasspath += sourceSets.main.get().output + sourceSets.test.get().output
@@ -50,7 +51,7 @@ dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
     compileOnly("com.sk89q.worldedit:worldedit-bukkit:$worldEditVersion")
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.16")
-    compileOnly("com.github.retrooper:packetevents-spigot:2.12.1") { exclude(group = "io.netty") }
+    compileOnly("com.github.retrooper:packetevents-spigot:$packetEventsVersion") { exclude(group = "io.netty") }
     compileOnly("net.luckperms:api:5.5")
     compileOnly("com.github.LoneDev6:api-itemsadder:3.6.1") { isTransitive = false }
 
@@ -63,7 +64,7 @@ dependencies {
     testImplementation(dungeonsApi)
     testImplementation(staffHudApi)
     testImplementation("net.luckperms:api:5.5")
-    testImplementation("com.github.retrooper:packetevents-spigot:2.15.1") { exclude(group = "io.netty") }
+    testImplementation("com.github.retrooper:packetevents-spigot:$packetEventsVersion") { exclude(group = "io.netty") }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("io.netty:netty-buffer:4.2.7.Final")
     "integrationTestImplementation"(sourceSets.test.get().output)
@@ -170,7 +171,7 @@ plugwright {
     acceptEula.set(true)
     jvmArgs.set(
         listOf("-Xms512M", "-Xmx2G", "-XX:ActiveProcessorCount=2") +
-            if (hostE2e) listOf("-Dterminal.jline=false", "-Djna.nounpack=true") else emptyList(),
+            if (hostE2e) listOf("-Dterminal.jline=false") else emptyList(),
     )
     downloadPlugins {
         url("https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar")

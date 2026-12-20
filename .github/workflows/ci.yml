@@ -26,9 +26,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon test shadowJar --build-cache
+        env:
+          PAPER_EXTERNAL_TEST_SUITES: >-
+            ru.ruscrafting.events.config.ArcEventsConfigTest
+            ru.ruscrafting.events.domain.apocalypse.source.ApocalypseSourceReferenceTest
+            ru.ruscrafting.events.paper.TttCitadelBlueprintTest
       - name: Save ArcEvents unit test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -65,7 +70,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Verify Docker daemon
         run: docker info
@@ -81,7 +86,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       TEST_TIMEOUT: "60000"
       ORG_GRADLE_PROJECT_e2eRedisEconomyJar: build/e2e-runtime/rediseconomy-4.5.12.jar
@@ -102,7 +107,7 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
       - uses: alexey-va/arc-core/.github/actions/paper-e2e@9d700cfdd048af6d7301821454bd730b73ce4f90
       - name: Download pinned RedisEconomy
         shell: bash

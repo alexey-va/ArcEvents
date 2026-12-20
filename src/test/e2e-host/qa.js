@@ -15,6 +15,23 @@ export async function until(probe, message, timeout = 10000) {
   assert.fail(message);
 }
 
+export function swapHands({ bot }) {
+  // ServerboundPlayerActionPacket.Action in 26.3 inserted CHANGE_DESTROY_DIRECTION at index 1.
+  assert.equal(bot.protocolVersion, 777, 'Check the SWAP_ITEM_WITH_OFFHAND action for this protocol');
+  bot._client.write('block_dig', { status: 7, location: new Vec3(0, 0, 0), face: 0, sequence: 0 });
+}
+
+export async function shiftSwap(player) {
+  const { bot } = player;
+  bot.setControlState('sneak', true);
+  try {
+    // Let Paper apply the input before SWAP_ITEM_WITH_OFFHAND, then release on the next tick.
+    await bot.waitForTicks(2);
+    swapHands(player);
+    await bot.waitForTicks(1);
+  } finally { bot.setControlState('sneak', false); }
+}
+
 export async function walkTo(player, point, stopped = () => false) {
   const { bot } = player;
   await bot.lookAt(point.offset(0, bot.entity.eyeHeight, 0), true);

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@drownek/plugwright';
 import nbt from 'prismarine-nbt';
 import { Vec3 } from 'vec3';
-import { clickAction, readQa, waitForQa } from './qa.js';
+import { clickAction, readQa, shiftSwap, waitForQa } from './qa.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const zombiesWorld = 'minecraft:arcevents_zombies_store';
@@ -172,10 +172,7 @@ test('Shift+F opens Zombies administration inside the active match', async ({ pl
     await solo(player, admin, observed);
     const { match } = await readQa(admin, 'status');
     const beforeShortcut = observed.screens.length;
-    player.bot.setControlState('sneak', true);
-    try {
-      player.bot._client.write('block_dig', { status: 6, location: new Vec3(0, 0, 0), face: 0, sequence: 0 });
-    } finally { player.bot.setControlState('sneak', false); }
+    await shiftSwap(player);
     const card = await nextDialog(observed, beforeShortcut, inMatch);
     assert.ok(button(card, manage), 'The participant menu has no administration button');
     const clearCount = observed.clears;
@@ -335,10 +332,22 @@ test('Zombies native window breach and Shift repair lead to one paid physical bo
     // Disposable fixture cleanup follows two real firearm kills and the observed breach.
     // Select only this fixture world's owned actors, then exercise the controller's
     // foreign-world cleanup without native damage cancellation or extra kill awards.
-    const cleanupMarker = admin.getMessageBufferIndex();
-    admin.chat(`/execute in ${zombiesWorld} as @e[type=minecraft:zombie,tag=arcevents-zombies] in minecraft:overworld run tp @s 0 -60 0`);
-    await expect(admin).toHaveReceivedMessage(/Teleported/, { since: cleanupMarker, timeout: 5000 });
-    await waitForQa(admin, 'status', { zombies_phase: 'intermission', zombies_alive: 0, zombies_pending: 0 });
+    // Paper 26.3 reports a successful teleport even when a Peaceful destination refuses hostiles.
+    // Only the disposable lobby changes difficulty. The arena keeps its normal combat rules.
+    const lobbyDifficulty = async (value) => {
+      const since = admin.getMessageBufferIndex();
+      admin.chat(`/execute in minecraft:overworld run difficulty ${value}`);
+      await expect(admin).toHaveReceivedMessage(new RegExp(`difficulty has been set to ${value}`, 'i'), { since });
+    };
+    await lobbyDifficulty('normal');
+    try {
+      const cleanupMarker = admin.getMessageBufferIndex();
+      admin.chat(`/execute in ${zombiesWorld} run tp @e[type=minecraft:zombie,tag=arcevents-zombies,distance=0..] ${admin.username}`);
+      await expect(admin).toHaveReceivedMessage(/Teleported 6 entities/, { since: cleanupMarker, timeout: 5000 });
+      await waitForQa(admin, 'status', { zombies_phase: 'intermission', zombies_alive: 0, zombies_pending: 0 });
+    } finally {
+      await lobbyDifficulty('peaceful');
+    }
     await waitForQa(admin, `player ${player.username}`, { zombies_points: 875 });
 
     await teleport(admin, player, inside(window, 2));
@@ -363,21 +372,23 @@ test('Zombies native window breach and Shift repair lead to one paid physical bo
     assert.equal(player.bot.blockAt(new Vec3(-4, 65, -22))?.name, 'chest', 'Mystery box is not a native double chest');
     const originalWeapon = JSON.stringify(player.bot.inventory.slots[36]);
     const balance = Number((await readQa(admin, `player ${player.username}`)).zombies_points);
-    await player.bot.activateBlock(chest);
+    // activateBlock appends a 26.3 punch (left click) and fires the gun. Send only the right click.
+    const useBox = () => player.bot._genericPlace(chest, new Vec3(0, 1, 0), {});
+    await useBox();
     await waitForQa(admin, 'status', { zombies_box: 'rolling' });
     await waitForQa(admin, `player ${player.username}`, { zombies_points: balance - 650, zombies_weapon: 'five_seven' });
     await until(() => [-5, -4].every((x) => lids.get(x) > 0), 'Both native mystery chest lids did not open');
     const display = await until(() => Object.values(player.bot.entities).find((entity) => entity.name === 'item_display' && entity.position.distanceTo(new Vec3(-4, 67, -21.2)) < .5),
       'The physical box did not create its item display');
     assert.equal(JSON.stringify(player.bot.inventory.slots[36]), originalWeapon, 'The rolling weapon was granted before pickup');
-    await player.bot.activateBlock(chest);
+    await useBox();
     await waitForQa(admin, `player ${player.username}`, { zombies_points: balance - 650, zombies_weapon: 'five_seven' });
     await until(() => frames.get(display.id)?.size >= 3, 'Native item metadata did not cycle during the mystery roll');
     await waitForQa(admin, 'status', { zombies_box: 'ready' });
     assert.equal(JSON.stringify(player.bot.inventory.slots[36]), originalWeapon, 'Ready weapon was granted without owner pickup');
     assert.equal(player.bot.currentWindow, null, 'Mystery interaction opened a native storage inventory');
     const beforeClaim = JSON.parse(itemState(player));
-    await player.bot.activateBlock(chest);
+    await useBox();
     await waitForQa(admin, 'status', { zombies_box: 'idle' });
     const claimed = await until(async () => {
       const state = await readQa(admin, `player ${player.username}`);
@@ -391,8 +402,8 @@ test('Zombies native window breach and Shift repair lead to one paid physical bo
     assert.equal(afterClaim.filter((item) => JSON.stringify(item).toLowerCase().includes(claimed.zombies_weapon)).length, 1, 'Pickup duplicated the selected weapon');
     assert.ok(!/FIVE_SEVEN/i.test(itemState(player)), 'Pickup left the replaced weapon in another inventory slot');
     const pickedUp = itemState(player);
-    await player.bot.activateBlock(chest);
-    await player.bot.activateBlock(chest);
+    await useBox();
+    await useBox();
     await waitForQa(admin, `player ${player.username}`, { zombies_points: balance - 650, zombies_weapon: claimed.zombies_weapon });
     await waitForQa(admin, 'status', { zombies_box: 'idle' });
     await until(() => [-5, -4].every((x) => lids.get(x) === 0) && !player.bot.entities[display.id], 'Claim did not close both lids and remove the roll display');

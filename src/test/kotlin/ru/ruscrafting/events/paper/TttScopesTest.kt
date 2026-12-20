@@ -641,21 +641,55 @@ class TttScopesTest : StringSpec({
             val model = ItemModel(ResourceLocation("arc:gold_guns/gold_g36"))
             native.setComponent(ComponentTypes.ITEM_MODEL, model)
             val data = native.getComponent(ComponentTypes.CUSTOM_DATA).get()
-            val originalAnimation = native.getComponent(ComponentTypes.SWING_ANIMATION)
+            val original = native.copy()
             val quiet = firearmWithoutSwing(native, ClientVersion.V_26_3.protocolVersion)
             quiet.type shouldBe native.type
             quiet.amount shouldBe native.amount
             quiet.getComponent(ComponentTypes.ITEM_MODEL).get() shouldBe model
             quiet.getComponent(ComponentTypes.CUSTOM_DATA).get() shouldBe data
-            quiet.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
-            quiet.getComponent(ComponentTypes.SWING_ANIMATION).get().duration shouldBe 6
-            native.getComponent(ComponentTypes.SWING_ANIMATION) shouldBe originalAnimation
+            quiet.shouldSuppressSwing()
+            native shouldBe original
             (firearmWithoutSwing(quiet, ClientVersion.V_26_3.protocolVersion) === quiet) shouldBe true
             (firearmWithoutSwing(native, ClientVersion.V_1_21_4.protocolVersion) === native) shouldBe true
             val crossbow = gunPacketItem(crossbow = true)
             (firearmWithoutSwing(crossbow, ClientVersion.V_26_3.protocolVersion) === crossbow) shouldBe true
             val vanilla = PacketItemStack.builder().type(ItemTypes.NETHERITE_SHOVEL).build()
             (firearmWithoutSwing(vanilla, ClientVersion.V_26_3.protocolVersion) === vanilla) shouldBe true
+        }
+    }
+
+    "firearm slot packets round trip in the server schema even when the recipient uses another protocol" {
+        ScopeFixture().use {
+            val netty = PacketEvents.getAPI().nettyManager
+            for ((version, client) in listOf(
+                ServerVersion.V_1_21_11 to ClientVersion.V_26_3,
+                ServerVersion.V_26_3 to ClientVersion.V_1_21_11,
+            )) {
+                val original = gunPacketItem(version = version.toClientVersion())
+                val shown = firearmWithoutSwing(original, client.protocolVersion)
+                val buffer = netty.byteBufAllocationOperator.buffer()
+                try {
+                    WrapperPlayServerSetSlot(2, 11, 38, shown).apply {
+                        serverVersion = version
+                        this.buffer = buffer
+                        write()
+                    }
+                    val decoded = WrapperPlayServerSetSlot(0, 0, 0, PacketItemStack.EMPTY).apply {
+                        serverVersion = version
+                        this.buffer = buffer
+                        read()
+                    }
+                    netty.byteBufOperator.readableBytes(buffer) shouldBe 0
+                    decoded.slot shouldBe 38
+                    decoded.item.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe original.getComponent(ComponentTypes.CUSTOM_DATA)
+                    if (version == ServerVersion.V_1_21_11) {
+                        decoded.item.getComponent(ComponentTypes.SWING_ANIMATION).get() shouldBe ItemSwingAnimation(ItemSwingAnimation.Type.NONE, 6)
+                    } else decoded.item.shouldSuppressSwing()
+                    (firearmWithoutSwing(decoded.item, client.protocolVersion) === decoded.item) shouldBe true
+                } finally {
+                    netty.byteBufOperator.release(buffer)
+                }
+            }
         }
     }
 
@@ -672,7 +706,7 @@ class TttScopesTest : StringSpec({
                 val window = f.filter(WrapperPlayServerWindowItems(2, 12, listOf(native), native)) as WrapperPlayServerWindowItems
                 val cursor = f.filter(WrapperPlayServerSetCursorItem(native)) as WrapperPlayServerSetCursorItem
                 listOf(inventory.stack, slot.item, window.items.single(), window.carriedItem.get(), cursor.stack).forEach { shown ->
-                    shown.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
+                    shown.shouldSuppressSwing()
                     shown.modelKey() shouldBe idle
                     shown.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe native.getComponent(ComponentTypes.CUSTOM_DATA)
                     shown.type shouldBe native.type
@@ -814,7 +848,8 @@ class TttScopesTest : StringSpec({
             val displayed = firearmClientItem(crossbow, protocol)
             displayed.type shouldBe ItemTypes.CROSSBOW
             displayed.getComponent(ComponentTypes.ITEM_MODEL).get().modelLocation.toString() shouldBe "arc:event_sights/packed/gold_guns/gold_g3a3_raw"
-            displayed.getComponent(ComponentTypes.SWING_ANIMATION) shouldBe crossbow.getComponent(ComponentTypes.SWING_ANIMATION)
+            displayed.getComponent(ComponentTypes.ATTACK_ANIMATION) shouldBe crossbow.getComponent(ComponentTypes.ATTACK_ANIMATION)
+            displayed.getComponent(ComponentTypes.INTERACT_ANIMATION) shouldBe crossbow.getComponent(ComponentTypes.INTERACT_ANIMATION)
             displayed.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe crossbow.getComponent(ComponentTypes.CUSTOM_DATA)
             (firearmClientItem(displayed, protocol) === displayed) shouldBe true
             val custom = gunPacketItem()
@@ -828,7 +863,7 @@ class TttScopesTest : StringSpec({
                 val shown = firearmClientItem(fallback, protocol)
                 shown.getComponent(ComponentTypes.ITEM_MODEL) shouldBe fallback.getComponent(ComponentTypes.ITEM_MODEL)
                 shown.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe fallback.getComponent(ComponentTypes.CUSTOM_DATA)
-                shown.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
+                shown.shouldSuppressSwing()
             }
             val unrelated = PacketItemStack.builder().type(ItemTypes.PAPER).build()
             (firearmClientItem(unrelated, protocol) === unrelated) shouldBe true
@@ -843,7 +878,7 @@ class TttScopesTest : StringSpec({
             f.tick(6)
             f.scopes.clear(f.playerId)
             f.packets.filterIsInstance<WrapperPlayServerSetPlayerInventory>().forEach {
-                it.stack.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
+                it.stack.shouldSuppressSwing()
             }
             f.scopes.toggle(f.player, f.target)
             f.scopes.closeAsync().join()
@@ -1305,9 +1340,17 @@ private fun expectedPose(family: String, pose: String): String {
     return "arc:event_sights/${family}_$frame"
 }
 
+private fun PacketItemStack.shouldSuppressSwing() {
+    val quiet = ItemSwingAnimation(ItemSwingAnimation.Type.NONE, 6)
+    getComponent(ComponentTypes.ATTACK_ANIMATION).get() shouldBe quiet
+    getComponent(ComponentTypes.INTERACT_ANIMATION).get() shouldBe quiet
+    components.patches.containsKey(ComponentTypes.SWING_ANIMATION) shouldBe false
+}
+
 private fun gunPacketItem(
     event: Boolean = false, crossbow: Boolean = false, id: FirearmId = FirearmId.G36, rounds: Int = 7,
     match: String = "match", vendor: String = "gold_guns:gold_g36",
+    version: ClientVersion = ClientVersion.V_26_3,
 ): PacketItemStack {
     val data = NBTCompound()
     if (event) {
@@ -1324,7 +1367,7 @@ private fun gunPacketItem(
         })
         data.setTag("PublicBukkitValues", NBTCompound().also { it.setTag("arcevents:world_loaded_rounds", NBTInt(rounds)) })
     }
-    return PacketItemStack.builder().type(if (crossbow) ItemTypes.CROSSBOW else ItemTypes.PAPER).amount(1).build().also {
+    return PacketItemStack.builder().version(version).type(if (crossbow) ItemTypes.CROSSBOW else ItemTypes.PAPER).amount(1).build().also {
         it.setComponent(ComponentTypes.CUSTOM_DATA, data)
         it.setComponent(ComponentTypes.CUSTOM_MODEL_DATA_LISTS, ItemCustomModelData(if (crossbow) 2100101 else 2100003))
     }

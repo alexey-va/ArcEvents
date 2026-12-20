@@ -155,16 +155,26 @@ internal fun firearmClientItem(item: PacketItemStack, protocol: Int): PacketItem
     return firearmWithoutSwing(displayed, protocol)
 }
 
-/** 1.21.11 skips the local whack transform for NONE, but its separate CROSSBOW branch ignores it. */
+/** The crossbow renderer ignores the item's swing animation. */
 internal fun firearmWithoutSwing(item: PacketItemStack, protocol: Int): PacketItemStack {
-    if (protocol < ClientVersion.V_1_21_11.protocolVersion || item.isEmpty || item.type == ItemTypes.CROSSBOW) return item
+    val minimum = ClientVersion.V_1_21_11.protocolVersion
+    if (protocol < minimum || item.isEmpty || item.type == ItemTypes.CROSSBOW || item.version.protocolVersion < minimum) return item
     val firearm = packetFirearm(item) != null ||
         item.getComponent(ComponentTypes.ITEM_MODEL).orElse(null)?.modelLocation?.toString() in SCOPE_MODEL_KEYS
     if (!firearm) return item
-    val animation = item.getComponent(ComponentTypes.SWING_ANIMATION).orElse(null)
-    if (animation?.type == ItemSwingAnimation.Type.NONE && animation.duration == 6) return item
-    // Keep native duration: duration=1 can become zero under Haste and produce NaN attack animation.
-    return item.copy().also { it.setComponent(ComponentTypes.SWING_ANIMATION, ItemSwingAnimation(ItemSwingAnimation.Type.NONE, 6)) }
+    // PacketEvents writes the server's item schema before ViaVersion translates it for the client.
+    // 26.3 split swing into attack and interact. Writing the removed component encodes id -1.
+    val split = ComponentTypes.SWING_ANIMATION.getId(item.version) < 0
+    val attack = if (split) ComponentTypes.ATTACK_ANIMATION else ComponentTypes.SWING_ANIMATION
+    val interact = if (split) ComponentTypes.INTERACT_ANIMATION else null
+    // Duration 1 can become zero under Haste and produce NaN attack animation.
+    val quiet = ItemSwingAnimation(ItemSwingAnimation.Type.NONE, 6)
+    if (item.getComponent(attack).orElse(null) == quiet &&
+        (interact == null || item.getComponent(interact).orElse(null) == quiet)) return item
+    return item.copy().also {
+        it.setComponent(attack, quiet)
+        if (interact != null) it.setComponent(interact, quiet)
+    }
 }
 
 internal fun isScopeViewmodelItem(item: ItemStack?): Boolean {

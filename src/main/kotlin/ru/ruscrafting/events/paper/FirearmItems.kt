@@ -25,7 +25,7 @@ internal class FirearmItems(
     private val tasks = LifecycleTaskScope()
     private val pending = mutableSetOf<UUID>()
 
-    // SWING_ANIMATION.NONE only changes first-person rendering; Paper still broadcasts the arm swing.
+    // Suppressing the item's first-person animations still lets Paper broadcast the arm swing.
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onSwing(event: PlayerArmSwingEvent) {
         if (event.hand == EquipmentSlot.HAND && isFirearm(event.player.inventory.itemInMainHand)) {

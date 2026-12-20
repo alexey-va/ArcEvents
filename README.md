@@ -233,8 +233,9 @@ proxy transfer remain recoverable.
 From durable arrival capture through confirmed restoration, Paper chat viewers,
 Bukkit broadcasts and PacketEvents filter outside chat and action bars for event
 participants. ArcEvents sends its own messages through the explicit silent packet
-transport. `chat.packet-isolation.enabled` defaults to `true`; PacketEvents 2.12.1
-is required alongside ARC. Titles, boss bars and disconnect reasons are unaffected.
+transport. `chat.packet-isolation.enabled` defaults to `true`. Install PacketEvents
+alongside ARC. The 26.3 server profile uses PacketEvents 2.15.1. Titles, boss
+bars and disconnect reasons are unaffected.
 
 HOST nodes renew a proxy chat lease every five seconds on `arc:events_chat`.
 ProxyARC accepts only the current backend connection and its own player UUID;
@@ -533,11 +534,13 @@ Restore the larger pack first if rolling back the plugin.
 
 The same settings are accessible with `/arcevents burst <number|full|default>`. Administrators with `arcevents.admin` can open **Damage and spread** in the dialog or use `/arcevents admin gun <damage> <spread>`. Damage per projectile ranges from 0.1 to 40, and spread from 0 to 30 degrees. Settings persist on that item when it changes hands. `/arcevents admin gun default` clears its damage and spread overrides.
 
-Minecraft 1.21.11 inventory presentation disables the native first-person
-attack swing for recognized guns with `minecraft:swing_animation` type `none`.
+Inventory packets disable the first-person swing for recognized guns. On
+Minecraft 26.3 both `minecraft:attack_animation` and `minecraft:interact_animation`
+use type `none` for six ticks. The 1.21.11 packet format uses the single
+`minecraft:swing_animation` component with the same settings.
 Ordinary projection preserves the authoritative item, vendor identity and
-magazine data. Creative inventory copies may retain the cosmetic `none`
-component, without adding ammunition or changing the vendor model. Actual
+magazine data. Creative inventory copies may retain the cosmetic animation
+settings without adding ammunition or changing the vendor model. Actual
 first-person playback still needs native acceptance.
 The separate server-side main-hand `PlayerArmSwingEvent` is cancelled only
 while a recognized firearm is held, before Paper broadcasts the arm animation

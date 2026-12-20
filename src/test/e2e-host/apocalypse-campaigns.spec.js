@@ -104,9 +104,8 @@ test('Apocalypse personal expeditions isolate guest saves and let a companion re
     await grant(admin, guest, 'quartz', 5);
     await leave(guest, guestWorld, guestOrigin);
 
-    const worldName = realm.split(':')[1];
     await until(async () => (await readFile(new URL('../../../build/plugwright-host/logs/latest.log', import.meta.url), 'utf8'))
-      .includes(`Halted I/O scheduler for world '${worldName}'`), 'The unoccupied campaign did not unload', 55000);
+      .includes(`Halted I/O scheduler for world '${realm}'`), `The unoccupied campaign ${realm} did not unload`, 55000);
     await setWorld(guest, guestWorld, `/events apocalypse join ${player.username}`, realm);
     await until(() => count(guest, 'amethyst_shard') === 4, 'The companion did not resume the exact guest inventory');
     assert.equal(count(guest, 'quartz'), 0, 'Personal gear leaked into the host’s expedition');

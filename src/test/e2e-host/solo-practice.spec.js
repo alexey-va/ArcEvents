@@ -241,13 +241,17 @@ test('Admin solo Fishing issues its rod alongside a practice fisherman and resto
     await until(() => hasIssuedItem(player, 'fishing_rod'), 'Fishing did not issue its rod');
     const angler = await until(() => player.bot.nearestEntity((entity) => companion(entity) && entity.heldItem?.name === 'fishing_rod'),
       'The practice fisherman was not visible with a rod');
-    let swung = false;
-    const cast = (entity) => { if (entity.id === angler.id) swung = true; };
-    player.bot.on('entitySwingArm', cast);
+    // 26.3 sends a dedicated swing packet instead of the legacy entity animation event.
+    let swing;
+    const cast = (packet) => { if (packet.entityId === angler.id) swing = packet; };
+    player.bot._client.on('swing_animation', cast);
     try {
-      await until(() => swung, 'The practice fisherman did not cast or reel');
+      await until(() => swing, 'The practice fisherman did not cast or reel');
+      assert.equal(swing.hand, 0, 'The angler must use the hand holding the rod');
+      assert.equal(swing.animationType, 1, 'Expected a visible WHACK swing');
+      assert.equal(swing.duration, 6);
     } finally {
-      player.bot.removeListener('entitySwingArm', cast);
+      player.bot._client.removeListener('swing_animation', cast);
     }
     player.chat('/arcevents leave');
   });
