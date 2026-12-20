@@ -108,7 +108,7 @@ class TttScopesTest : StringSpec({
                 local.size shouldBe 4
                 local.take(3).map { it.modelKey() } shouldBe frames
                 local.last().modelKey() shouldBe expectedPose(prefix, pose)
-                if (pose == "raw") local.last() shouldBe firearmClientItem(item, ClientVersion.V_1_21_11.protocolVersion)
+                if (pose == "raw") local.last() shouldBe firearmClientItem(item, ClientVersion.V_26_3.protocolVersion)
                 val remote = f.observerHands()
                 remote.size shouldBe 4
                 remote.take(3).map { it.modelKey() } shouldBe frames
@@ -232,7 +232,7 @@ class TttScopesTest : StringSpec({
                     if (firing) f.scopes.animateShot(f.player, target.firearm)
                     for (replacement in listOf(diamond, alternate)) {
                         val local = f.filter(WrapperPlayServerSetSlot(0, 3, 38, replacement)) as WrapperPlayServerSetSlot
-                        local.item shouldBe firearmClientItem(replacement, ClientVersion.V_1_21_11.protocolVersion)
+                        local.item shouldBe firearmClientItem(replacement, ClientVersion.V_26_3.protocolVersion)
                         val remote = f.filter(WrapperPlayServerEntityEquipment(f.entityId,
                             listOf(Equipment(EquipmentSlot.MAIN_HAND, replacement))), 99, f.observerId) as WrapperPlayServerEntityEquipment
                         remote.equipment.single().item shouldBe replacement
@@ -642,7 +642,7 @@ class TttScopesTest : StringSpec({
             native.setComponent(ComponentTypes.ITEM_MODEL, model)
             val data = native.getComponent(ComponentTypes.CUSTOM_DATA).get()
             val originalAnimation = native.getComponent(ComponentTypes.SWING_ANIMATION)
-            val quiet = firearmWithoutSwing(native, ClientVersion.V_1_21_11.protocolVersion)
+            val quiet = firearmWithoutSwing(native, ClientVersion.V_26_3.protocolVersion)
             quiet.type shouldBe native.type
             quiet.amount shouldBe native.amount
             quiet.getComponent(ComponentTypes.ITEM_MODEL).get() shouldBe model
@@ -650,12 +650,12 @@ class TttScopesTest : StringSpec({
             quiet.getComponent(ComponentTypes.SWING_ANIMATION).get().type shouldBe ItemSwingAnimation.Type.NONE
             quiet.getComponent(ComponentTypes.SWING_ANIMATION).get().duration shouldBe 6
             native.getComponent(ComponentTypes.SWING_ANIMATION) shouldBe originalAnimation
-            (firearmWithoutSwing(quiet, ClientVersion.V_1_21_11.protocolVersion) === quiet) shouldBe true
+            (firearmWithoutSwing(quiet, ClientVersion.V_26_3.protocolVersion) === quiet) shouldBe true
             (firearmWithoutSwing(native, ClientVersion.V_1_21_4.protocolVersion) === native) shouldBe true
             val crossbow = gunPacketItem(crossbow = true)
-            (firearmWithoutSwing(crossbow, ClientVersion.V_1_21_11.protocolVersion) === crossbow) shouldBe true
+            (firearmWithoutSwing(crossbow, ClientVersion.V_26_3.protocolVersion) === crossbow) shouldBe true
             val vanilla = PacketItemStack.builder().type(ItemTypes.NETHERITE_SHOVEL).build()
-            (firearmWithoutSwing(vanilla, ClientVersion.V_1_21_11.protocolVersion) === vanilla) shouldBe true
+            (firearmWithoutSwing(vanilla, ClientVersion.V_26_3.protocolVersion) === vanilla) shouldBe true
         }
     }
 
@@ -723,7 +723,7 @@ class TttScopesTest : StringSpec({
                 model = original.modelKey()
                 isScopeViewmodelItem(echo) shouldBe !model.endsWith("_raw")
                 (projected === original) shouldBe (model == projected.modelKey())
-                (firearmClientItem(projected, ClientVersion.V_1_21_11.protocolVersion) === projected) shouldBe true
+                (firearmClientItem(projected, ClientVersion.V_26_3.protocolVersion) === projected) shouldBe true
             }
             val hands = listOf(cursor, originals.first { it.modelKey().endsWith("gold_g3a3_fire_raw_2") })
             val remote = f.filter(WrapperPlayServerEntityEquipment(f.entityId,
@@ -765,7 +765,7 @@ class TttScopesTest : StringSpec({
             for (key in listOf("operator:event_sights/flintlock_raw", "arc:event_sights/g36_raw",
                 "arc:event_sights/packed/gold_guns/gold_g3a3_raw", "arc:event_sights/packed/other/vs_rifle_raw")) {
                 val custom = saved(key)
-                (firearmClientItem(custom, ClientVersion.V_1_21_11.protocolVersion) === custom) shouldBe true
+                (firearmClientItem(custom, ClientVersion.V_26_3.protocolVersion) === custom) shouldBe true
             }
             verify(exactly = 0) { f.inventory.setItemInMainHand(any()) }
         }
@@ -773,7 +773,7 @@ class TttScopesTest : StringSpec({
 
     "native world items use the event model without reviving retired vendor items" {
         ScopeFixture().use { f ->
-            val protocol = ClientVersion.V_1_21_11.protocolVersion
+            val protocol = ClientVersion.V_26_3.protocolVersion
             for (id in PACKED_EVENT_SIGHTS.keys) {
                 val held = gunPacketItem(vendor = "retired:old_item")
                 val data = held.getComponent(ComponentTypes.CUSTOM_DATA).get()
@@ -795,7 +795,7 @@ class TttScopesTest : StringSpec({
 
     "raw aliases preserve native state and custom models through repeated client projection" {
         ScopeFixture().use {
-            val protocol = ClientVersion.V_1_21_11.protocolVersion
+            val protocol = ClientVersion.V_26_3.protocolVersion
             for (id in FirearmId.entries) {
                 val native = gunPacketItem(event = true)
                 native.getComponent(ComponentTypes.CUSTOM_DATA).get().getCompoundTagOrNull("PublicBukkitValues")!!
@@ -875,7 +875,7 @@ class TttScopesTest : StringSpec({
             f.packets.filterIsInstance<WrapperPlayServerSetPlayerInventory>().any { it.slot == 39 } shouldBe false
             verify(exactly = 0) { f.player.walkSpeed = any() }
             verify(exactly = 0) { f.inventory.helmet }
-            verify(exactly = 0) { f.inventory.helmet = any() }
+            verify(exactly = 0) { f.inventory.setHelmet(any()) }
         }
     }
 
@@ -951,7 +951,7 @@ class TttScopesTest : StringSpec({
             }
             f.real = native
             val idle = "arc:event_sights/packed/gold_guns/gold_beretta_arx200_raw"
-            val protocol = ClientVersion.V_1_21_11.protocolVersion
+            val protocol = ClientVersion.V_26_3.protocolVersion
             val projected = firearmClientItem(native, protocol)
             projected.modelKey() shouldBe idle
             (firearmClientItem(projected, protocol) === projected) shouldBe true
@@ -986,7 +986,7 @@ class TttScopesTest : StringSpec({
                 })
                 item.setComponent(ComponentTypes.CUSTOM_DATA, data)
             }
-            firearmClientItem(native, ClientVersion.V_1_21_11.protocolVersion)
+            firearmClientItem(native, ClientVersion.V_26_3.protocolVersion)
                 .getComponent(ComponentTypes.ITEM_MODEL).get().modelLocation.toString() shouldBe "arc:event_sights/rpl_20_raw"
         }
     }
@@ -1042,7 +1042,7 @@ class TttScopesTest : StringSpec({
             f.scopes.toggle(f.player, f.target)
             f.tick(6)
             val native = firearmClientItem(gunPacketItem(event = true, id = f.target.firearm, rounds = 6),
-                ClientVersion.V_1_21_11.protocolVersion).also { it.amount = 2 }
+                ClientVersion.V_26_3.protocolVersion).also { it.amount = 2 }
             val data = native.getComponent(ComponentTypes.CUSTOM_DATA).get()
             val originalModel = native.getComponent(ComponentTypes.ITEM_MODEL)
             val update = f.filter(WrapperPlayServerSetPlayerInventory(2, native)) as WrapperPlayServerSetPlayerInventory
@@ -1183,7 +1183,7 @@ class TttScopesTest : StringSpec({
         ScopeFixture().use { f ->
             f.baseline()
             f.tracked = true
-            f.real = firearmClientItem(gunPacketItem(event = true, id = f.target.firearm), ClientVersion.V_1_21_11.protocolVersion)
+            f.real = firearmClientItem(gunPacketItem(event = true, id = f.target.firearm), ClientVersion.V_26_3.protocolVersion)
             val original = f.real.copy()
             f.scopes.toggle(f.player, f.target)
             val pose = f.observerPackets.single() as WrapperPlayServerEntityEquipment
@@ -1330,12 +1330,12 @@ private fun gunPacketItem(
     }
 }
 
-private class ScopeFixture(private val queued: Boolean = false, protocol: Int = ClientVersion.V_1_21_11.protocolVersion) : AutoCloseable {
+private class ScopeFixture(private val queued: Boolean = false, protocol: Int = ClientVersion.V_26_3.protocolVersion) : AutoCloseable {
     private val previousApi = PacketEvents.getAPI()
     init {
         PacketEvents.setAPI(object : PacketEventsAPI<Any>() {
             private val netty = NettyManagerImpl()
-            override fun getServerManager() = ServerManager { ServerVersion.V_1_21_11 }
+            override fun getServerManager() = ServerManager { ServerVersion.V_26_3 }
             override fun getNettyManager() = netty
             override fun getPlugin(): Any = this
             override fun getProtocolManager(): com.github.retrooper.packetevents.manager.protocol.ProtocolManager = error("No live protocol in codec test")
@@ -1431,8 +1431,8 @@ private class ScopeFixture(private val queued: Boolean = false, protocol: Int = 
         every { event.packetType } returns requireNotNull(packet.packetTypeData.packetType)
         every { event.user.uuid } returns recipientId
         every { event.user.entityId } returns sourceEntityId
-        every { event.clientVersion } returns ClientVersion.V_1_21_11
-        every { event.serverVersion } returns ServerVersion.V_1_21_11
+        every { event.clientVersion } returns ClientVersion.V_26_3
+        every { event.serverVersion } returns ServerVersion.V_26_3
         every { event.lastUsedWrapper } answers { current }
         every { event.lastUsedWrapper = any() } answers { current = firstArg() }
         scopes.onPacketSend(event)

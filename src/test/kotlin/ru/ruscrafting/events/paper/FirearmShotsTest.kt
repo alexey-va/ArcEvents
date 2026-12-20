@@ -1482,7 +1482,7 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     private val previousApi = PacketEvents.getAPI()
     init {
         val api = mockk<PacketEventsAPI<Any>>(relaxed = true)
-        every { api.serverManager } returns ServerManager { ServerVersion.V_1_21_11 }
+        every { api.serverManager } returns ServerManager { ServerVersion.V_26_3 }
         every { api.playerManager.getUser(any<Player>()) } returns null
         PacketEvents.setAPI(api)
     }
@@ -1588,7 +1588,7 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     fun observeRecoil(): List<Pair<Int, WrapperPlayServerPlayerRotation>> {
         val user = mockk<User>(relaxed = true)
         every { PacketEvents.getAPI().playerManager.getUser(player) } returns user
-        every { user.clientVersion } returns ClientVersion.V_1_21_11
+        every { user.clientVersion } returns ClientVersion.V_26_3
         val packets = mutableListOf<Pair<Int, WrapperPlayServerPlayerRotation>>()
         every { user.sendPacketSilently(any<WrapperPlayServerPlayerRotation>()) } answers {
             packets += tick to firstArg<WrapperPlayServerPlayerRotation>()

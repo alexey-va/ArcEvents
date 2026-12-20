@@ -151,7 +151,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     const attributeSince = admin.getMessageBufferIndex();
     admin.chat(`/execute in minecraft:arcevents_fishing_archipelago_v2 run attribute ${catchEntity.uuid} minecraft:scale base get`);
     await expect(admin).toHaveReceivedMessage(/scale.*1\.8/i, { since: attributeSince, timeout: 5000 });
-    // This Mineflayer decoder misnames several 1.21.11 attribute IDs. Match the independently verified native value on this entity.
+    // Match the native value on this entity independently of Mineflayer's attribute names.
     await until(() => Object.values(catchEntity.attributes ?? {}).some(({ value }) => Math.abs(value - 1.8) < .001),
       'The client did not receive the smaller visual scale on the camp clam');
     const hitbox = await until(() => bot.nearestEntity((entity) => entity.name === 'interaction' &&
@@ -214,7 +214,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
       await walkTo(player, pickup.position, () => bot.entity.position.distanceTo(pickup.position) < 1.8);
     }
     await bot.activateEntityAt(pickup, pickup.position.offset(0, .15, 0));
-    bot._client.write('use_entity', { target: pickup.id, mouse: 0, hand: 0, sneaking: false });
+    bot.useOn(pickup); // A second interaction must not yield another catch.
     await until(() => bot.quickBarSlot === 4 && bot.heldItem?.name === 'nautilus_shell' &&
       bot.heldItem.count === 1 && tagged(bot.heldItem, 'FISHING_CATCH_BAG', match),
     'Right-clicking the ground catch did not pick one clam into the selected hand');

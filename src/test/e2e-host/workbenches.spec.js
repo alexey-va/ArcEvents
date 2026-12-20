@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import nbt from 'prismarine-nbt';
 import { expect, test } from '@drownek/plugwright';
 import { Vec3 } from 'vec3';
+import { clickAction as click } from './qa.js';
 
 const WORLD = 'minecraft:arcevents_apocalypse_v2';
 const STARTER_TABLE = new Vec3(-1, 34, 37);
@@ -142,15 +143,6 @@ function text(value) {
   if (Array.isArray(value)) return value.map(text).join('');
   if (!value || typeof value !== 'object') return '';
   return `${value.text ?? ''}${(value.extra ?? []).map(text).join('')}`;
-}
-
-function click(player, action) {
-  assert.ok(action?.action?.id, 'Native dialog did not provide the requested action token');
-  const params = { id: action.action.id, nbt: { type: 'end' } };
-  // Paper 1.21.11 requires a length-prefixed optional TAG_End for no-input actions.
-  const wire = player.bot._client.serializer.createPacketBuffer({ name: 'custom_click_action', params });
-  assert.equal(wire.subarray(-2).toString('hex'), '0100');
-  player.bot._client.write('custom_click_action', params);
 }
 
 async function nextScreen(dialogs, since, predicate, message) {

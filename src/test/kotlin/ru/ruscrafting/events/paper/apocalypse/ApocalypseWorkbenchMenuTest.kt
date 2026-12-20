@@ -7,6 +7,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import net.kyori.adventure.inventory.Book
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
 import net.kyori.adventure.text.event.ClickEvent
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -50,9 +51,10 @@ class ApocalypseWorkbenchMenuTest : StringSpec({
             var reachable = true
             var commits = 0
             fun open() = menu.open(player, ApocalypseWorkbenchStation.T1, { reachable }, { _, _ -> commits++ })
-            fun commands(node: Component): List<String> = listOfNotNull(node.clickEvent()?.takeIf {
-                it.action() == ClickEvent.Action.RUN_COMMAND
-            }?.value()) + node.children().flatMap(::commands)
+            fun commands(node: Component) = node.iterable(ComponentIteratorType.DEPTH_FIRST).mapNotNull {
+                val click = it.clickEvent() ?: return@mapNotNull null
+                if (click.action() == ClickEvent.Action.RUN_COMMAND) (click.payload() as ClickEvent.Payload.Text).value() else null
+            }
             fun action(id: String) = book.captured.pages().flatMap(::commands).firstOrNull { it.substringAfterLast(' ') == id }
                 ?.split(' ')?.takeLast(2)
 

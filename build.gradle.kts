@@ -57,13 +57,13 @@ dependencies {
     testImplementation("io.kotest:kotest-runner-junit5:6.0.7")
     testImplementation("io.kotest:kotest-assertions-core:6.0.7")
     testImplementation("io.mockk:mockk:1.14.7")
-    testImplementation("com.sk89q.worldedit:worldedit-core:$worldEditVersion")
+    testImplementation("com.sk89q.worldedit:worldedit-core:7.4.6")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:$arcCoreVersion")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-api:$arcCoreVersion")
     testImplementation(dungeonsApi)
     testImplementation(staffHudApi)
     testImplementation("net.luckperms:api:5.5")
-    testImplementation("com.github.retrooper:packetevents-spigot:2.12.1") { exclude(group = "io.netty") }
+    testImplementation("com.github.retrooper:packetevents-spigot:2.15.1") { exclude(group = "io.netty") }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("io.netty:netty-buffer:4.2.7.Final")
     "integrationTestImplementation"(sourceSets.test.get().output)
@@ -140,19 +140,19 @@ dependencyLocking { lockAllConfigurations() }
 // CI supplies a matching ARC shadow jar; local unit/integration tasks remain
 // independent of an ARC checkout.
 val e2eArcJar = providers.gradleProperty("e2eArcJar").map { file(it) }
+    .orElse(rootProject.file("build/paper-e2e/ARC.jar"))
 val e2eArcCoreJar = providers.gradleProperty("e2eArcCoreJar").map { file(it) }
+    .orElse(rootProject.file("build/paper-e2e/ArcCore.jar"))
 val e2eRedisEconomyJar = providers.gradleProperty("e2eRedisEconomyJar").map { file(it) }
 val verifyE2eProvider = tasks.register("verifyE2eProvider") {
     description = "Verifies the standalone provider used by the isolated Paper fixture."
-    inputs.file(e2eArcCoreJar).optional()
+    inputs.file(e2eArcCoreJar)
     doLast {
-        val provider = requireNotNull(e2eArcCoreJar.orNull) {
-            "Supply -Pe2eArcCoreJar=/absolute/path/ArcCore-0.1.28.jar for the real Paper fixture"
-        }
+        val provider = e2eArcCoreJar.get()
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(provider.readBytes()).joinToString("") { "%02x".format(it) }
-        require(digest == "fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a") {
-            "ArcCore 0.1.28 fixture checksum mismatch: $digest"
+        require(digest == "d1498779d74425d7569772d890e737e5f1139813effca7ad1693aba7d3984657") {
+            "ArcCore 0.1.33 fixture checksum mismatch: $digest"
         }
     }
 }
@@ -161,7 +161,7 @@ tasks.withType<me.drownek.plugwright.AbstractPlugwrightTask>().configureEach {
 }
 
 plugwright {
-    minecraftVersion.set("1.21.11")
+    minecraftVersion.set("26.3")
     val hostE2e = providers.environmentVariable("ARC_EVENTS_E2E_HOST").orNull == "1"
     runDir.set(layout.buildDirectory.dir(if (hostE2e) "plugwright-host" else "plugwright"))
     testsDir.set(layout.projectDirectory.dir(if (hostE2e) "src/test/e2e-host" else "src/test/e2e"))
@@ -173,16 +173,16 @@ plugwright {
             if (hostE2e) listOf("-Dterminal.jline=false", "-Djna.nounpack=true") else emptyList(),
     )
     downloadPlugins {
-        url("https://github.com/retrooper/packetevents/releases/download/v2.12.1/packetevents-spigot-2.12.1.jar")
-        url("https://cdn.modrinth.com/data/Vebnzrzj/versions/OrIs0S6b/LuckPerms-Bukkit-5.5.17.jar")
+        url("https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar")
         url("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar")
         if (!e2eRedisEconomyJar.isPresent) {
             url("https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar")
         }
     }
     writeFiles {
-        e2eArcJar.orNull?.let { file("plugins/ARC.jar", it) }
-        e2eArcCoreJar.orNull?.let { file("plugins/ArcCore.jar", it) }
+        file("plugins/PacketEvents.jar", rootProject.file("build/paper-e2e/PacketEvents.jar"))
+        file("plugins/ARC.jar", e2eArcJar.get())
+        file("plugins/ArcCore.jar", e2eArcCoreJar.get())
         e2eRedisEconomyJar.orNull?.let { file("plugins/rediseconomy-4.5.12.jar", it) }
         file("plugins/ARC/modules/runtime.yml", projectDir.resolve("src/test/e2e/fixtures/arc-runtime.yml"))
         file("plugins/ARC/modules/ops-http.yml", projectDir.resolve("src/test/e2e/fixtures/arc-ops-http.yml"))
@@ -196,4 +196,8 @@ plugwright {
         )
         if (hostE2e) file("plugins/ArcEvents/config.yml", projectDir.resolve("src/test/e2e/fixtures/host-config.yml"))
     }
+}
+
+tasks.named<me.drownek.plugwright.PlugwrightTestTask>("plugwrightTest") {
+    serverJarPath.set(rootProject.file("build/paper-e2e/paper.jar").absolutePath)
 }

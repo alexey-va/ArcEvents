@@ -26,8 +26,17 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - run: ./gradlew --no-daemon test shadowJar --build-cache
+      - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon test shadowJar --build-cache
+      - name: Save ArcEvents unit test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArcEvents-unit-reports-${{ github.sha }}
+          path: 'build/test-results/test/*.xml'
+          retention-days: 7
+          if-no-files-found: error
       - name: Verify consumer artifact ownership
         shell: bash
         run: |
@@ -56,18 +65,25 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Verify Docker daemon
         run: docker info
-      - run: ./gradlew --no-daemon integrationTest
+      - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon integrationTest
+      - name: Save ArcEvents storage test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArcEvents-storage-reports-${{ github.sha }}
+          path: 'build/test-results/integrationTest/*.xml'
+          retention-days: 7
+          if-no-files-found: error
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       TEST_TIMEOUT: "60000"
-      ORG_GRADLE_PROJECT_e2eArcJar: build/e2e-runtime/ARC-1.4.527.jar
-      ORG_GRADLE_PROJECT_e2eArcCoreJar: build/e2e-runtime/ArcCore-0.1.28.jar
       ORG_GRADLE_PROJECT_e2eRedisEconomyJar: build/e2e-runtime/rediseconomy-4.5.12.jar
     services:
       redis:
@@ -86,19 +102,15 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Download pinned Paper test plugins
-        # ARC is the production shadow JAR from alexey-va/ARC@980984180337697be006ae1526898c35ed56bb83.
+      - uses: alexey-va/arc-core/.github/actions/paper-e2e@9d700cfdd048af6d7301821454bd730b73ce4f90
+      - name: Download pinned RedisEconomy
         shell: bash
         run: |
           mkdir -p build/e2e-runtime
           cd build/e2e-runtime
-          curl --fail --fail-early --location --retry 3 --connect-timeout 15 --remote-name-all \
-            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ARC/1.4.527/ARC-1.4.527.jar \
-            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ArcCore/0.1.28/ArcCore-0.1.28.jar \
+          curl --fail --location --retry 3 --connect-timeout 15 --remote-name \
             https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar
           sha256sum --check --strict <<'SHA256SUMS'
-          6a9ea43cc237a69c795875f0ee2945e8a8eabec5840b328787e460bf24483041  ARC-1.4.527.jar
-          fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a  ArcCore-0.1.28.jar
           7ccd1c5fbc43ab1a3345f4c9705b71aa39fbbbd457647c1808629bc86884e51f  rediseconomy-4.5.12.jar
           SHA256SUMS
       - name: Configure disposable Redis credentials
@@ -106,8 +118,7 @@ jobs:
       - name: Test ArcEvents on real Paper
         shell: bash
         run: |
-          set -o pipefail
-          ./gradlew --no-daemon plugwrightTest 2>&1 | tee build/plugwright-e2e.log
+          bash "$PAPER_E2E_RUN" build/plugwright plugwrightTest
           git diff --exit-code -- src/test/e2e/package-lock.json
       - name: Test hosted arcade modes and Apocalypse on real Paper
         env:
@@ -117,7 +128,7 @@ jobs:
         run: |
           set -o pipefail
           sed -i 's/16379/6379/g' src/test/e2e/fixtures/host-redis.yml
-          ARC_EVENTS_E2E_HOST=1 ./gradlew --no-daemon plugwrightTest 2>&1 | tee build/plugwright-host-e2e.log
+          ARC_EVENTS_E2E_HOST=1 bash "$PAPER_E2E_RUN" build/plugwright-host plugwrightTest
           git diff --exit-code -- src/test/e2e-host/package-lock.json
       - name: Upload E2E results and Paper logs
         if: always()

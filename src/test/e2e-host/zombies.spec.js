@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@drownek/plugwright';
 import nbt from 'prismarine-nbt';
 import { Vec3 } from 'vec3';
-import { readQa, waitForQa } from './qa.js';
+import { clickAction, readQa, waitForQa } from './qa.js';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const zombiesWorld = 'minecraft:arcevents_zombies_store';
@@ -61,15 +61,7 @@ function click(player, screen, id, label) {
   assert.ok(selected, `Native dialog has no ${id} button`);
   assert.match(JSON.stringify(selected.label), new RegExp(label));
   assert.equal(screen.inputs?.length ?? 0, 0, 'This native click helper supports buttons without inputs');
-  // Paper 1.21.11: ByteBufCodecs.optionalTagCodec().apply(lengthPrefixed(65536)).
-  // Buttons without inputs need no response; minecraft-data 3.116.0's
-  // option+anonymousNbt plus TAG_End yields the correct length=1, absent-tag bytes.
-  const params = { id: selected.action.id, nbt: { type: 'end' } };
-  const wire = player.bot._client.serializer.createPacketBuffer({ name: 'custom_click_action', params });
-  assert.equal(wire[0], 0x41, 'Native click did not use the 1.21.11 play packet id');
-  assert.equal(wire.subarray(-2).toString('hex'), '0100', 'Native absent payload must be length-prefixed TAG_End');
-  console.log(`[Native dialog] ${player.username} action=${id} payload=${wire.subarray(-2).toString('hex')}`);
-  player.bot._client.write('custom_click_action', params);
+  clickAction(player, selected);
 }
 
 async function solo(player, admin, observed) {

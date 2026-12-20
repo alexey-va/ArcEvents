@@ -7,6 +7,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.inventory.Book
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
@@ -133,22 +134,25 @@ class ApocalypseGuideTest : StringSpec({
             every { player.protocolVersion } returns MIN_DIALOG_PROTOCOL - 1
             guide.show(player, snapshot)
             plain.serialize(book.title()) shouldBe "Полевой дневник"
-            book.pages().first().children().last().clickEvent()?.value() shouldBe "/arcevents leave"
-            book.pages()[1].children().last().clickEvent()?.value() shouldBe "/arcevents apocalypse objectives"
-            book.pages()[2].children().last().clickEvent()?.value() shouldBe "/arcevents apocalypse track supplies"
-            book.pages().last().children().last().clickEvent()?.value() shouldBe "/arcevents leave"
+            book.pages().first().children().last().clickEvent() shouldBe ClickEvent.runCommand("/arcevents leave")
+            book.pages()[1].children().last().clickEvent() shouldBe ClickEvent.runCommand("/arcevents apocalypse objectives")
+            book.pages()[2].children().last().clickEvent() shouldBe ClickEvent.runCommand("/arcevents apocalypse track supplies")
+            book.pages().last().children().last().clickEvent() shouldBe ClickEvent.runCommand("/arcevents leave")
             campaignOwner = true
             guide.show(player, snapshot)
-            book.pages()[1].children().last().clickEvent()?.value() shouldBe "/arcevents apocalypse campaign"
+            book.pages()[1].children().last().clickEvent() shouldBe ClickEvent.runCommand("/arcevents apocalypse campaign")
             guide.showObjectives(player, emptyList(), listOf(Component.text("Pier generator")))
             plain.serialize(book.pages().single()) shouldBe "Pier generator"
             campaignOwner = false
             guide.show(player, snapshot)
-            fun bookAdminLinks() = book.pages().first().children().filter { it.clickEvent()?.value() == "/events admin apocalypse" }
+            val adminCommand = ClickEvent.runCommand("/events admin apocalypse")
+            fun bookAdminLinks() = book.pages().first().children().filter { it.clickEvent()?.payload() == adminCommand.payload() }
             bookAdminLinks().isEmpty() shouldBe true
             admin = true
             guide.show(player, snapshot)
-            plain.serialize(bookAdminLinks().single()) shouldBe "Админ-панель"
+            val adminLink = bookAdminLinks().single()
+            adminLink.clickEvent() shouldBe adminCommand
+            plain.serialize(adminLink) shouldBe "Админ-панель"
 
             every { player.protocolVersion } returns MIN_DIALOG_PROTOCOL
             guide.show(player, snapshot)

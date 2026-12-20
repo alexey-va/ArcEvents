@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { expect, test } from '@drownek/plugwright';
-import { observeSounds, until, waitForQa } from './qa.js';
+import { observeSounds, readQa, until, waitForQa } from './qa.js';
 
 function snapshot(player) {
   const item = (entry) => entry ? {
@@ -9,7 +10,7 @@ function snapshot(player) {
     count: entry.count,
     displayName: entry.displayName,
     nbt: entry.nbt,
-    components: entry.components,
+    components: [...(entry.components ?? [])].sort((a, b) => a.type.localeCompare(b.type)),
   } : null;
   const slots = player.bot.inventory.slots.map(item);
   return {
@@ -19,14 +20,6 @@ function snapshot(player) {
     experience: { ...player.bot.experience },
     position: { x: player.bot.entity.position.x, y: player.bot.entity.position.y, z: player.bot.entity.position.z },
   };
-}
-
-function assertRestored(player, before) {
-  const after = snapshot(player);
-  assert.deepEqual(after.inventory, before.inventory, `${player.username} inventory was not restored exactly`);
-  assert.deepEqual(after.experience, before.experience, `${player.username} experience was not restored exactly`);
-  assert.ok(Math.hypot(after.position.x - before.position.x, after.position.y - before.position.y, after.position.z - before.position.z) < 1.5,
-    `${player.username} location was not restored`);
 }
 
 function assertSeeded(player, index) {
@@ -39,14 +32,12 @@ function assertSeeded(player, index) {
 }
 
 async function waitForRestored(player, before) {
-  // Paper can send the restoration message before its player tick sends the XP packet.
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // Inventory, XP and the teleport can arrive in separate ticks, especially on reconnect.
+  await until(() => {
     const after = snapshot(player);
-    if (JSON.stringify(after.inventory) === JSON.stringify(before.inventory) &&
-        JSON.stringify(after.experience) === JSON.stringify(before.experience)) return;
-    await pause(100);
-  }
-  assertRestored(player, before);
+    return Math.hypot(after.position.x - before.position.x, after.position.y - before.position.y, after.position.z - before.position.z) < 1.5 &&
+      isDeepStrictEqual(after.experience, before.experience) && isDeepStrictEqual(after.inventory, before.inventory);
+  }, `${player.username} did not return to the original position, XP and exact inventory`);
 }
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -215,7 +206,7 @@ test('Gun Game confirms only a hit and plays positional shots beyond 30 blocks',
   };
   const rivalMark = (entity) => { if (isMarker(entity)) rivalMarkers.add(entity.id); };
   const isShot = ({ name }) => name.startsWith('arc:weapon_') && name.endsWith('_fire');
-  // Mineflayer's 1.21.11 lookup drifts for some vanilla sound IDs; the fixture has a unique gain/pitch pair for this cue.
+  // The fixture uses a unique gain/pitch pair for this cue when the client cannot resolve the vanilla sound ID.
   const isHitCue = ({ name, volume, pitch }) => name.endsWith('block.note_block.snare') ||
     (Math.abs(volume - .64) < .001 && [1.65, 1.95].some((value) => Math.abs(pitch - value) < .001));
   player.bot.on('entityUpdate', mark);
@@ -295,7 +286,6 @@ test('Gun Game advances through every firearm and finishes on the real knife hit
     await expect(players[1]).toHaveReceivedMessage(/Respawning in 1s/, { since: marker, timeout: 10000 });
     await expect(players[0]).toHaveReceivedMessage(new RegExp(`Winners:.*${players[0].username}`, 'i'), { timeout: 15000 });
     await Promise.all(players.map((entry, index) => waitForRestored(entry, before[index])));
-    players.forEach((entry, index) => assertRestored(entry, before[index]));
   } finally {
     await cleanup(players);
     admin.bot.quit();
@@ -312,25 +302,28 @@ test('TTT continues after a traitor blade win and restores the original state on
   ];
   const admin = await createConnected(createPlayer, 'EventQA');
   await admin.makeOp();
-  let traitor;
   const before = [];
   try {
     await player.makeOp();
     for (const [index, entry] of players.entries()) await seedPlayerState(player, entry, index);
     players.forEach((entry, index) => { assertSeeded(entry, index); before[index] = snapshot(entry); });
     const first = await startTtt(players, admin);
+    const roles = new Map();
     for (const entry of players) {
-      const marker = admin.getMessageBufferIndex();
-      admin.chat(`/arcevents qa player ${entry.username}`);
-      try {
-        await expect(admin).toHaveReceivedMessage(new RegExp(`player=${entry.username}.*phase=active.*role=traitor`, 'i'), { since: marker, timeout: 5000 });
-        traitor = entry;
-      } catch {
-        // QA role output is intentionally used only by this permission-gated harness.
-      }
+      const state = await readQa(admin, `player ${entry.username}`);
+      assert.equal(state.player, entry.username);
+      assert.equal(state.match, first.match);
+      assert.equal(state.phase, 'active');
+      roles.set(entry, state.role);
     }
-    assert.ok(traitor, 'QA role snapshot did not identify a traitor');
+    assert.deepEqual([...roles.values()].sort(), ['detective', 'innocent', 'innocent', 'traitor']);
+    const traitor = players.find(entry => roles.get(entry) === 'traitor');
     const victims = players.filter((entry) => entry !== traitor);
+    // The starter has operator permissions. A regular opponent must not be able to read the same role.
+    const opponent = victims.find(entry => entry !== player);
+    const since = opponent.getMessageBufferIndex();
+    opponent.chat(`/arcevents qa player ${traitor.username}`);
+    await expect(opponent).toHaveReceivedMessage('You do not have access to this action.', { since });
     for (const [index, victim] of victims.entries()) {
       if (index === 2) await qaPlayer(admin, traitor, new RegExp(`player=${traitor.username}.*role=traitor.*kills=2`));
       const bladeSlot = await grantTraitorBlade(admin, traitor);
@@ -338,11 +331,12 @@ test('TTT continues after a traitor blade win and restores the original state on
     }
     await expect(traitor).toHaveReceivedMessage(/The report is ready/i, { timeout: 10000 });
     await waitForQa(admin, 'status', { game: 'ttt', phase: 'intermission', alive: 4, combat: 0 });
+    assert.ok(!opponent.messageBuffer.slice(since).some(line => line.includes('ARCEVENTS_QA')),
+      'A role query leaked a privileged QA response to an opponent during the round');
     const next = await waitForQa(admin, 'status', { game: 'ttt', phase: 'active', alive: 4, traitors: 1 });
     assert.notEqual(next.match, first.match);
     for (const entry of players) entry.chat('/arcevents leave');
     await Promise.all(players.map((entry, index) => waitForRestored(entry, before[index])));
-    players.forEach((entry, index) => assertRestored(entry, before[index]));
   } finally {
     await cleanup(players);
     admin.bot.quit();
@@ -375,11 +369,8 @@ test('Gun Game disconnect removes one participant while the two-player match sta
       waitForRestored(players[0], before[0]),
       waitForRestored(players[2], before[2]),
     ]);
-    assertRestored(players[0], before[0]);
-    assertRestored(players[2], before[2]);
     rejoined = await createPlayer({ username: leaver.username });
     await waitForRestored(rejoined, before[1]);
-    assertRestored(rejoined, before[1]);
   } finally {
     await cleanup(rejoined ? [...players, rejoined] : players);
     admin.bot.quit();

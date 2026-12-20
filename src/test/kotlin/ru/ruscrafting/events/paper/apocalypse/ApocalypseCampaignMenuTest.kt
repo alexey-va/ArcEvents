@@ -6,6 +6,7 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.entity.Player
@@ -127,8 +128,8 @@ class ApocalypseCampaignMenuTest : StringSpec({
             native = false
             owner = true
             menu.openEntryFallback(player)
-            fun links(component: Component): List<ClickEvent> =
-                listOfNotNull(component.clickEvent()) + component.children().flatMap(::links)
+            fun links(component: Component) =
+                component.iterable(ComponentIteratorType.DEPTH_FIRST).mapNotNull { it.clickEvent() }
             links(messages.last()) shouldBe listOf(ClickEvent.runCommand("/arcevents apocalypse common"),
                 ClickEvent.runCommand("/arcevents apocalypse my"), ClickEvent.runCommand("/arcevents apocalypse friends"))
             lookup = CompletableFuture.completedFuture(listOf(CampaignFriend("Bear", true, saved)))

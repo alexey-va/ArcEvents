@@ -19,7 +19,7 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
-internal interface DimensionServer : Server {
+internal interface DimensionServer {
     fun getLevelDirectory(): Path
 }
 
@@ -40,9 +40,13 @@ class ArenaStageUnloadTest : FunSpec({
                 MockBukkitTestRuntime.open().use { paper ->
                     val plugin = paper.createSimplePlugin("ArenaStageUnloadTest")
                     val root = Files.createDirectories(plugin.dataFolder.toPath()).toAbsolutePath().normalize()
-                    val level = root.resolve("custom")
-                    val modern = result == "dimension"
-                    val container = if (modern) Files.createDirectories(level.resolve("dimensions/minecraft")) else root
+                    val released = result == "released" || result == "dimension"
+                    val level = when {
+                        result == "dimension" -> root.resolve("custom")
+                        Server::class.java.methods.any { it.name == "getLevelDirectory" } -> root.resolve("world")
+                        else -> null
+                    }
+                    val container = level?.let { Files.createDirectories(it.resolve("dimensions/minecraft")) } ?: root
                     val stage = container.resolve("${ArenaStagingFiles.PREFIX}fixture")
                     val worldId = UUID.randomUUID()
                     val players = mutableListOf<Player>()
@@ -53,8 +57,8 @@ class ArenaStageUnloadTest : FunSpec({
                     }
                     every { world.players } answers { players }
                     var registered: World? = world
-                    val nativeServer = if (modern) mockk<DimensionServer>(relaxed = true) {
-                        every { getLevelDirectory() } returns level
+                    val nativeServer = if (level != null) mockk<Server>(relaxed = true, moreInterfaces = arrayOf(DimensionServer::class)) {
+                        every { (this@mockk as DimensionServer).getLevelDirectory() } returns level
                     } else mockk<Server>(relaxed = true)
                     every { nativeServer.worldContainer } returns root.toFile()
                     every { nativeServer.worlds } returns emptyList()
@@ -77,7 +81,7 @@ class ArenaStageUnloadTest : FunSpec({
                     var tick = 0
                     every { server.unloadWorld(world, true) } answers {
                         attempts += tick
-                        ((result == "released" || modern) && attempts.size == 2).also { if (it) registered = null }
+                        (released && attempts.size == 2).also { if (it) registered = null }
                     }
                     every { server.unloadWorld(world, false) } returns true
                     try {
@@ -94,7 +98,7 @@ class ArenaStageUnloadTest : FunSpec({
                             }
                         }
                         unload.isDone shouldBe true
-                        unload.isCompletedExceptionally shouldBe (result != "released" && !modern)
+                        unload.isCompletedExceptionally shouldBe !released
                         attempts.size shouldBe when (result) {
                             "released", "dimension" -> 2
                             "permanent veto" -> 40

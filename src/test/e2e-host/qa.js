@@ -82,11 +82,15 @@ export const nextScreen = (observed, since, id) => until(
 export function click(player, screen, id) {
   assert.equal(screen.after_action, 'none');
   assert.equal(screen.inputs?.length ?? 0, 0);
-  const params = { id: button(screen, id).action.id, nbt: { type: 'end' } };
+  clickAction(player, button(screen, id));
+}
+
+export function clickAction(player, selected) {
+  assert.ok(selected?.action?.id, 'Native dialog did not provide the requested action token');
+  const params = { id: selected.action.id, nbt: { type: 'end' } };
   const client = player.bot._client;
-  // Paper 1.21.11 expects a length-prefixed optional TAG_End for buttons without inputs.
+  // minecraft-data's option + TAG_End encodes the one-byte absent payload required by Paper.
   const wire = client.serializer.createPacketBuffer({ name: 'custom_click_action', params });
-  assert.equal(wire[0], 0x41);
   assert.equal(wire.subarray(-2).toString('hex'), '0100');
   client.write('custom_click_action', params);
 }

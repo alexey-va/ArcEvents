@@ -20,7 +20,7 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 val boots = ItemStack.of(Material.DIAMOND_BOOTS)
                 val bread = ItemStack.of(Material.BREAD, 9)
                 inventory.setItem(12, emeralds.clone())
-                inventory.boots = boots.clone()
+                inventory.setBoots(boots.clone())
                 inventory.setItemInOffHand(bread.clone())
                 inventory.heldItemSlot = 5
                 val original = inventory.contents.map { it?.clone() }

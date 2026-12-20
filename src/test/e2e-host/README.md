@@ -5,7 +5,12 @@ arena for the standard combat scenarios. The fixture shortens match timers and
 makes the firearm catalog one-shot for a bounded real combat run. Ordinary entry
 uses native player actions. A separate administrator account sets up fixtures
 and reads permission-gated QA fields. The relay suite under `src/test/e2e`
-runs separately.
+runs separately. The TTT case checks the full four-player role allocation
+through the administrator and rejects a regular opponent's request for the
+traitor's role. Both suites use Paper 26.3 build 277. The locked Mineflayer
+client uses Minecraft 26.3 protocol 777. Client rendering remains outside
+these tests. The shared CI runner rejects filtered suites. The
+`TEST_FILES` and `TEST_NAMES` selections below are for local diagnosis only.
 
 For the authored combat maps, replace `arena` in the staged isolated HOST
 configuration with `arenas.deadwood` and `arenas.riot-in-prison` from the
@@ -26,7 +31,7 @@ checks the original inventory slots and location. The Disasters case starts from
 the public two-player queue, plays a meteor round, and checks both players after
 the result. Run these cases together with `TEST_FILES=fishing-disasters.spec.js`.
 
-The three Zombies cases verify native dialog callbacks for one-click solo and
+The Zombies cases verify native dialog callbacks for one-click solo and
 an open squad queue, isolation of an unrelated queued player, real firearm kills,
 exact inventory restoration, and cooperative play after a teammate leaves.
 The physical case observes hostile breach, native fence removal, continuous
@@ -38,24 +43,27 @@ before starting another match; the restoration message alone precedes that
 network boundary.
 
 For a local run, all Redis clients must reach the same disposable instance.
-The host fixture uses port 16379, while ARC and RedisEconomy use 6379:
+The host fixture uses port 16379. ARC and RedisEconomy use 6379. From the
+plugin root, use Java 25 and a sibling arc-core checkout at the workflow's
+pinned revision.
 
-```sh
+```bash
+bash ../arc-core/.github/actions/paper-e2e/prepare.sh
 docker run --rm -d --name arcevents-e2e-redis \
   -p127.0.0.1:16379:6379 -p127.0.0.1:6379:6379 \
   redis:7.4-alpine redis-server --requirepass e2e-secret
-ARC_EVENTS_E2E_HOST=1 TEST_FILES=zombies.spec.js TEST_NAMES=Zombies TEST_TIMEOUT=180000 \
-  ./gradlew plugwrightTest -Pe2eArcJar=/absolute/verified/ARC.jar \
-  -Pe2eArcCoreJar=/absolute/verified/ArcCore-0.1.28.jar
+TEST_TIMEOUT=60000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright plugwrightTest
+ARC_EVENTS_E2E_HOST=1 TEST_TIMEOUT=120000 \
+  bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright-host plugwrightTest
 docker stop arcevents-e2e-redis
 ```
 
 These loopback-only credentials belong to the zero-balance test fixture.
-The build verifies the exact ArcCore 0.1.28 checksum; retain a compatible verified
-ARC provider. CI maps its service at 6379 and rewrites the host fixture port to
-6379 before the host run, so it does not need the extra local port mapping.
+The shared action verifies ARC and ArcCore before launch. CI maps its service at
+6379 and rewrites the host fixture port to 6379 before the host run, so it does
+not need the extra local port mapping.
 
-Paper 1.21.11 length-prefixes the optional custom-click NBT. The installed
+Paper length-prefixes the optional custom-click NBT. The installed
 protocol schema models this slot differently; the no-input button helper uses
 the normal writer's TAG_End representation and asserts the exact native bytes.
 It does not patch the protocol library or write raw packets. Lifecycle waits use

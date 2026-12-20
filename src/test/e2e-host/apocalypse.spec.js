@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import nbt from 'prismarine-nbt';
 import { expect, test } from '@drownek/plugwright';
 import { Vec3 } from 'vec3';
-import { waitForQa } from './qa.js';
+import { clickAction, waitForQa } from './qa.js';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Component patches are keyed by type; native save/login may reorder their wire entries.
 const itemState = i => i && {name:i.name,count:i.count,nbt:i.nbt,components:[...(i.components??[])].sort((a,b)=>a.type.localeCompare(b.type))};
@@ -44,12 +44,17 @@ async function reconnectFromFallbackWorld(player, admin) {
   player.bot.quit(); await players(admin,0);
   const since=admin.getMessageBufferIndex(); admin.chat('/save-all flush');
   await expect(admin).toHaveReceivedMessage(/Saved the game/,{since,timeout:15000});
-  const file=new URL(`../../../build/plugwright-host/world/playerdata/${uuid}.dat`,import.meta.url);
+  const world = new URL('../../../build/plugwright-host/world/', import.meta.url);
+  const file = new URL(`players/data/${uuid}.dat`, world);
   const {parsed}=await nbt.parse(await readFile(file));
   assert.ok(parsed.value.BukkitValues?.value['arcevents:apocalypse_session'],'Native session marker was not saved with expedition');
-  const uid=await readFile(new URL('../../../build/plugwright-host/world/uid.dat',import.meta.url));
-  parsed.value.WorldUUIDMost.value=[uid.readInt32BE(0),uid.readInt32BE(4)];
-  parsed.value.WorldUUIDLeast.value=[uid.readInt32BE(8),uid.readInt32BE(12)];
+  const { parsed: metadata } = await nbt.parse(await readFile(
+    new URL('dimensions/minecraft/overworld/data/paper/metadata.dat', world)));
+  const uid = metadata.value.data.value.uuid;
+  assert.equal(uid.type, 'intArray');
+  assert.equal(uid.value.length, 4);
+  parsed.value.WorldUUIDMost.value = uid.value.slice(0, 2);
+  parsed.value.WorldUUIDLeast.value = uid.value.slice(2);
   parsed.value.Dimension.value='minecraft:overworld';
   parsed.value.Pos.value.value=[.5,-60,.5];
   await writeFile(file,gzipSync(nbt.writeUncompressed(parsed)));
@@ -182,10 +187,7 @@ function nativePdc(value,key) {
 }
 function apocClick(player,screen,id) {
   const button=apocButton(screen,id);assert.ok(button,`Missing native ${id} button`);
-  const params={id:button.action.id,nbt:{type:'end'}};
-  const wire=player.bot._client.serializer.createPacketBuffer({name:'custom_click_action',params});
-  assert.equal(wire.subarray(-2).toString('hex'),'0100');
-  player.bot._client.write('custom_click_action',params);
+  clickAction(player, button);
 }
 
 test('Apocalypse admin dialog previews a world reset without scheduling it', async ({player}) => {
@@ -208,7 +210,7 @@ test('Apocalypse admin dialog previews a world reset without scheduling it', asy
     const target = 'arcevents_admin_dialog_smoke';
     const id = apocButton(form, 'preview').action.id;
     const client = player.bot._client;
-    // The fixture serializer encodes optional NBT with a boolean. Paper 1.21.11 uses a byte count.
+    // The fixture serializer encodes optional NBT with a boolean. Paper uses a byte count.
     // Keep its packet ID and resource key, then append the real native form response.
     const withoutInput = client.serializer.createPacketBuffer({name: 'custom_click_action', params: {id}});
     assert.equal(withoutInput.at(-1), 0);
