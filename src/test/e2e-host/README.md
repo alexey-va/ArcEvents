@@ -19,7 +19,9 @@ ArcCore imports the two bundled schematics with command blocks disabled.
 The small test layout in `authored-arenas.json` uses open lanes on those maps
 and 16 independent loot points in the prison. The Parkour server configuration
 is tested separately in ops. Public matches start in import order, Deadwood
-first. The runner requires both the queue and practice specs to execute.
+first. Both players join Gun Game from its own dialog and the queue creator
+presses Start there. The generic `/arcevents join` command requires TTT,
+so that path runs on Riot in Prison. Both specs have to execute.
 
 With the shared client installed, use the standard host environment.
 Set `ARC_EVENTS_E2E_HOST=1`, `TEST_TIMEOUT=180000` and

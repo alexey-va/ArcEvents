@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { expect, test } from '@drownek/plugwright';
 import { Vec3 } from 'vec3';
 import { arenas } from './authored-arenas.js';
-import { observe, ready, restoreObserved, seed, until, waitForQa, walkTo } from './qa.js';
+import { openCard } from './practice.js';
+import { click, observe, ready, restoreObserved, seed, until, waitForQa, walkTo } from './qa.js';
 
-const idle = { host: 'ready', phase: 'idle', participants: 0, queue: 0 };
+async function gunGameAction(player, observed, action) {
+  const button = `action_arcade_${action}_name`;
+  click(player, await openCard(player, observed, 'action_arcade_gungame_name', button), button);
+}
+
 // The host imports the maps sequentially. Give each import its own wait.
 const maps = [
   { mode: 'gungame', id: 'deadwood', world: 'arcevents_gungame_deadwood', participants: 2 },
@@ -25,6 +30,9 @@ for (const { mode, id, world, participants } of maps) {
     assert.equal(arena?.world, world, `Missing or unexpected ${id} arena`);
     const spawns = arena.spawns.map(point);
     await ready(id, 150000);
+    // The generic /join command and QA host field default to TTT, which may still be importing.
+    const idle = { arena: 'ready', redis: 'up', phase: 'idle', participants: 0, queue: 0 };
+    if (mode === 'ttt') idle.host = 'ready';
     const admin = await createPlayer();
     await admin.makeOp();
     const roster = [player];
@@ -37,11 +45,13 @@ for (const { mode, id, world, participants } of maps) {
       for (const [index, entry] of roster.entries()) {
         before.push(await seed(admin, entry, observed[index], index + 1));
         const since = entry.getMessageBufferIndex();
-        entry.chat('/arcevents join');
+        if (mode === 'gungame') await gunGameAction(entry, observed[index], 'join');
+        else entry.chat('/arcevents join');
         await expect(entry).toHaveReceivedMessage(/You joined the queue/, { since });
       }
       await waitForQa(admin, 'status', { ...idle, queue: participants });
-      player.chat(`/arcevents start ${mode}`);
+      if (mode === 'gungame') await gunGameAction(player, observed[0], 'start');
+      else player.chat('/arcevents start ttt');
       const state = await waitForQa(admin, 'status', { game: mode, phase: 'active', arena_id: id, participants, practice: false }, 30000);
       for (const [index, entry] of roster.entries()) {
         const { bot } = entry;
