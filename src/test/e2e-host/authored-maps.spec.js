@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { expect, test } from '@drownek/plugwright';
 import { Vec3 } from 'vec3';
-import { combatPractice } from './practice.js';
+import { arenas } from './authored-arenas.js';
 import { observe, ready, restoreObserved, seed, until, waitForQa, walkTo } from './qa.js';
 
 const idle = { host: 'ready', phase: 'idle', participants: 0, queue: 0 };
-const arenas = JSON.parse(process.env.ARC_EVENTS_E2E_AUTHORED_ARENAS ??
-  readFileSync(new URL('./authored-arenas.json', import.meta.url), 'utf8'));
+// The host imports the maps sequentially. Give each import its own wait.
 const maps = [
-  { mode: 'ttt', id: 'riot-in-prison', world: 'arcevents_ttt_riot_in_prison', participants: 4 },
   { mode: 'gungame', id: 'deadwood', world: 'arcevents_gungame_deadwood', participants: 2 },
+  { mode: 'ttt', id: 'riot-in-prison', world: 'arcevents_ttt_riot_in_prison', participants: 4 },
 ];
 
 const point = (value) => new Vec3(...value.split(',').slice(0, 3).map(Number));
@@ -78,5 +76,3 @@ for (const { mode, id, world, participants } of maps) {
     }
   });
 }
-
-combatPractice(arenas);

@@ -121,15 +121,11 @@ jobs:
         shell: bash
         run: |
           bash "$PAPER_E2E_RUN" build/plugwright --shared-client plugwrightTest
-      - name: Install WorldEdit for Deadwood and Riot in Prison
+      - name: Select the Deadwood and Riot in Prison layouts
         if: matrix.profile == 'arenas'
         run: |
           arenas=$(node -p "JSON.stringify(require('./src/test/e2e-host/authored-arenas.json'))")
           echo "ARC_EVENTS_E2E_AUTHORED_ARENAS=$arenas" >> "$GITHUB_ENV"
-          cd build/paper-e2e
-          curl --fail --silent --show-error --location --retry 4 --max-time 120 \
-            https://cdn.modrinth.com/data/1u6JkXh5/versions/YFnqiUlL/worldedit-bukkit-7.4.6.jar -o WorldEdit.jar
-          echo '1fe3975132857093f971fed9efc601299bfa76fa7885f52a542fee41e7a0165ca9cb3cbcf5ae244474887d774d650b0db6f8f79aa80f98b245dea44f1c1b4152  WorldEdit.jar' | sha512sum --check --strict
       - name: Test the selected ArcEvents host profile on real Paper
         env:
           ARC_EVENTS_E2E_HOST: "1"

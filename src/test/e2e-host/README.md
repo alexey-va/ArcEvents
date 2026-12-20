@@ -15,14 +15,13 @@ unexpected name filters. Each CI profile has its own server and Redis service.
 
 ## Imported combat maps
 
-The arenas job installs WorldEdit 7.4.6 from Modrinth, checks its SHA-512,
-and disables command blocks. The two schematics ship in ArcEvents. The
-small test layout in `authored-arenas.json` uses open lanes on those maps
+ArcCore imports the two bundled schematics with command blocks disabled.
+The small test layout in `authored-arenas.json` uses open lanes on those maps
 and 16 independent loot points in the prison. The Parkour server configuration
-is tested separately in ops.
+is tested separately in ops. Public matches start in import order, Deadwood
+first. The runner requires both the queue and practice specs to execute.
 
-With the shared client installed, use the same host environment as the standard
-job and stage the verified WorldEdit JAR in `build/paper-e2e/WorldEdit.jar`.
+With the shared client installed, use the standard host environment.
 Set `ARC_EVENTS_E2E_HOST=1`, `TEST_TIMEOUT=180000` and
 `ARC_EVENTS_E2E_AUTHORED_ARENAS` to the compact JSON object in that file.
 Run the shared runner with `build/plugwright-host --shared-client=e2e-host --profile plugwrightTest`.

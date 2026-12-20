@@ -207,7 +207,6 @@ plugwright {
             } else {
                 // A multi-arena configuration takes precedence over the Citadel fallback.
                 file("plugins/ArcEvents/config.yml", host.readText() + "\narenas: $authoredArenas\n")
-                file("plugins/WorldEdit.jar", rootProject.file("build/paper-e2e/WorldEdit.jar"))
             }
         }
     }
@@ -217,10 +216,14 @@ tasks.named<me.drownek.plugwright.PlugwrightTestTask>("plugwrightTest") {
     serverJarPath.set(rootProject.file("build/paper-e2e/paper.jar").absolutePath)
     if (hostE2e) {
         // Each profile must run every selected spec with at least one test.
-        val imported = authoredArenas != null
-        val profiles = fileTree("src/test/e2e-host") { include("*.spec.js") }.files
-            .map { it.name.removeSuffix(".spec.js") }
-            .filter { (it == "authored-maps") == imported }.sorted()
+        val arenaSpecs = listOf("authored-maps", "authored-practice")
+        val profiles = if (authoredArenas != null) {
+            arenaSpecs
+        } else {
+            fileTree("src/test/e2e-host") { include("*.spec.js") }.files
+                .map { it.name.removeSuffix(".spec.js") }
+                .filterNot { it in arenaSpecs }.sorted()
+        }
         require(profiles.isNotEmpty()) { "No ArcEvents HOST test files for this profile" }
         testFiles.set(profiles.joinToString(","))
     }
