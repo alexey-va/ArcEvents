@@ -165,7 +165,7 @@ plugwright {
     minecraftVersion.set("26.3")
     val hostE2e = providers.environmentVariable("ARC_EVENTS_E2E_HOST").orNull == "1"
     runDir.set(layout.buildDirectory.dir(if (hostE2e) "plugwright-host" else "plugwright"))
-    testsDir.set(layout.projectDirectory.dir(if (hostE2e) "src/test/e2e-host" else "src/test/e2e"))
+    testsDir.set(layout.buildDirectory.dir(if (hostE2e) "paper-client/e2e-host" else "paper-client/e2e"))
     downloadNode.set(true)
     nodeVersion.set("22.14.0")
     acceptEula.set(true)

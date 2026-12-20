@@ -29,7 +29,7 @@ The Fishing case starts a solo expedition from the public menu. It walks to the
 quay, casts into the generated water, reels in a native bite, then evacuates and
 checks the original inventory slots and location. The Disasters case starts from
 the public two-player queue, plays a meteor round, and checks both players after
-the result. Run these cases together with `TEST_FILES=fishing-disasters.spec.js`.
+the result. The complete host profile runs these cases together.
 
 The Zombies cases verify native dialog callbacks for one-click solo and
 an open squad queue, isolation of an unrelated queued player, real firearm kills,
@@ -48,13 +48,14 @@ plugin root, use Java 25 and a sibling arc-core checkout at the workflow's
 pinned revision.
 
 ```bash
-bash ../arc-core/.github/actions/paper-e2e/prepare.sh
+PAPER_E2E_REDIS_ECONOMY=true bash ../arc-core/.github/actions/paper-e2e/prepare.sh
+export ORG_GRADLE_PROJECT_e2eRedisEconomyJar="$PWD/build/paper-e2e/rediseconomy-4.5.12.jar"
 docker run --rm -d --name arcevents-e2e-redis \
   -p127.0.0.1:16379:6379 -p127.0.0.1:6379:6379 \
   redis:7.4-alpine redis-server --requirepass e2e-secret
-TEST_TIMEOUT=60000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright plugwrightTest
+TEST_TIMEOUT=60000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright --shared-client plugwrightTest
 ARC_EVENTS_E2E_HOST=1 TEST_TIMEOUT=120000 \
-  bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright-host plugwrightTest
+  bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright-host --shared-client=e2e-host plugwrightTest
 docker stop arcevents-e2e-redis
 ```
 
