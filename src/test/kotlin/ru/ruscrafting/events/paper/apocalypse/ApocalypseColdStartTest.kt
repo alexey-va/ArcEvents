@@ -10,6 +10,7 @@ import io.mockk.mockkObject
 import net.kyori.adventure.text.Component
 import org.bukkit.GameMode
 import org.bukkit.Material
+import org.bukkit.Server
 import org.bukkit.World
 import org.bukkit.command.PluginCommandUtils
 import org.bukkit.event.EventPriority
@@ -46,6 +47,7 @@ import ru.ruscrafting.events.paper.EventWork
 import ru.ruscrafting.events.paper.EventStateProtection
 import ru.ruscrafting.events.network.QueueState
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -59,8 +61,6 @@ class ApocalypseColdStartTest : FunSpec({
             val admin = paper.addPlayer("ResetAdmin")
             admin.addAttachment(plugin, "arcevents.admin", true)
             val root = Files.createTempDirectory(plugin.dataFolder.toPath(), "worlds")
-            val oldFolder = Files.createDirectory(root.resolve(old.name))
-            val marker = Files.writeString(oldFolder.resolve(".arcevents-template"), "${ApocalypseOriginalGenerator.TEMPLATE}:42")
             val file = plugin.dataFolder.resolve("apocalypse.yml")
             file.writeText("# Operator settings\nworld: ${old.name}\nseed: 42\nmaximum-players: 12\ncustom: keep\n")
             PaperArcRuntime.installScheduling(plugin)
@@ -78,8 +78,9 @@ class ApocalypseColdStartTest : FunSpec({
                     runtime.start()
                     runtime.useTestWorld(old)
                     paper.awaitHostJoins(runtime)
-                    mockkObject(paper.server) {
-                        every { paper.server.worldContainer } returns root.toFile()
+                    paper.withWorldContainer(root) { worlds ->
+                        val oldFolder = Files.createDirectory(worlds.resolve(old.name))
+                        val marker = Files.writeString(oldFolder.resolve(".arcevents-template"), "${ApocalypseOriginalGenerator.TEMPLATE}:42")
                         val results = mutableListOf<String>()
                         admin.teleport(old.spawnLocation) shouldBe true
                         runtime.queueWorldReset(target, { true }, results::add)
@@ -87,6 +88,13 @@ class ApocalypseColdStartTest : FunSpec({
                         results.single() shouldContain "blockers=world_occupied"
                         results.clear()
                         admin.teleport(home.spawnLocation) shouldBe true
+                        val occupiedTarget = Files.createDirectory(worlds.resolve(target))
+                        runtime.queueWorldReset(target, { true }, results::add)
+                        paper.advanceUntil("existing target directory") { results.isNotEmpty() }
+                        results.single() shouldContain "blockers=target_directory"
+                        ApocalypseSettings.load(file).world shouldBe old.name
+                        Files.delete(occupiedTarget)
+                        results.clear()
                         var checkedPermission = false
                         runtime.queueWorldReset(target, { checkedPermission = true; false }, results::add)
                         paper.advanceUntil("permission recheck after inspecting the reset") { checkedPermission }
@@ -106,6 +114,7 @@ class ApocalypseColdStartTest : FunSpec({
                         }
                         file.readText() shouldContain "custom: keep"
                         file.readText() shouldContain "# Operator settings"
+                        Files.exists(worlds.resolve(target)) shouldBe false
                         Files.exists(root.resolve(target)) shouldBe false
                         Files.exists(marker) shouldBe true
                         paper.server.getWorld(old.name) shouldBe old
@@ -740,11 +749,10 @@ class ApocalypseColdStartTest : FunSpec({
                     parked.origin shouldBe origin
                     PaperPlayerStateCodec().decode(requireNotNull(parked.expedition)).storage[0]?.type shouldBe Material.IRON_AXE
                     runtime.isBusy(survivor.uniqueId) shouldBe false
-                    // MockBukkit leaves Server.getWorldContainer unimplemented.
-                    mockkObject(paper.server) {
-                        every { paper.server.worldContainer } returns root.toFile()
+                    paper.withWorldContainer(root) { worlds ->
                         source.complete(ApocalypseWorldLayout(68200133L))
                         paper.performTicks(2)
+                        Files.exists(worlds.resolve("arcevents_apocalypse_v2")) shouldBe false
                     }
                     runtime.ready shouldBe false
                     runtime.isBusy(orphan.uniqueId) shouldBe true
@@ -851,6 +859,20 @@ class ApocalypseColdStartTest : FunSpec({
 })
 
 // MockBukkit supplies the loaded world; generator preparation is independent of the registered event and journal paths.
+private fun MockBukkitTestRuntime.withWorldContainer(container: Path, test: (Path) -> Unit) {
+    // MockBukkit leaves both server paths unimplemented. Use real directories for the active Paper layout.
+    mockkObject(server) {
+        every { server.worldContainer } returns container.toFile()
+        val levelDirectory = Server::class.java.methods.singleOrNull { it.name == "getLevelDirectory" }
+        val worlds = if (levelDirectory == null) container else {
+            val level = container.resolve("world")
+            every { levelDirectory.invoke(server) } returns level
+            Files.createDirectories(level.resolve("dimensions/minecraft"))
+        }
+        test(worlds)
+    }
+}
+
 private fun MockBukkitTestRuntime.expeditionWorld(worldName: String = "arcevents_apocalypse_v2") = object : org.mockbukkit.mockbukkit.world.WorldMock() {
     init { name = worldName }
     override fun getChunkAtAsync(x: Int, z: Int, generate: Boolean, urgent: Boolean): CompletableFuture<org.bukkit.Chunk> =

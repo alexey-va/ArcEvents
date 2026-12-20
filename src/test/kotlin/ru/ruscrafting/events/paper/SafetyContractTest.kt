@@ -10,7 +10,9 @@ import net.kyori.adventure.audience.Audience
 import ru.arc.core.PaperArcRuntime
 import ru.arc.core.Tasks
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.arc.paper.teleport.ScopedTeleportAuthorizer
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -19,6 +21,7 @@ import org.bukkit.World
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Villager
 import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -46,6 +49,45 @@ import ru.ruscrafting.events.domain.MatchPhase
 import java.util.UUID
 
 class SafetyContractTest : StringSpec({
+    for (selling in listOf(false, true)) {
+        val action = if (selling) "sells the held catch" else "opens the menu"
+        "one fishing trader click $action exactly once in either handler order" {
+            failOnUnsupportedMockBukkitOperation { MockBukkitTestRuntime.open().use { paper ->
+                val plugin = paper.createSimplePlugin("FishingTraderOrder")
+                val player = paper.addPlayer("Angler")
+                val trader = mockk<Villager>()
+                val adventure = mockk<FishingAdventure>(relaxed = true) {
+                    every { isTraderNpc(trader) } returns true
+                    every { feedHeldCatch(player, trader) } returns selling
+                    every { canUseTraderNpc(player, trader) } returns true
+                }
+                val service = mockk<ArcEventsGameplayBoundary>(relaxed = true) {
+                    every { fishingAdventure(player) } returns adventure
+                }
+                val menu = mockk<ArcEventsMenu>(relaxed = true)
+                val listener = ArcEventsListener(service, menu, mockk())
+                paper.server.pluginManager.registerEvents(listener, plugin)
+
+                // Paper 26.3 shares a single event. Replay the real registrations in both orders,
+                // preserving Bukkit's ignoreCancelled behavior and the separate legacy packets.
+                for (reverse in listOf(false, true)) {
+                    val clicks = listOf(
+                        PlayerInteractAtEntityEvent(player, trader, Vector(), EquipmentSlot.HAND),
+                        PlayerInteractEntityEvent(player, trader, EquipmentSlot.HAND),
+                    ).distinctBy { it.handlers }
+                    val callbacks = clicks.flatMap { click ->
+                        click.handlers.registeredListeners.filter { it.listener === listener }.map { it to click }
+                    }
+                    for ((handler, click) in if (reverse) callbacks.asReversed() else callbacks) handler.callEvent(click)
+                    clicks.all { it.isCancelled } shouldBe true
+                    verify(exactly = 1) { adventure.feedHeldCatch(player, trader) }
+                    verify(exactly = if (selling) 0 else 1) { menu.openFishingTraderRoot(player) }
+                    clearMocks(adventure, menu, answers = false)
+                }
+            } }
+        }
+    }
+
     "the two interaction packets of a body click open evidence only once" {
         val player = mockk<Player>()
         val playerId = UUID.randomUUID()

@@ -267,16 +267,17 @@ class FishingAdventureMockBukkitTest : FunSpec({
                 if (stage == 1) {
                     val hitbox = world.entities.filterIsInstance<Interaction>().single()
                     player.inventory.heldItemSlot = 3
-                    fixture.paper.callEvent(PlayerInteractAtEntityEvent(player, hitbox, Vector(), EquipmentSlot.HAND))
+                    fixture.interact(player, hitbox, EquipmentSlot.OFF_HAND)
                     adventure.snapshot().dynamite shouldBe 1
-                    fixture.paper.callEvent(PlayerInteractEntityEvent(player, hitbox, EquipmentSlot.HAND)).isCancelled shouldBe true
+                    fixture.interact(player, hitbox).isCancelled shouldBe true
                     adventure.snapshot().dynamite shouldBe 0
+                    world.entities.filterIsInstance<Item>().count { fixture.items.kind(it.itemStack) == EventItemKind.FISHING_DYNAMITE } shouldBe 1
                     adventure.isFirearmTarget(player, boss, "stale-match") shouldBe false
                     adventure.isFirearmTarget(fixture.players[1], boss, matchId) shouldBe false
                     player.inventory.heldItemSlot = 2
                     adventure.isFirearmTarget(player, boss, matchId) shouldBe true
                     adventure.isFirearmTarget(player, hitbox, matchId) shouldBe true
-                    fixture.paper.callEvent(PlayerInteractEntityEvent(player, hitbox, EquipmentSlot.HAND)).isCancelled shouldBe true
+                    fixture.interact(player, hitbox).isCancelled shouldBe true
                     val edge = hitbox.boundingBox.center.setX(hitbox.boundingBox.maxX)
                     val fishingWorld = world as FishingTestWorld
                     fishingWorld.meleeObstruction = RayTraceResult(edge)
@@ -428,19 +429,20 @@ class FishingAdventureMockBukkitTest : FunSpec({
             fixture.advanceTime(6_000)
             adventure.snapshot() shouldBe unclaimed
             adventure.handleHitboxUse(outsider, box) { false } shouldBe false
-            fixture.paper.callEvent(PlayerInteractEntityEvent(player, box, EquipmentSlot.OFF_HAND))
+            fixture.interact(player, box, EquipmentSlot.OFF_HAND)
+            adventure.snapshot() shouldBe unclaimed
             player.simulatePlayerMove(box.location.clone().add(0.0, 0.0, 5.0))
-            fixture.paper.callEvent(PlayerInteractEntityEvent(player, box, EquipmentSlot.HAND))
+            fixture.interact(player, box)
+            adventure.snapshot() shouldBe unclaimed
             player.simulatePlayerMove(box.location.clone().add(0.0, 0.0, 1.5))
             world.meleeObstruction = RayTraceResult(player.eyeLocation.toVector())
-            fixture.paper.callEvent(PlayerInteractEntityEvent(player, box, EquipmentSlot.HAND))
+            fixture.interact(player, box)
             world.meleeObstruction = null
-            fixture.paper.callEvent(PlayerInteractAtEntityEvent(player, box, Vector(), EquipmentSlot.HAND))
             adventure.snapshot() shouldBe unclaimed
             pickUp(fixture, player, adventure)
             val first = player.inventory.itemInMainHand.clone()
             first.type shouldBe Material.NAUTILUS_SHELL
-            fixture.paper.callEvent(PlayerInteractEntityEvent(player, box, EquipmentSlot.HAND))
+            fixture.interact(player, box)
             adventure.snapshot().bag.size shouldBe 1
 
             catchAndDefeat(fixture, player, adventure)
@@ -469,10 +471,9 @@ class FishingAdventureMockBukkitTest : FunSpec({
             adventure.canUseTraderNpc(player, npc) shouldBe true
             adventure.canTrade(player) shouldBe true
             trade(adventure, player, "feed") shouldBe false
-            fixture.paper.callEvent(PlayerInteractAtEntityEvent(player, npc, Vector(), EquipmentSlot.HAND))
-            fixture.paper.callEvent(PlayerInteractEntityEvent(player, npc, EquipmentSlot.OFF_HAND))
+            fixture.interact(player, npc, EquipmentSlot.OFF_HAND)
             adventure.snapshot().coins shouldBe 0
-            repeat(2) { fixture.paper.callEvent(PlayerInteractEntityEvent(player, npc, EquipmentSlot.HAND)) }
+            repeat(2) { fixture.interact(player, npc).isCancelled shouldBe true }
             adventure.snapshot().coins shouldBe 10
             adventure.snapshot().carriedCatch?.species shouldBe "clam"
             feedTrader(fixture, player)
@@ -761,12 +762,19 @@ private fun catchAndDefeat(fixture: TttRoundFixture, player: PlayerMock, adventu
     fixture.items.kind(player.inventory.getItem(4)) shouldBe EventItemKind.FISHING_CATCH_BAG
 }
 
+private fun TttRoundFixture.interact(player: Player, entity: Entity, hand: EquipmentSlot = EquipmentSlot.HAND): PlayerInteractEntityEvent {
+    val click = paper.callEvent(PlayerInteractAtEntityEvent(player, entity, Vector(), hand))
+    // Paper 26.3 dispatches a single event. Older servers sent a separate general interaction.
+    return if (click.handlers === PlayerInteractEntityEvent.getHandlerList()) click
+    else paper.callEvent(PlayerInteractEntityEvent(player, entity, hand))
+}
+
 private fun pickUp(fixture: TttRoundFixture, player: PlayerMock, adventure: FishingAdventure) {
     val ground = adventure.snapshot()
     ground.phase shouldBe FishingPhase.GROUNDED
     val box = player.world.entities.filterIsInstance<Interaction>().single()
     player.simulatePlayerMove(box.location.clone().add(0.0, 0.0, 1.5))
-    fixture.paper.callEvent(PlayerInteractEntityEvent(player, box, EquipmentSlot.HAND)).isCancelled shouldBe true
+    fixture.interact(player, box).isCancelled shouldBe true
     box.isValid shouldBe false
     player.inventory.heldItemSlot shouldBe 4
     player.inventory.itemInMainHand.amount shouldBe 1
@@ -778,7 +786,7 @@ private fun feedTrader(fixture: TttRoundFixture, player: PlayerMock) {
     val npc = player.world.entities.filterIsInstance<Villager>().single()
     player.simulatePlayerMove(npc.location.clone().add(0.0, 0.0, 1.5))
     player.inventory.heldItemSlot = 4
-    fixture.paper.callEvent(PlayerInteractEntityEvent(player, npc, EquipmentSlot.HAND)).isCancelled shouldBe true
+    fixture.interact(player, npc).isCancelled shouldBe true
 }
 
 private fun castCatch(fixture: TttRoundFixture, player: PlayerMock, adventure: FishingAdventure) {

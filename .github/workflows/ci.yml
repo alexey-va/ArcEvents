@@ -102,6 +102,7 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
       - uses: alexey-va/arc-core/.github/actions/paper-e2e@9d700cfdd048af6d7301821454bd730b73ce4f90
       - name: Download pinned RedisEconomy
         shell: bash
@@ -130,6 +131,13 @@ jobs:
           sed -i 's/16379/6379/g' src/test/e2e/fixtures/host-redis.yml
           ARC_EVENTS_E2E_HOST=1 bash "$PAPER_E2E_RUN" build/plugwright-host plugwrightTest
           git diff --exit-code -- src/test/e2e-host/package-lock.json
+      - name: Verify the loot and city markers from the six archives used by the host
+        env:
+          RUSCRAFTING_APOCALYPSE_SOURCES: ${{ github.workspace }}/build/plugwright-host/plugins/ArcEvents/content/apocalypse-original
+        run: |
+          test -d "$RUSCRAFTING_APOCALYPSE_SOURCES"
+          ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --no-build-cache :test \
+            --tests ru.ruscrafting.events.domain.apocalypse.source.ApocalypseSourceReferenceTest
       - name: Upload E2E results and Paper logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -141,5 +149,6 @@ jobs:
             build/plugwright-host-e2e.log
             build/plugwright/logs/
             build/plugwright/crash-reports/
+            build/test-results/test/*.xml
             build/plugwright-host/logs/
             build/plugwright-host/crash-reports/

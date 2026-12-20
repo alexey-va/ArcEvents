@@ -167,12 +167,17 @@ class ApocalypseSourceLootTest : StringSpec({
             Files.walk(directory).use { files -> files.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
         }
     }
+})
 
+class ApocalypseSourceReferenceTest : StringSpec({
+    val referenceRoot = System.getenv("RUSCRAFTING_APOCALYPSE_SOURCES")?.takeIf { it.isNotBlank() }?.let(Path::of)
     "pinned external reference starter uses processed supplies and source city loot is categorized".config(
-        enabled = REFERENCE_PATHS.all { Files.isRegularFile(it) },
+        enabled = referenceRoot != null,
     ) {
-        val catalog = ApocalypseStructureAssets.load(REFERENCE_PATHS[0], REFERENCE_PATHS[1], REFERENCE_PATHS[2],
-            REFERENCE_PATHS[3], REFERENCE_PATHS.drop(4))
+        val sources = ApocalypseStructureAssets.pinnedSources
+        val paths = sources.map { requireNotNull(referenceRoot).resolve(it.filename) }
+        val catalog = ApocalypseStructureAssets.load(paths[0], paths[1], paths[2], paths[3], paths.drop(4))
+        catalog.sourceHashes shouldBe sources.associate { it.id to it.sha256 }
         catalog.loot.tableIds.size shouldBe 93
         catalog.loot.referencedItems.size shouldBe 320
         catalog.template("jeffs_cursed_walking_structures:collapsedradiotowerdesert")!!.authoredItems.isNotEmpty() shouldBe true
@@ -199,9 +204,3 @@ class ApocalypseSourceLootTest : StringSpec({
         cityTables.all { it in catalog.loot.tableIds || it.startsWith("minecraft:") } shouldBe true
     }
 })
-
-private val REFERENCE_PATHS = listOf(
-    "/private/tmp/cw-jcws-8502762-dzozihl4.jar", "/private/tmp/cw-keerdm-7740113.jar", "/private/tmp/cw-lostcities-7432706.jar",
-    "/private/tmp/cursed-walking-study-20261114/cursed-walking-v3.3-patch.zip",
-    "/private/tmp/the_deep_void-1.28-forge-1.20.1.jar", "/private/tmp/the_deeper_void-2.0.5-forge-1.20.1.jar",
-).map(Path::of)

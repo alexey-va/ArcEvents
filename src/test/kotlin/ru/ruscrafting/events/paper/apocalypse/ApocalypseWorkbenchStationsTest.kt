@@ -5,6 +5,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import net.kyori.adventure.text.Component
 import org.bukkit.ExplosionResult
 import org.bukkit.Location
@@ -32,15 +33,15 @@ import org.bukkit.event.inventory.InventoryOpenEvent
 import org.bukkit.inventory.BlastingRecipe
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.FurnaceRecipe
+import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryView
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.meta.BlockStateMeta
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.util.Vector
-import org.mockbukkit.mockbukkit.exception.UnimplementedOperationException
-import org.opentest4j.TestAbortedException
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.events.domain.apocalypse.ApocalypsePoint
 import ru.ruscrafting.events.domain.apocalypse.source.ApocalypseWorkbenchStation
 
@@ -107,8 +108,8 @@ class ApocalypseWorkbenchStationsTest : StringSpec({
         }
     }
 
-    "native workstation inventories reject player and hopper access without affecting ordinary inventories" {
-        MockBukkitTestRuntime.open().use { paper ->
+    "workstation tiles reject opening and both hopper directions while ordinary droppers allow them" {
+        failOnUnsupportedMockBukkitOperation { MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ApocalypseStationInventoryTest")
             val world = paper.addSimpleWorld("expedition")
             val player = paper.addPlayer("Survivor")
@@ -116,21 +117,20 @@ class ApocalypseWorkbenchStationsTest : StringSpec({
                 stations.register()
                 val station = placeStation(stations, plugin, player, world, ApocalypseWorkbenchStation.T2)
                 val plain = world.getBlockAt(2, 64, 0).also { it.type = Material.DROPPER }
-                val stationInventory = (station.state as Container).inventory
-                val plainInventory = (plain.state as Container).inventory
-                if (stationInventory.location != station.location) throw TestAbortedException(
-                    "MockBukkit 4.116.3 InventoryMock.getLocation returns the first world spawn for block holders; native workstation inventory isolation remains unverified",
-                )
-                val view = mockk<InventoryView> { every { topInventory } returns stationInventory }
-                InventoryOpenEvent(view).also(stations::onOpen).isCancelled shouldBe true
-                InventoryMoveItemEvent(stationInventory, ItemStack.of(Material.DIAMOND), player.inventory, true)
-                    .also(stations::onMove).isCancelled shouldBe true
-                InventoryMoveItemEvent(player.inventory, ItemStack.of(Material.DIAMOND), stationInventory, false)
-                    .also(stations::onMove).isCancelled shouldBe true
-                InventoryMoveItemEvent(plainInventory, ItemStack.of(Material.DIAMOND), player.inventory, true)
-                    .also(stations::onMove).isCancelled shouldBe false
+                val hopper = world.getBlockAt(4, 64, 0).also { it.type = Material.HOPPER }.blockInventory()
+                for ((block, protected) in listOf(station to true, plain to false)) {
+                    val inventory = block.blockInventory()
+                    val view = mockk<InventoryView>()
+                    every { view.topInventory } returns inventory
+                    every { view.player } returns player
+                    paper.callEvent(InventoryOpenEvent(view)).isCancelled shouldBe protected
+                    paper.callEvent(InventoryMoveItemEvent(inventory, ItemStack.of(Material.DIAMOND), hopper, false))
+                        .isCancelled shouldBe protected
+                    paper.callEvent(InventoryMoveItemEvent(hopper, ItemStack.of(Material.DIAMOND), inventory, true))
+                        .isCancelled shouldBe protected
+                }
             }
-        }
+        } }
     }
 
     "unidentified blocks keep native behavior while station placement, redstone, explosions and pistons are protected" {
@@ -171,8 +171,8 @@ class ApocalypseWorkbenchStationsTest : StringSpec({
         }
     }
 
-    "native station breaking retains one identified carrier and all container and dependent-block drops" {
-        MockBukkitTestRuntime.open().use { paper ->
+    "station breaking replaces only the matching carrier and preserves loose droppers, contents and dependent blocks" {
+        failOnUnsupportedMockBukkitOperation { MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ApocalypseStationDropsTest")
             val world = paper.addSimpleWorld("expedition")
             val player = paper.addPlayer("Survivor")
@@ -181,25 +181,30 @@ class ApocalypseWorkbenchStationsTest : StringSpec({
                 val block = placeStation(stations, plugin, player, world, ApocalypseWorkbenchStation.PRESS)
                 val before = block.state
                 player.inventory.setItemInMainHand(ItemStack.of(Material.IRON_PICKAXE))
-                val carrier = try {
-                    before.getDrops(player.inventory.itemInMainHand, player).single { it.type == Material.DROPPER }
-                } catch (failure: UnimplementedOperationException) {
-                    throw TestAbortedException("MockBukkit 4.116.3 BlockState.getDrops(ItemStack, Entity) is unimplemented; native breaking remains unverified", failure)
+                val carrier = ItemStack.of(Material.DROPPER)
+                val spare = ItemStack.of(Material.DROPPER, 3).also { item -> item.editMeta { it.displayName(Component.text("Spare")) } }
+                // MockBukkit cannot evaluate a native loot table. Keep the actual placed tile and supply its drop.
+                mockkObject(block, before) {
+                    every { block.state } returns before
+                    every { before.getDrops(player.inventory.itemInMainHand, player) } returns listOf(carrier.clone())
+                    paper.callEvent(BlockBreakEvent(block, player)).isCancelled shouldBe false
                 }
-                BlockBreakEvent(block, player).also(stations::onBreak).isCancelled shouldBe false
                 block.type = Material.AIR
                 val drops = mutableListOf(
+                    world.dropItem(block.location, spare.clone()),
                     world.dropItem(block.location, carrier),
                     world.dropItem(block.location, ItemStack.of(Material.DIAMOND, 17)),
                     world.dropItem(block.location, ItemStack.of(Material.TORCH)),
                 )
-                val event = BlockDropItemEvent(block, before, player, drops)
-                stations.onDrop(event)
-                event.items.map { it.itemStack.type to it.itemStack.amount } shouldBe listOf(Material.DROPPER to 1, Material.DIAMOND to 17, Material.TORCH to 1)
-                event.items.first().itemStack.itemMeta.persistentDataContainer
+                val event = paper.callEvent(BlockDropItemEvent(block, before, player, drops))
+                event.items.map { it.itemStack.type to it.itemStack.amount } shouldBe listOf(
+                    Material.DROPPER to 3, Material.DROPPER to 1, Material.DIAMOND to 17, Material.TORCH to 1,
+                )
+                event.items.first().itemStack shouldBe spare
+                event.items[1].itemStack.itemMeta.persistentDataContainer
                     .get(NamespacedKey(plugin, "apocalypse_source_item"), PersistentDataType.STRING) shouldBe "create:mechanical_press"
             }
-        }
+        } }
     }
 
     "tungsten blasting matches the typed source item only, keeps source time and XP, and removes its generation" {
@@ -255,6 +260,11 @@ class ApocalypseWorkbenchStationsTest : StringSpec({
         }
     }
 })
+
+// MockBukkit's InventoryMock reports spawn even for block holders.
+private fun Block.blockInventory(): Inventory = object : Inventory by (state as Container).inventory {
+    override fun getLocation(): Location = this@blockInventory.location
+}
 
 private fun placeStation(stations: ApocalypseWorkbenchStations, plugin: Plugin, player: Player, world: World, station: ApocalypseWorkbenchStation): Block {
     val event = placeEvent(plugin, player, world.getBlockAt(0, 64, 0), station)

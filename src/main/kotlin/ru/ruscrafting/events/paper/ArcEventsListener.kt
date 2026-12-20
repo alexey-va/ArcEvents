@@ -498,8 +498,9 @@ class ArcEventsListener(
             return
         }
         if (service.fishingAdventure(event.player)?.isTraderNpc(event.rightClicked) == true) {
-            // Vanilla follows this targeted packet with the general interact packet for a villager.
-            event.isCancelled = true
+            // On 26.3 the same event also reaches onInteractEntity, which owns the trade.
+            // Only legacy servers send a separate targeted click before the general click.
+            if (event.handlers !== PlayerInteractEntityEvent.getHandlerList()) event.isCancelled = true
             return
         }
         interactEntity(event.player, event.rightClicked, event.hand) { event.isCancelled = true }
