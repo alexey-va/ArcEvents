@@ -26,7 +26,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@1a70bc5109925f4ddbdd1d30354dcd814dfdd312
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon test shadowJar --build-cache
         env:
@@ -70,7 +70,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@1a70bc5109925f4ddbdd1d30354dcd814dfdd312
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Verify Docker daemon
         run: docker info
@@ -89,7 +89,6 @@ jobs:
     timeout-minutes: 30
     env:
       TEST_TIMEOUT: "60000"
-      ORG_GRADLE_PROJECT_e2eRedisEconomyJar: build/e2e-runtime/rediseconomy-4.5.12.jar
     services:
       redis:
         image: redis:7.4-alpine
@@ -107,18 +106,10 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - uses: alexey-va/arc-core/.github/actions/paper-tests@23caee1ae832e64a171711da6befb4c108710fcc
-      - uses: alexey-va/arc-core/.github/actions/paper-e2e@9d700cfdd048af6d7301821454bd730b73ce4f90
-      - name: Download pinned RedisEconomy
-        shell: bash
-        run: |
-          mkdir -p build/e2e-runtime
-          cd build/e2e-runtime
-          curl --fail --location --retry 3 --connect-timeout 15 --remote-name \
-            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/thirdparty/rediseconomy/4.5.12/rediseconomy-4.5.12.jar
-          sha256sum --check --strict <<'SHA256SUMS'
-          7ccd1c5fbc43ab1a3345f4c9705b71aa39fbbbd457647c1808629bc86884e51f  rediseconomy-4.5.12.jar
-          SHA256SUMS
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@1a70bc5109925f4ddbdd1d30354dcd814dfdd312
+      - uses: alexey-va/arc-core/.github/actions/paper-e2e@1a70bc5109925f4ddbdd1d30354dcd814dfdd312
+        with:
+          redis-economy: 'true'
       - name: Configure disposable Redis credentials
         run: docker exec "${{ job.services.redis.id }}" redis-cli CONFIG SET requirepass e2e-secret
       - name: Test ArcEvents on real Paper

@@ -409,7 +409,8 @@ Pistols, the double barrel, G36 and M1 Garand use iron sights (1.15×);
 AEK-971, RPL-20 and Vepr-12 use physical reflex sights (1.35×); VSS Vintorez
 (3×) and McMillan (5×) use hollow 3D optics. The world stays visible through
 the optic. First-person sights require the current server resource pack and
-Minecraft 1.21.4+ item models; the supported server/client target is 1.21.11.
+Minecraft 1.21.4+ item models. CI exercises the item packets on 26.3.
+Check first-person rendering separately with a graphical client.
 Zoom follows the client's FOV Effects setting.
 
 `TttScopes` owns transient client-only abilities and held-item model packets.
@@ -788,7 +789,7 @@ For a focused change, run only the relevant unit test, for example
 That lane includes the disposable Redis integration suite and is normally
 owned by GitHub Actions.
 
-The Plugwright suite in `src/test/e2e` runs ArcEvents on Paper 1.21.11 with a
+The Plugwright suite in `src/test/e2e` runs ArcEvents on Paper 26.3 with a
 disposable Redis instance. Its relay fixture has no host arena, so the
 acceptance journey verifies the real player command route rejects queue
 admission and keeps status and leave stable. The hosted suite in
@@ -798,10 +799,12 @@ plus a real TTT role allocation, traitor-blade eliminations, winner report and
 exact restoration. The TTT case grants a tagged traitor blade through the
 permission-gated debug setup to make the combat path deterministic; it checks
 the allocated role through that same lab inspection command, so it does not
-itself establish that role secrecy is hidden from an administrator. Run the
-relay suite locally with the shared Paper runner from the workspace:
-`python3 /tmp/arc-plugwright-run.py ./gradlew plugwrightTest`; set
-`ARC_EVENTS_E2E_HOST=1` for the hosted profile.
+itself establish that role secrecy is hidden from an administrator.
+Use the [shared Paper runner](https://github.com/alexey-va/arc-core/blob/main/docs/paper-testing.md)
+with the pinned RedisEconomy provider. Run the relay with `build/plugwright`
+and the host with `ARC_EVENTS_E2E_HOST=1` and `build/plugwright-host`.
+Use the disposable Redis settings in [CI](.github/workflows/ci.yml). The
+host fixture defaults to port 16379 locally and uses 6379 in CI.
 
 The three production locale mirrors are governed by the durable `arcevents`
 translation profile:
