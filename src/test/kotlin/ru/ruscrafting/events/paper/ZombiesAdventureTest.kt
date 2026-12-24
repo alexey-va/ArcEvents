@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.excludeRecords
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
@@ -653,6 +654,12 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         every { world.maxHeight } returns 320
         every { world.entities } returns emptyList()
         every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
+        // A route flood reads thousands of cells. Check every read inside block() without
+        // retaining the call and its stack trace for the rest of the test worker's lifetime.
+        excludeRecords {
+            world.isChunkLoaded(any<Int>(), any<Int>())
+            world.getBlockAt(any<Int>(), any<Int>(), any<Int>())
+        }
         every { world.getBlockAt(any<Location>()) } answers { firstArg<Location>().let { block(it.blockX, it.blockY, it.blockZ) } }
         every { world.getBlockAt(any<Int>(), any<Int>(), any<Int>()) } answers { block(firstArg(), secondArg(), thirdArg()) }
         every { player.uniqueId } returns UUID.randomUUID()
