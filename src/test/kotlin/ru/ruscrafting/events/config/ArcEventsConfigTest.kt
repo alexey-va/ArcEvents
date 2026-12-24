@@ -553,9 +553,12 @@ class ArcEventsConfigTest : StringSpec({
         } finally { root.toFile().deleteRecursively() }
     }
 
-    "reviewed Parkour host offers the six combat maps and all three dedicated arcade arenas" {
+    "reviewed Parkour host offers six combat maps, disasters and fishing while Zombies is being built" {
         val config = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
 
+        config.zombiesArenaEnabled shouldBe false
+        config.builderZombiesWorld shouldBe null
+        config.retiredZombiesWorld shouldBe "arcevents_zombies_store"
         config.arenas.map(ArenaSettings::id) shouldBe listOf(
             "deadwood",
             "inferno",
@@ -565,7 +568,6 @@ class ArcEventsConfigTest : StringSpec({
             "ttt-minecraft-b5",
             "disasters",
             "fishing",
-            "zombies",
         )
         config.defaultArenaId shouldBe "inferno"
         config.canHostBreach shouldBe true
@@ -602,12 +604,12 @@ class ArcEventsConfigTest : StringSpec({
 
     "native world items and practice share Parkour's Gold Guns models" {
         val host = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
-        for (server in listOf("classic", "classic_survival")) {
-            val relay = inspectProfile(opsRoot().resolve("$server/plugins/ArcEvents"))
-            for (id in packedEventVisuals.keys) {
-                host.weapons.visual(id).material shouldBe "PAPER"
-                relay.weapons.visual(id) shouldBe host.weapons.visual(id)
-            }
+        val spawn = inspectProfile(opsRoot().resolve("classic/plugins/ArcEvents"))
+        val survival = inspectProfile(opsRoot().resolve("classic_survival/plugins/ArcEvents"))
+        host.weapons.visuals.values.map { it.material }.toSet() shouldBe setOf("PAPER")
+        spawn.weapons.visuals shouldBe host.weapons.visuals
+        for (id in packedEventVisuals.keys) {
+            survival.weapons.visual(id) shouldBe host.weapons.visual(id)
         }
     }
 
@@ -679,6 +681,8 @@ class ArcEventsConfigTest : StringSpec({
         val relays = listOf("classic/plugins", "classic_survival/plugins", "slimefun/configuration/plugins")
         for (path in relays) {
             val relay = inspectProfile(opsRoot().resolve("$path/ArcEvents"))
+            relay.zombiesArenaEnabled shouldBe false
+            relay.builderZombiesWorld shouldBe if (relay.serverId == "spawn") "builder_flat" else null
             relay.hostServer shouldBe host.serverId
             (relay.serverId in host.network.allowedOrigins) shouldBe true
         }

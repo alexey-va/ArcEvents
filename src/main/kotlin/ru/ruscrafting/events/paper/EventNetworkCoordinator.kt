@@ -382,6 +382,8 @@ class EventNetworkCoordinator(
     fun reservePractice(requester: Player, mode: EventMode): CompletableFuture<ReservationStartResult> {
         if (!requester.hasPermission(ArcEventsListener.ADMIN_BYPASS_PERMISSION))
             return CompletableFuture.completedFuture(ReservationStartResult.NOT_OWNER)
+        if (settings().networkModeDisabled(mode))
+            return CompletableFuture.completedFuture(ReservationStartResult.ARENA_UNAVAILABLE)
         val generation = eventChannel
         if (!started || generation == null) return CompletableFuture.completedFuture(ReservationStartResult.NETWORK_FAILURE)
         val result = CompletableFuture<ReservationStartResult>()
@@ -419,6 +421,9 @@ class EventNetworkCoordinator(
         val current = settings()
         val generation = eventChannel
         if (!started || generation == null) return CompletableFuture.completedFuture(ReservationStartResult.NETWORK_FAILURE)
+        // A disabled mode must not turn a stale start button into a transfer for a previous match.
+        if (current.networkModeDisabled(mode))
+            return CompletableFuture.completedFuture(ReservationStartResult.ARENA_UNAVAILABLE)
         val unavailable = startUnavailable(mode)
         val result = CompletableFuture<ReservationStartResult>()
         // A busy or preparing arena may still own this player's previous inventory and return route.
@@ -871,6 +876,7 @@ class EventNetworkCoordinator(
 
     fun selectableArenaIds(mode: EventMode = EventMode.TTT): List<String> {
         val current = settings()
+        if (current.networkModeDisabled(mode)) return emptyList()
         if (current.nodeMode == NodeMode.HOST && mode == EventMode.BREACH && !current.canHostBreach) return emptyList()
         val ids = if (current.nodeMode == NodeMode.HOST) readyArenaIds()
             else nodes.firstOrNull { it.serverId == current.hostServer && it.supports(mode) }?.arenaIds.orEmpty()
@@ -1006,6 +1012,7 @@ class EventNetworkCoordinator(
 
     fun startUnavailable(mode: EventMode): ReservationStartResult? {
         val current = settings()
+        if (current.networkModeDisabled(mode)) return ReservationStartResult.ARENA_UNAVAILABLE
         if (current.nodeMode == NodeMode.HOST) {
             val (matchId, phase) = matchState()
             if (matchId != null) return if (mode == EventMode.TTT && phase == MatchPhase.INTERMISSION && tttRefill() != null) null
@@ -1199,6 +1206,11 @@ class EventNetworkCoordinator(
         }
     }
 
+    private fun canTransferToMatch(entry: QueueEntry?, playerId: UUID, matchId: UUID, destination: String): Boolean {
+        val mode = entry?.let { EventMode.fromId(it.mode) } ?: return false
+        return !settings().networkModeDisabled(mode) && EventRoutePolicy.toMatch(entry, playerId, matchId, destination, clock())
+    }
+
     private fun route(message: EventNetworkMessage) {
         val playerId = message.playerId?.let(UUID::fromString) ?: return
         val matchId = message.matchId?.let(UUID::fromString) ?: return
@@ -1213,7 +1225,7 @@ class EventNetworkCoordinator(
                     plugin.logger.log(Level.WARNING, "ArcEvents route authorization failed for $playerId", failure)
                     return@runSync
                 }
-                if (!EventRoutePolicy.toMatch(entry, playerId, matchId, destination, clock())) {
+                if (!canTransferToMatch(entry, playerId, matchId, destination)) {
                     debug.event("route_rejected", "player" to playerId, "match" to matchId, "destination" to destination)
                     return@runSync
                 }
@@ -1400,7 +1412,7 @@ class EventNetworkCoordinator(
                         val ownsRoute = if (retry.recovery) entry?.matchId == retry.matchId.toString() &&
                             entry.playerId == playerId.toString() && entry.destinationServer == retry.destinationServer &&
                             entry.state in setOf(QueueState.ARRIVED, QueueState.MATCHED)
-                        else EventRoutePolicy.toMatch(entry, playerId, retry.matchId, retry.destinationServer, clock())
+                        else canTransferToMatch(entry, playerId, retry.matchId, retry.destinationServer)
                         val player = plugin.server.getPlayer(playerId)
                         if (!ownsRoute || player !== retry.player || !player.isOnline) {
                             reservationTransferRetries.remove(playerId, retry)
@@ -1503,8 +1515,9 @@ class EventNetworkCoordinator(
 
     private fun supportedModes(): List<String> {
         val current = settings()
-        return EventMode.entries.filter { it != EventMode.BREACH || current.nodeMode == NodeMode.RELAY || current.canHostBreach }
-            .map(EventMode::id)
+        return EventMode.entries.filter { mode ->
+            !current.networkModeDisabled(mode) && (mode != EventMode.BREACH || current.nodeMode == NodeMode.RELAY || current.canHostBreach)
+        }.map(EventMode::id)
     }
 
     private fun heartbeat() {

@@ -5,13 +5,13 @@ command:
   admin-mode-choice: '<prefix> <#e8dfd2>In an event, press Shift+F and choose Admin panel.<newline>  <#92bed8>/events admin <#e8dfd2>mode<newline>  <modes>'
   player-only: '<prefix> <#c42323>This command is only available to players.'
   no-permission: '<prefix> <#c42323>You do not have access to this action.'
-  help: |-
+  events-help: |-
     <prefix> <#e6fff3>Menu and rules <#92bed8>/events <#8c8c8c>or <#92bed8>/arcevents
     <#8c8c8c>   Queue: <#92bed8>/arcevents join  <#8c8c8c>leave: <#92bed8>/arcevents leave
     <#8c8c8c>   Start roster: <#92bed8>/arcevents start
     <#8c8c8c>   Match: <#92bed8>/arcevents status  <#8c8c8c>roster: <#92bed8>/arcevents roster
     <#8c8c8c>   Shop: <#92bed8>/arcevents shop  <#8c8c8c>report: <#92bed8>/arcevents report
-    <#e8dfd2>   Zombies, solo or team: <#92bed8>/arcevents zombies
+    <#e8dfd2>   Zombies · <#92bed8>/arcevents zombies
     <#e8dfd2>   Enter the apocalypse <#92bed8>/arcevents apocalypse
     <#e8dfd2>   Event menu <#92bed8>Shift+F
     <#e8dfd2>   Held weapon settings <#92bed8>/events burst
@@ -684,8 +684,8 @@ admin:
   panel-hint: '  <#92bed8>/events admin ttt <#e8dfd2>— open mode controls'
   arena-unavailable: '<prefix> <#c42323>Arena not ready: check its world and points.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2><modes>'
-  zombies-usage: |-
-    <prefix> <#e6fff3>Zombies practice <#c8c3b8>· Spawn or Parkour
+  zombies-practice-usage: |-
+    <prefix> <#e6fff3>Zombies practice <#c8c3b8>· Spawn
       <#e8dfd2>Start anywhere in <#f4d87a>builder_flat<#e8dfd2>.
       <#e8dfd2>Your team teleports to the tunnel entrance sign.
       <#92bed8>/events admin zombies start easy [name] [name]
@@ -880,6 +880,10 @@ debug:
 
 arcade:
   zombies-title: '<#ffb277>Zombies: Sector Zero'
+  zombies-practice-name: '<#ff9c82>Zombies · Practice at Spawn'
+  zombies-practice-lore:
+    - '<#e8dfd2>The map is under construction.'
+    - '<#e8dfd2>Practice at Spawn is by invitation only.'
   zombies-name: '<#ff9c82><bold>Zombies: Sector Zero'
   zombies-guide-name: '<#ff9c82>Hold the sector'
   zombies-dialog-unavailable: '<#e8dfd2>Zombies requires Java 1.21.6 or newer with native dialog support.'
@@ -1334,6 +1338,15 @@ fishing:
   dynamite-cap: "<#e3b341>Wait for the dynamite already thrown to explode."
 
 zombies:
+  tunnel:
+    title: '<#ffb277>Tunnel'
+    objective: '<#e8dfd2>Reach the exit. Right-click crates'
+    route: '<#ffb277>Reach the tunnel exit <#e8dfd2>· Right-click glowing crates'
+    wait: '<#9bd48d>Exit reached <#e8dfd2>· Wait for your squad'
+    defense: '<#9bd48d>Defense line'
+    build: '<#e8dfd2>Follow the road · Workbench in slot 5'
+    prepare: '<#9bd48d>Wave in <seconds>s <#e8dfd2>· Workbench in slot 5 · <points> pts'
+    loot: '<#9bd48d>+400 pts <#e8dfd2>· 1 copper, 2 powder, 1 iron'
   builder-guide:
     title: '<#ff9c82>Zombies practice'
     admin-prefix: '<#f4d87a>/events admin zombies'
@@ -1370,7 +1383,7 @@ zombies:
       - '<#f4d87a>/events leave'
   builder-ready-on: '<#9bd48d>You are ready. Tell the admin your name.<newline>  <#e8dfd2>You will teleport to the tunnel at the start.'
   builder-ready-off: '<#e8dfd2>You are no longer ready.'
-  builder-ready-world: '<#e8dfd2>Use this command in builder_flat on Spawn or Parkour.'
+  builder-ready-spawn: '<#e8dfd2>Use this command in builder_flat on Spawn.'
   builder-ready-active: '<#e8dfd2>Already in practice. To leave, use <#92bed8>/events leave'
   builder-started: '<#9bd48d>Tunnel practice started! <#e8dfd2>Difficulty <#f4d87a><difficulty>'
   builder-stopped: '<#e8dfd2>Tunnel practice has ended.'

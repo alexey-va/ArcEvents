@@ -355,8 +355,11 @@ class ArcEventsConfig(private val config: Config) {
     val enabled: Boolean get() = config.bool("enabled", true)
     val serverId: String get() = config.string("server-id", "parkour").trim().lowercase()
     val nodeMode: NodeMode get() = NodeMode.valueOf(config.string("node-mode", "RELAY").trim().uppercase())
+    val zombiesArenaEnabled: Boolean get() = config.bool("arcade.zombies.arena.enabled", true)
+    internal fun networkModeDisabled(mode: EventMode) = mode == EventMode.ZOMBIES && !zombiesArenaEnabled
     internal val builderZombiesWorld: String? get() = "builder_flat".takeIf {
-        nodeMode == NodeMode.RELAY && serverId == "spawn" || nodeMode == NodeMode.HOST && serverId == "parkour"
+        nodeMode == NodeMode.RELAY && serverId == "spawn" ||
+            nodeMode == NodeMode.HOST && serverId == "parkour" && zombiesArenaEnabled
     }
     val playerStateMode: PlayerStateMode
         get() = PlayerStateMode.valueOf(config.string("player-state.mode", "PRESERVE").trim().uppercase())
@@ -562,11 +565,14 @@ class ArcEventsConfig(private val config: Config) {
             .let { configured ->
                 if (nodeMode == NodeMode.HOST) {
                     require(configured.none { it.id == "zombies" }) { "zombies is reserved for the generated arena" }
-                    configured + zombiesArena()
+                    if (zombiesArenaEnabled) configured + zombiesArena() else configured
                 } else configured
             }
         java.util.List.copyOf(all)
     }
+
+    internal val retiredZombiesWorld: String?
+        get() = if (nodeMode == NodeMode.HOST && !zombiesArenaEnabled) zombiesArena().world else null
 
     private fun zombiesArena(): ArenaSettings {
         val world = when (val configured = config.string("arcade.zombies.arena.world", "arcevents_zombies_store")) {
@@ -923,6 +929,7 @@ object ArcEventsReloadPolicy {
         require(candidate.serverId == current.serverId) { "server-id requires a restart" }
         require(candidate.nodeMode == current.nodeMode) { "node-mode requires a restart" }
         require(candidate.playerStateMode == current.playerStateMode) { "player-state.mode requires a restart" }
+        require(candidate.lobbyWorld == current.lobbyWorld) { "player-state.lobby-world requires a restart" }
         require(candidate.hostServer == current.hostServer) { "host-server requires a restart" }
         require(candidate.network.enabled == current.network.enabled) { "network.enabled requires a restart" }
         require(candidate.packetChatIsolationEnabled == current.packetChatIsolationEnabled) {

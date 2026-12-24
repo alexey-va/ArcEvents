@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import net.kyori.adventure.text.Component
 import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Server
 import org.bukkit.World
@@ -38,11 +39,17 @@ import ru.arc.persistence.DurableRecordJournal
 import ru.arc.redis.InMemoryRedis
 import ru.ruscrafting.events.config.ArcEventsConfig
 import ru.ruscrafting.events.config.ArcEventsLocale
+import ru.ruscrafting.events.config.ArenaSettings
+import ru.ruscrafting.events.config.EventBounds
+import ru.ruscrafting.events.config.EventLocation
 import ru.ruscrafting.events.config.NetworkSettings
 import ru.ruscrafting.events.config.NodeMode
+import ru.ruscrafting.events.config.PlayerStateMode
 import ru.ruscrafting.events.domain.apocalypse.ApocalypseLayout
 import ru.ruscrafting.events.domain.apocalypse.ApocalypsePoint
 import ru.ruscrafting.events.domain.apocalypse.ApocalypseWorldLayout
+import ru.ruscrafting.events.paper.ArcEventsGameplayBoundary
+import ru.ruscrafting.events.paper.ArcEventsListener
 import ru.ruscrafting.events.paper.EventWork
 import ru.ruscrafting.events.paper.EventStateProtection
 import ru.ruscrafting.events.network.QueueState
@@ -699,6 +706,71 @@ class ApocalypseColdStartTest : FunSpec({
         }
     }
 
+    for (scenario in listOf("join", "unsafe lobby then retry", "outside bounds", "preserve", "retired world")) {
+        test("a returning expedition with a legacy arcade origin respects arena protection on $scenario") {
+            MockBukkitTestRuntime.open().use { paper ->
+                val plugin = paper.createSimplePlugin("LegacyReturn")
+                val lobby = paper.addSimpleWorld("parkour1")
+                val arena = paper.addSimpleWorld("arcevents_gungame_deadwood")
+                arena.setSpawnLocation(5, 65, 5)
+                val bounds = EventBounds(EventLocation(arena.name, 0.0, 60.0, 0.0), EventLocation(arena.name, 10.0, 70.0, 10.0))
+                val settings = coldSettings(NodeMode.HOST)
+                every { settings.playerStateMode } returns if (scenario == "preserve") PlayerStateMode.PRESERVE else PlayerStateMode.DISPOSABLE
+                every { settings.retiredZombiesWorld } returns if (scenario == "retired world") arena.name else null
+                every { settings.arenas } returns if (scenario == "retired world") emptyList() else listOf(ArenaSettings("deadwood", true, arena.name, "deadwood-v1",
+                    null, null, bounds, emptyList(), emptyList()))
+                every { settings.lobbyWorld } returns if (scenario == "unsafe lobby then retry") arena.name else lobby.name
+                val player = paper.addPlayer("Returning")
+                val original = if (scenario == "outside bounds") Location(arena, 11.0, 65.0, 5.0) else arena.spawnLocation
+                player.teleport(original) shouldBe true
+                player.inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3))
+                val states = PaperPlayerStateService()
+                val origin = states.captureEnvelope(player, 1)
+                player.teleport(lobby.spawnLocation.clone().add(7.0, 0.0, 0.0)) shouldBe true
+                player.inventory.setItem(0, ItemStack.of(Material.BREAD))
+                val record = ApocalypsePlayerRecord(player.uniqueId.toString(), "parkour", ApocalypsePlayerPhase.RETURNING,
+                    origin, states.captureEnvelope(player, 2))
+                val journal = ApocalypseStorage(plugin.dataFolder.toPath())
+                journal.save(record)
+                val boundary = mockk<ArcEventsGameplayBoundary>(relaxed = true)
+                every { boundary.withinProtectedArena(any()) } answers {
+                    firstArg<Location>().let { bounds.contains(it.world.name, it.x, it.y, it.z) }
+                }
+                val guard = ArcEventsListener(boundary, mockk(), mockk())
+                paper.server.pluginManager.registerEvent(PlayerTeleportEvent::class.java, object : Listener {}, EventPriority.HIGHEST,
+                    { _, event -> guard.onTeleport(event as PlayerTeleportEvent) }, plugin)
+                player.teleport(arena.spawnLocation) shouldBe false
+                PaperArcRuntime.installScheduling(plugin)
+                val work = ColdStartWork()
+                try {
+                    val released = mutableListOf<UUID>()
+                    ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(), work, InMemoryRedis(), mockk(),
+                        occupied = { false }, queued = { error("Recovery must not queue") }, returnToOrigin = { _, _ -> false },
+                        sourceLayout = CompletableFuture(), chunkTickets = mockk(), onInventoryReleased = { released += it.uniqueId }
+                    ).use recovery@ { runtime ->
+                        runtime.start()
+                        paper.awaitHostJoins(runtime)
+                        if (scenario == "unsafe lobby then retry" || scenario == "preserve") {
+                            runtime.isBusy(player.uniqueId) shouldBe true
+                            journal.load(player.uniqueId) shouldBe record
+                            player.inventory.getItem(0)?.type shouldBe Material.BREAD
+                            released shouldBe emptyList()
+                            if (scenario == "preserve") return@recovery
+                            every { settings.lobbyWorld } returns lobby.name
+                            runtime.command(player, listOf("apocalypse", "recover")) shouldBe true
+                        }
+                        paper.advanceUntil("verified recovery releases the player") { !runtime.isBusy(player.uniqueId) }
+                        player.location shouldBe if (scenario == "outside bounds") original else lobby.spawnLocation
+                        player.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
+                        journal.load(player.uniqueId) shouldBe record.copy(phase = ApocalypsePlayerPhase.PARKED)
+                        if (scenario != "unsafe lobby then retry") released shouldBe listOf(player.uniqueId)
+                        player.teleport(arena.spawnLocation) shouldBe false
+                    }
+                } finally { work.close(); Tasks.reset() }
+            }
+        }
+    }
+
     test("a cold host protects only expedition inventories and permits an exact origin return before the source exists") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ColdExpedition")
@@ -899,6 +971,7 @@ private fun MockBukkitTestRuntime.awaitHostJoins(runtime: ApocalypseRuntime) {
 
 private fun coldSettings(mode: NodeMode) = mockk<ArcEventsConfig> {
     every { nodeMode } returns mode
+    every { playerStateMode } returns PlayerStateMode.PRESERVE
     every { serverId } returns if (mode == NodeMode.HOST) "parkour" else "spawn"
     every { hostServer } returns "parkour"
     every { network } returns NetworkSettings(true, setOf("parkour", "spawn"), 300, 45, 5, 20, true, true)

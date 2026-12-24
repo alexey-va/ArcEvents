@@ -2,7 +2,7 @@ package ru.ruscrafting.events.domain
 
 import java.util.UUID
 
-enum class ZombiesPhase { INTERMISSION, WAVE, WON, LOST }
+enum class ZombiesPhase { TUNNEL, INTERMISSION, WAVE, WON, LOST }
 enum class ZombiesStatus { ALIVE, DOWNED, WAITING, LEFT }
 enum class ZombieKind(val killPoints: Int, val assistPoints: Int, val damageTaken: Double = 1.0) {
     WALKER(100, 50), RUNNER(125, 50), BRUTE(500, 150),
@@ -72,11 +72,11 @@ data class ZombiesSurvivor(
 )
 
 /** Match-local wave and purchase authority. No persistent currency, drops or external reward callbacks. */
-class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
+class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, private val tunnel: Boolean = false) {
     init { require(roster.size in 1..4); rules.validated() }
     var players: Map<UUID, ZombiesSurvivor> = roster.associateWith { ZombiesSurvivor(selfRevives = if (roster.size == 1) 1 else 0) }
         private set
-    var phase = ZombiesPhase.INTERMISSION
+    var phase = if (tunnel) ZombiesPhase.TUNNEL else ZombiesPhase.INTERMISSION
         private set
     var wave = 0
         private set
@@ -92,10 +92,18 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
     var nextWaveAt = now
         private set
     private var spawned = 0
-    private val active: Boolean get() = phase == ZombiesPhase.INTERMISSION || phase == ZombiesPhase.WAVE
+    val fieldGearEnabled: Boolean get() = tunnel || rules.practice
+    private val active: Boolean get() = phase != ZombiesPhase.WON && phase != ZombiesPhase.LOST
     private val teammates: Int get() = players.values.count { it.status != ZombiesStatus.LEFT } - 1
     private data class MysteryReservation(val weapon: FirearmId, val paid: Int)
     private val mystery = mutableMapOf<UUID, MysteryReservation>()
+
+    fun reachCourtyard(now: Long): Boolean {
+        if (phase != ZombiesPhase.TUNNEL) return false
+        phase = ZombiesPhase.INTERMISSION
+        nextWaveAt = now + PREPARATION_MS
+        return true
+    }
 
     fun tick(now: Long) {
         if (phase == ZombiesPhase.INTERMISSION && now >= nextWaveAt) startWave(wave + 1)
@@ -172,7 +180,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
         if (killer != null && players[killer]?.status == ZombiesStatus.ALIVE) {
             players = players.mapValues { (id, player) ->
                 if (player.status == ZombiesStatus.LEFT) player else {
-                    val materials = if (rules.practice && id == killer) 1 else 0
+                    val materials = if (fieldGearEnabled && id == killer) 1 else 0
                     player.copy(
                         points = player.points.award(if (id == killer) kind.killPoints else kind.assistPoints),
                         copper = player.copper.award(materials),
@@ -192,7 +200,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
 
     fun down(id: UUID, now: Long): Boolean {
         val player = players[id] ?: return false
-        if (phase !in setOf(ZombiesPhase.WAVE, ZombiesPhase.INTERMISSION) || player.status != ZombiesStatus.ALIVE) return false
+        if (!active || player.status != ZombiesStatus.ALIVE) return false
         players = players + (id to player.copy(status = ZombiesStatus.DOWNED,
             selfRevives = (player.selfRevives - 1).coerceAtLeast(0),
             recoveryAt = if (player.selfRevives > 0) now + 3000L else null, bleedOutAt = now + 25_000L))
@@ -202,7 +210,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
 
     fun revive(id: UUID): Boolean {
         val player = players[id] ?: return false
-        if (phase !in setOf(ZombiesPhase.WAVE, ZombiesPhase.INTERMISSION) || player.status != ZombiesStatus.DOWNED) return false
+        if (!active || player.status != ZombiesStatus.DOWNED) return false
         players = players + (id to player.copy(status = ZombiesStatus.ALIVE, recoveryAt = null, bleedOutAt = null))
         return true
     }
@@ -235,7 +243,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
     }
 
     private fun fieldSurvivor(id: UUID): ZombiesSurvivor? =
-        players[id]?.takeIf { rules.practice && it.status == ZombiesStatus.ALIVE }
+        players[id]?.takeIf { fieldGearEnabled && it.status == ZombiesStatus.ALIVE }
 
     fun canBuyGear(id: UUID, gear: ZombiesGear): Boolean {
         val player = fieldSurvivor(id) ?: return false
@@ -308,7 +316,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
     }
 
     fun health(kind: ZombieKind): Double {
-        val round = wave - 1
+        val round = (wave - 1).coerceAtLeast(0)
         val base = when (rules.difficulty) {
             ZombiesDifficulty.CLASSIC -> 18.0 + round * 5
             ZombiesDifficulty.EASY -> minOf(45.0, 14.0 + round * 1.4)
@@ -334,6 +342,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long) {
     }
 
     companion object {
+        const val PREPARATION_MS = 25_000L
         val MYSTERY_WEAPONS = listOf(FirearmId.G36, FirearmId.AEK_971, FirearmId.RPL_20, FirearmId.VEPR_12,
             FirearmId.M1_GARAND, FirearmId.VSS_VINTOREZ, FirearmId.MCMILLAN, FirearmId.DOUBLE_BARREL)
     }

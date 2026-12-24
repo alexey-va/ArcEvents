@@ -171,6 +171,9 @@ open class ArcEventsPlugin : JavaPlugin() {
         saveDefaultConfig()
         listOf("lang/ru.yml", "lang/en.yml", "modules/redis.yml", "apocalypse.yml").forEach(::saveResourceIfMissing)
         settings = ArcEventsConfig.load(root)
+        if (settings.nodeMode == NodeMode.HOST && settings.playerStateMode == PlayerStateMode.DISPOSABLE) {
+            settings.lobbyWorld?.let { server.pluginManager.registerEvents(HostLobbyProtection(it), this) }
+        }
         menuLayouts = ArcEventsMenuLayouts(root)
         ArcEventsLocale.mergeMissingFiles(root)
         ArcEventsLocale.validateFiles(root)

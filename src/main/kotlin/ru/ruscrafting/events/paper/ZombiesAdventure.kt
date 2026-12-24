@@ -64,8 +64,8 @@ class ZombiesAdventure(
         var slamAt: Long = 0, var ingress: ZombiesArenaGenerator.Companion.Window? = null)
     private data class Rescue(val rescuer: UUID, val beganAt: Long)
     private data class Spawn(val location: Location, val window: ZombiesArenaGenerator.Companion.Window? = null)
-    val director = ZombiesDirector(roster.mapTo(linkedSetOf(), Player::getUniqueId), rules, clock())
-    val fieldGearEnabled: Boolean get() = director.rules.practice
+    val director = ZombiesDirector(roster.mapTo(linkedSetOf(), Player::getUniqueId), rules, clock(), tunnel = builderArea != null)
+    val fieldGearEnabled: Boolean get() = director.fieldGearEnabled
     private val roster = roster.associateBy(Player::getUniqueId)
     private val matchKey = NamespacedKey(plugin, "zombies_match")
     private val enemies = linkedMapOf<UUID, Enemy>()
@@ -84,6 +84,8 @@ class ZombiesAdventure(
         { this.roster.values.filter(::belongsTo) },
         { enemies.values.map(Enemy::mob).filter(::enemyPresent) },
         ::hitFromGear, ::claimAirdrop, sounds, particles, builderArea)
+    private val tunnel = builderArea?.let { ZombiesTunnel(it, displays, director) }
+    private val defending get() = builderArea?.defending == true
     private var closed = false
     private var signalled = false
     private var spawnCursor = 0
@@ -155,10 +157,14 @@ class ZombiesAdventure(
             return
         }
         if (before != director.phase && director.phase == ZombiesPhase.WAVE) {
+            if (defending && director.wave == 1) {
+                signs.forEach { it.remove() }
+                signs.clear()
+            }
             roster.values.filter(::belongsTo).forEach { player ->
                 val values = values(player)
                 // The opening countdown already introduced wave one and its first objective.
-                if (director.wave > 1 || director.rules.difficulty == ZombiesDifficulty.INSANE) {
+                if (defending || director.wave > 1 || director.rules.difficulty == ZombiesDifficulty.INSANE) {
                     val subtitle = when {
                         director.rules.difficulty == ZombiesDifficulty.INSANE -> "zombies.field.boss-warning"
                         director.bruteWave -> "zombies.brute-warning"
@@ -174,6 +180,10 @@ class ZombiesAdventure(
         updateDowned(now)
         if (finish()) return
         val survivors = roster.values.filter(::standing)
+        if (director.phase == ZombiesPhase.TUNNEL) {
+            tickTunnel(survivors, now)
+            if (closed) return
+        }
         if (director.phase == ZombiesPhase.WAVE) {
             builderArea?.refreshRoutes(survivors.map(Player::getLocation))
             for (slot in 0 until (survivors.size + 1).coerceAtMost(4)) {
@@ -246,6 +256,52 @@ class ZombiesAdventure(
         finish()
     }
 
+    private fun tickTunnel(survivors: List<Player>, now: Long) {
+        if (survivors.isEmpty()) return
+        val area = requireNotNull(builderArea)
+        val route = requireNotNull(tunnel)
+        if (downLocations.isEmpty() && survivors.all { area.outsideTunnel(it.location) }) {
+            check(director.reachCourtyard(now))
+            area.beginDefense(survivors.map(Player::getLocation))
+            clearTunnel()
+            roster.values.filter(::belongsTo).forEach { player ->
+                signs += displays.spawnText(area.point(41, 73, -32), locale.render("zombies.tunnel.defense", player)).apply {
+                    isVisibleByDefault = false
+                    billboard = Display.Billboard.CENTER
+                    brightness = Display.Brightness(15, 15)
+                    viewRange = 1f
+                    isShadowed = true
+                    showTo(player)
+                }
+                player.showEventOpening(locale.render("zombies.tunnel.defense", player),
+                    locale.render("zombies.tunnel.build", player))
+            }
+            return
+        }
+        route.update(survivors) { point -> spawn(ZombieKind.WALKER, point, null, now) }
+        // Sentries hold their posts. Walking past one within arm's reach is dangerous.
+        for (enemy in enemies.values.toList()) {
+            if (!enemyPresent(enemy.mob)) {
+                enemies.remove(enemy.mob.uniqueId)
+                enemy.mob.remove()
+                continue
+            }
+            if (now < enemy.attackAt) continue
+            val victim = survivors.firstOrNull { standing(it) && it.location.distanceSquared(enemy.mob.location) <= 3.2 &&
+                canSee(enemy.mob, it) } ?: continue
+            enemy.attackAt = now + 1000
+            enemy.mob.swingMainHand()
+            damagePlayer(victim, 2.5, now)
+            if (closed) return
+        }
+    }
+
+    private fun clearTunnel() {
+        tunnel?.close()
+        enemies.values.forEach { it.mob.remove() }
+        enemies.clear()
+    }
+
     private fun needsRelocation(mob: Zombie, target: Player): Boolean {
         if (mob.location.distanceSquared(target.location) > 9) return true
         // Even the last actor, two blocks away behind a sealed wall, must have a way to the party.
@@ -261,7 +317,7 @@ class ZombiesAdventure(
     private fun spawnLocation(players: List<Player>): Spawn? {
         if (players.isEmpty()) return null
         if (builderArea != null) {
-            val positions = builderArea.spawnLocations(players.map(Player::getLocation)).filter { point ->
+            val positions = builderArea.spawnLocations(players.map(Player::getLocation), defense = defending).filter { point ->
                 enemies.values.none { enemy -> enemyPresent(enemy.mob) && enemy.mob.location.distanceSquared(point) < 1.44 }
             }
             return positions.takeIf { it.isNotEmpty() }?.let { Spawn(it[spawnCursor++ % it.size]) }
@@ -344,7 +400,7 @@ class ZombiesAdventure(
         }
         enemies[mob.uniqueId] = Enemy(mob, kind, director.health(kind), point, now, ingress = window)
         if (builderArea != null) roster.values.filter(::belongsTo).forEach { it.showEntity(plugin, mob) }
-        if (particles()) spawnParticle(Particle.SMOKE, point.clone().add(0.0, .4, 0.0), 8, .3, .4, .3, .02)
+        if (director.phase != ZombiesPhase.TUNNEL && particles()) spawnParticle(Particle.SMOKE, point.clone().add(0.0, .4, 0.0), 8, .3, .4, .3, .02)
     }
 
     private fun moveBuilderMobs(area: BuilderZombiesArea) {
@@ -452,6 +508,13 @@ class ZombiesAdventure(
         message(player, "zombies.revived")
     }
 
+    internal fun respawnPoint(): Location? {
+        val area = builderArea?.takeIf { it.defending } ?: return null
+        val positions = roster.values.filter(::standing).map(Player::getLocation).filter(area::outsideTunnel)
+        area.refreshRoutes(positions)
+        return area.dropLocations().firstOrNull() ?: positions.firstOrNull()
+    }
+
     private fun restoreStanding(player: Player) {
         downLocations.remove(player.uniqueId)
         rescues.remove(player.uniqueId)
@@ -464,6 +527,10 @@ class ZombiesAdventure(
 
     fun handleMove(event: PlayerMoveEvent): Boolean {
         val player = event.player
+        if (defending && builderArea != null && belongsTo(player) && builderArea.outsideTunnel(event.from) && !builderArea.outsideTunnel(event.to)) {
+            event.to = event.from.clone().apply { yaw = event.to.yaw; pitch = event.to.pitch }
+            return true
+        }
         val at = downLocations[player.uniqueId]
         if ((at == null && rescues.isEmpty()) || !belongsTo(player)) return false
         if (at == null) {
@@ -528,13 +595,13 @@ class ZombiesAdventure(
     }
 
     private fun damage(player: Player, enemy: Enemy, amount: Double, headshot: Boolean, armorPiercing: Boolean = false) {
-        if (director.phase != ZombiesPhase.WAVE) return
+        if (director.phase != ZombiesPhase.WAVE && director.phase != ZombiesPhase.TUNNEL) return
         enemy.health -= if (armorPiercing) amount else amount * enemy.kind.damageTaken
         if (enemy.health <= 0 && enemies.remove(enemy.mob.uniqueId) != null) {
             val at = enemy.mob.location
             enemy.mob.remove()
             val now = clock()
-            removeEnemy(enemy.kind, player.uniqueId, now)
+            if (director.phase == ZombiesPhase.WAVE) removeEnemy(enemy.kind, player.uniqueId, now)
             killed(player.uniqueId)
             if (enemy.kind == ZombieKind.BLOATER) burstBloater(at, now)
             else if (particles()) spawnParticle(Particle.ASH, at.add(0.0, .8, 0.0), 8, .25, .45, .25, .02)
@@ -589,8 +656,7 @@ class ZombiesAdventure(
     internal fun debugWave(number: Int): Boolean {
         if (!active() || closed || !director.jumpToWave(number, clock())) return false
         blockedSince = null
-        enemies.values.forEach { it.mob.remove() }
-        enemies.clear()
+        clearTunnel()
         return true
     }
 
@@ -637,6 +703,12 @@ class ZombiesAdventure(
     /** Called only for a main-hand right click; the listener still cancels native inventories and block edits. */
     fun interact(player: Player, location: Location?): Boolean {
         if (!belongsTo(player)) return false
+        if (director.phase == ZombiesPhase.TUNNEL && standing(player)) {
+            return requireNotNull(tunnel).interact(player, location) {
+                message(player, "zombies.tunnel.loot")
+                if (sounds()) player.playSound(player.location, Sound.BLOCK_CHEST_OPEN, .7f, 1.15f)
+            }
+        }
         if (fieldGearEnabled && field.interact(player, clock())) return true
         if (mysteryBox != null && (location?.let(mysteryBox::at) == true || mysteryBox.aimedAt(player))) {
             if (standing(player)) mysteryBox.interact(player, clock())
@@ -722,14 +794,22 @@ class ZombiesAdventure(
         director.players[player.uniqueId]?.recoveryAt != null -> "zombies.hud-self-revive"
         director.players[player.uniqueId]?.status == ZombiesStatus.DOWNED -> "zombies.hud-downed"
         director.players[player.uniqueId]?.status == ZombiesStatus.WAITING -> "zombies.hud-waiting"
+        director.phase == ZombiesPhase.TUNNEL -> if (builderArea?.outsideTunnel(player.location) == true)
+            "zombies.tunnel.wait" else "zombies.tunnel.route"
+        defending && director.wave == 0 -> "zombies.tunnel.prepare"
         director.phase == ZombiesPhase.INTERMISSION -> "zombies.hud-intermission"
         else -> "zombies.hud-wave"
     }, player, values(player))
 
     fun secondsRemaining(): Int = ceil((director.nextWaveAt - clock()).coerceAtLeast(0) / 1000.0).toInt()
-    fun progress(): Float = if (director.phase == ZombiesPhase.INTERMISSION)
-        (secondsRemaining().toFloat() / director.rules.intermissionSeconds).coerceIn(0f, 1f)
-        else ((director.pending + director.alive).toFloat() / director.waveSize.coerceAtLeast(1)).coerceIn(0f, 1f)
+    fun progress(): Float = when (director.phase) {
+        ZombiesPhase.TUNNEL -> 1f
+        ZombiesPhase.INTERMISSION -> {
+            val duration = if (defending && director.wave == 0) ZombiesDirector.PREPARATION_MS / 1000 else director.rules.intermissionSeconds.toLong()
+            (secondsRemaining().toFloat() / duration).coerceIn(0f, 1f)
+        }
+        else -> ((director.pending + director.alive).toFloat() / director.waveSize.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
 
     private fun values(player: Player): Map<String, Component> {
         val state = director.players.getValue(player.uniqueId)
@@ -741,6 +821,8 @@ class ZombiesAdventure(
     }
 
     fun disconnect(player: Player, restored: Boolean = false) {
+        tunnel?.hide(player)
+        signs.forEach { it.hideFrom(player) }
         field.disconnect(player)
         mysteryBox?.cancel(player.uniqueId, technical = false)
         director.disconnect(player.uniqueId)
@@ -780,8 +862,7 @@ class ZombiesAdventure(
         mysteryBox?.close()
         barricades?.close()
         field.close()
-        enemies.values.forEach { it.mob.remove() }
-        enemies.clear()
+        clearTunnel()
         signs.forEach { it.remove() }
         signs.clear()
         roster.values.filter { director.players[it.uniqueId]?.status != ZombiesStatus.LEFT }.forEach { player ->

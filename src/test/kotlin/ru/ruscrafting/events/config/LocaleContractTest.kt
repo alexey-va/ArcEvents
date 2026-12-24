@@ -18,8 +18,8 @@ class LocaleContractTest : StringSpec({
             descriptor.stringList("commands.arcevents.aliases") shouldBe listOf("events")
             listOf("ru", "en").forEach { language ->
                 val locale = Config(root, "lang/$language.yml")
-                locale.string("command.help").contains("/arcevents") shouldBe true
-                locale.string("command.help").contains("/events") shouldBe true
+                locale.string("command.events-help").contains("/arcevents") shouldBe true
+                locale.string("command.events-help").contains("/events") shouldBe true
                 Regex("""/ae\b""").containsMatchIn(Files.readString(root.resolve("lang/$language.yml"))) shouldBe false
             }
         } finally {

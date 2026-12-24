@@ -369,7 +369,8 @@ class ArcEventsMenu(
             "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers),
         )))
         inventory.setItem(element(view, "fishing"), item(Material.FISHING_ROD, player, "arcade.fishing-name", "arcade.fishing-lore"))
-        inventory.setItem(element(view, "zombies"), item(Material.ZOMBIE_HEAD, player, "arcade.zombies-name", "arcade.zombies-lore"))
+        val zombies = settings().zombiesEntryKey
+        inventory.setItem(element(view, "zombies"), item(Material.ZOMBIE_HEAD, player, "$zombies-name", "$zombies-lore"))
         inventory.setItem(element(view, "apocalypse"), item(Material.COPPER_GRATE, player, "apocalypse.menu-name", "apocalypse.menu-lore"))
         inventory.setItem(element(view, "statistics"), item(Material.WRITABLE_BOOK, player, "menu.main.stats-name", "menu.main.stats-lore"))
         inventory.setItem(element(view, "help"), item(Material.KNOWLEDGE_BOOK, player, "menu.main.help-name", "menu.main.help-lore"))
@@ -405,6 +406,13 @@ class ArcEventsMenu(
     private fun openArcade(player: Player, mode: EventMode, feedback: String? = null, leaveMatchId: String? = null) {
         if (mode == EventMode.FISHING) {
             openFishing(player)
+            return
+        }
+        if (settings().networkModeDisabled(mode) && !service.isBuilderZombiesParticipant(player.uniqueId)) {
+            pendingDialogLoads.remove(player.uniqueId)
+            if (!eventDialogs.open(player, EventsView.Arcade(mode))) {
+                locale.lore("arcade.zombies-practice-lore", player).forEach(player::sendEventMessage)
+            }
             return
         }
         if (leaveMatchId != null && player.uniqueId in pendingDialogLoads) return
@@ -540,6 +548,7 @@ class ArcEventsMenu(
         val view = EventsView.Arcade(mode)
         if (slot == element(view, "back")) { open(player, EventsView.Main); return }
         if (slot == element(view, "help")) { if (nativePresentation) eventDialogs.openRules(player, mode); return }
+        if (settings().networkModeDisabled(mode)) return openArcade(player, mode)
         if (pendingArcadeActions.containsKey(player.uniqueId)) return
         if (slot !in setOf(element(view, "center"), element(view, "right"), ZOMBIES_SOLO_SLOT, ADMIN_SOLO_SLOT)) return
         if (slot == ZOMBIES_SOLO_SLOT && mode != EventMode.ZOMBIES) return

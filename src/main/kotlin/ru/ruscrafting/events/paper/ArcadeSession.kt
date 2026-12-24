@@ -180,10 +180,15 @@ class ArcadeSession(
                 EventMode.GUN_GAME, EventMode.CROWN -> locale.render("opening.${match.mode.id}-title", player)
                 EventMode.DISASTERS -> locale.render("opening.disasters-title", player, mapOf("hazard" to hazardName(player)))
                 EventMode.FISHING -> locale.render("opening.fishing-title", player)
-                EventMode.ZOMBIES -> locale.render("zombies.wave-title", player, mapOf("wave" to locale.text(1), "total" to locale.text(zombiesRules().waves)))
+                EventMode.ZOMBIES -> if (builderZombiesArea != null) locale.render("zombies.tunnel.title", player)
+                    else locale.render("zombies.wave-title", player, mapOf("wave" to locale.text(1), "total" to locale.text(zombiesRules().waves)))
                 EventMode.TTT, EventMode.BREACH -> error("This mode owns its introduction")
             }
-            val objective = if (match.mode == EventMode.DISASTERS) "arcade.hazard-${hazardId()}-guide" else "opening.${match.mode.id}"
+            val objective = when {
+                builderZombiesArea != null -> "zombies.tunnel.objective"
+                match.mode == EventMode.DISASTERS -> "arcade.hazard-${hazardId()}-guide"
+                else -> "opening.${match.mode.id}"
+            }
             player.showEventOpening(title, locale.render(objective, player))
         }
         updateHud(match)
@@ -307,7 +312,11 @@ class ArcadeSession(
                                 val spectator = player.gameMode == GameMode.SPECTATOR
                                 runtime.reviveZombies(player.uniqueId)
                                 resetPlayer(player)
-                                if (spectator) spawn(player)
+                                if (spectator) {
+                                    val nearby = zombies?.respawnPoint()
+                                    if (nearby != null) teleport(player, EventLocation(nearby.world.name, nearby.x, nearby.y, nearby.z, -90f, 0f))
+                                    else spawn(player)
+                                }
                             }, hurt = ::hurt, killed = runtime::recordZombieKill,
                             complete = { won ->
                                 if (current?.matchId == match.matchId && current?.phase == MatchPhase.ACTIVE) {
@@ -926,6 +935,7 @@ class ArcadeSession(
         ?.mapNotNull { plugin.server.getPlayer(it.playerId)?.takeIf(Player::isOnline) }.orEmpty()
     private fun hazardId(): String = DisasterHazard.forRound(requireNotNull(current).disasterRound).id
     private fun hazardName(player: Player) = locale.render("arcade.hazard-${hazardId()}", player)
-    private fun modeName(player: Player) = locale.render("arcade.${requireNotNull(current).mode.id}-name", player)
+    private fun modeName(player: Player) = locale.render(
+        if (builderZombiesArea != null) "zombies.builder-guide.title" else "arcade.${requireNotNull(current).mode.id}-name", player)
     private fun broadcast(key: String, values: Map<String, Component>) = online().forEach { it.sendEventMessage(locale.render(key, it, values)) }
 }

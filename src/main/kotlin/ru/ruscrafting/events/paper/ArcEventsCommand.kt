@@ -40,13 +40,14 @@ class ArcEventsCommand internal constructor(
     private val selectedAdminArenas = mutableMapOf<Pair<String, EventMode>, String>()
 
     private val adminModes = EventMode.entries.map(EventMode::id) + "apocalypse"
+    private val startModes get() = EventMode.entries.filterNot(settings()::networkModeDisabled).map(EventMode::id)
     private val modeNames = mapOf("modes" to Component.text(adminModes.chunked(4).joinToString(",\n  ") { it.joinToString() }))
 
     private fun CommandSender.isLocalConsole() = this is ConsoleCommandSender && this !is RemoteConsoleCommandSender
     private fun CommandSender.canManageEvents() =
         (isLocalConsole() || (this is Player && isOnline)) && hasPermission("arcevents.admin")
 
-    private fun help(sender: CommandSender) = locale.render("command.help", sender)
+    private fun help(sender: CommandSender) = locale.render("command.events-help", sender)
         .append(Component.newline()).append(locale.render("command.crown-help", sender))
         .append(Component.newline()).append(locale.render("command.breach-help", sender))
 
@@ -140,7 +141,7 @@ class ArcEventsCommand internal constructor(
                 } else emptyList()
                 "start" -> when {
                     sender !is Player -> emptyList()
-                    settings().eventControls.creatorControlsEnabled || sender.hasPermission("arcevents.start") || sender.hasPermission("arcevents.admin") -> EventMode.entries.map(EventMode::id)
+                    settings().eventControls.creatorControlsEnabled || sender.hasPermission("arcevents.start") || sender.hasPermission("arcevents.admin") -> startModes
                     else -> listOf(EventMode.FISHING.id)
                 }
                 "admin" -> listOf("status", "player", "network", "arenas", "arena", "recovery", "start", "stop", "reload", "recover", "sound", "guide", "apocalypse-reset-plan", "apocalypse-reset") +
@@ -167,10 +168,11 @@ class ArcEventsCommand internal constructor(
         if (args.size == 3 && root in setOf("qa", "admin") && action == "player") return servicePlayerNames()
         if (root == "admin") {
             if (action == "zombies") return zombiesPracticeCompletions(sender, args, admin = true)
-            if (args.size == 3 && (action == "menu" || action == "solo") && sender is Player) return adminModes
+            if (args.size == 3 && action == "menu" && sender is Player) return adminModes
+            if (args.size == 3 && action == "solo" && sender is Player) return startModes + "apocalypse"
             if (args.size == 3 && action == "gun" && sender is Player) return listOf("default")
             if (args.size == 3 && action == "guide") return plugin.server.onlinePlayers.map { it.name }
-            if (args.size == 3 && action == "start") return EventMode.entries.map(EventMode::id)
+            if (args.size == 3 && action == "start") return startModes
             if (args.size == 4 && action == "start") return parseMode(args[2])?.let { arenaIds(it, includeAuto = true) }.orEmpty()
             if (args.size == 3 && action == "arena") return arenaIds(includeAuto = true)
             if (args.size == 4 && action == "arena") return EventMode.entries.map(EventMode::id)
@@ -316,8 +318,9 @@ class ArcEventsCommand internal constructor(
                     args.size != 2 -> sender.sendEventMessage(locale.render("admin.practice-choice", sender, modeNames))
                     id.equals("apocalypse", true) -> if (apocalypse != null) apocalypse.enter(tester)
                         else sender.sendEventMessage(locale.render("apocalypse.unavailable", sender))
-                    mode != null -> sendStartResult(tester, StartMessageAudience.PLAYER, mode = mode,
-                        operation = service.startSoloTest(tester, mode))
+                    mode != null -> sendStartResult(tester, StartMessageAudience.PLAYER, mode = mode) {
+                        service.startSoloTest(tester, mode)
+                    }
                     else -> sender.sendEventMessage(locale.render("admin.practice-choice", sender, modeNames))
                 }
             }
@@ -523,7 +526,7 @@ class ArcEventsCommand internal constructor(
     ) {
         val action = args.firstOrNull()?.lowercase()
         if (action == null || admin && action == "help" && args.size == 1) {
-            return reply(locale.render(if (admin) "admin.zombies-usage" else "qa.zombies-usage", sender))
+            return reply(locale.render(if (admin) "admin.zombies-practice-usage" else "qa.zombies-usage", sender))
         }
         if (action == "status" && args.size == 1) {
             return reply(Component.text(service.zombiesPracticeStatus()))
@@ -534,6 +537,8 @@ class ArcEventsCommand internal constructor(
                 ?: return debugResult(sender, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
             val tester = player(sender) ?: return
             val builder = service.isBuilderZombiesWorld(tester)
+            if (!builder && settings().networkModeDisabled(EventMode.ZOMBIES))
+                return locale.lore("arcade.zombies-practice-lore", tester).forEach(reply)
             val start = if (args.size == 2) service.startZombiesPractice(tester, difficulty) else {
                 if (!builder) {
                     return debugResult(tester, startAction, DebugMutationResult.BUILDER_AREA_UNAVAILABLE, reply)
@@ -675,9 +680,14 @@ class ArcEventsCommand internal constructor(
         audience: StartMessageAudience,
         preferredArenaId: String? = null,
         mode: EventMode = EventMode.TTT,
-        operation: java.util.concurrent.CompletableFuture<ReservationStartResult> = service.startFromQueue(sender as? Player, preferredArenaId, mode),
+        operation: () -> java.util.concurrent.CompletableFuture<ReservationStartResult> = {
+            service.startFromQueue(sender as? Player, preferredArenaId, mode)
+        },
     ) {
-        operation.thenAccept { result ->
+        if (settings().networkModeDisabled(mode)) {
+            return locale.lore("arcade.zombies-practice-lore", sender).forEach(sender::sendEventMessage)
+        }
+        operation().thenAccept { result ->
             Tasks.scheduler.runSync {
                 if (sender is Player && !sender.isOnline) return@runSync
                 if (result == ReservationStartResult.STARTED && audience == StartMessageAudience.ADMIN) {

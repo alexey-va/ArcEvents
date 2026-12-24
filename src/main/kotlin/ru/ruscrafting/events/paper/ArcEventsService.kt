@@ -2059,7 +2059,7 @@ class ArcEventsService(
     internal fun toggleBuilderZombiesReady(player: Player) {
         val id = player.uniqueId
         val key = when {
-            !isBuilderZombiesWorld(player) -> "zombies.builder-ready-world"
+            !isBuilderZombiesWorld(player) -> "zombies.builder-ready-spawn"
             isBuilderZombiesParticipant(id) -> "zombies.builder-ready-active"
             builderReady.remove(id) -> {
                 cancelBuilderOpening(id)

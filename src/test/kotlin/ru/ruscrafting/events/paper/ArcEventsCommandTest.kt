@@ -309,6 +309,29 @@ class ArcEventsCommandTest : StringSpec({
         verify(exactly = 0) { zombiesService.debugStartLocalAsync(any(), any(), any()) }
     }
 
+    "closed Zombies commands explain the gate without starting a queue or private Parkour test" {
+        val player = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
+            every { hasPermission(any<String>()) } returns true
+        }
+        val closed = mockk<ArcEventsConfig>(relaxed = true) {
+            every { networkModeDisabled(EventMode.ZOMBIES) } returns true
+        }
+        val local = mockk<ArcEventsService>(relaxed = true)
+        val locale = mockk<ArcEventsLocale>(relaxed = true)
+        val scoped = ArcEventsCommand(plugin, local, mockk(), mockk(), locale, { closed },
+            { CompletableFuture.completedFuture(Result.success(Unit)) })
+        for (prefix in listOf(arrayOf("start"), arrayOf("admin", "start"), arrayOf("admin", "solo"))) {
+            scoped.onTabComplete(player, command, "events", prefix + "z") shouldBe emptyList()
+            scoped.onCommand(player, command, "events", prefix + "zombies") shouldBe true
+        }
+        scoped.onCommand(player, command, "events", arrayOf("admin", "zombies", "start", "easy")) shouldBe true
+        verify(exactly = 4) { locale.lore("arcade.zombies-practice-lore", player) }
+        verify(exactly = 0) { local.startFromQueue(any(), any(), any()) }
+        verify(exactly = 0) { local.startSoloTest(any(), any()) }
+        verify(exactly = 0) { local.startZombiesPractice(any(), any()) }
+    }
+
     "Zombies ready routes only an exact player command and completes only in the builder world" {
         val player = mockk<Player>(relaxed = true) {
             every { isOnline } returns true

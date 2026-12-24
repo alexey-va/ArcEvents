@@ -39,6 +39,7 @@ import ru.arc.paper.chunk.PaperChunkTicketRegistry
 import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.playerstate.PaperPlayerStateEnvelope
+import ru.arc.paper.playerstate.PaperPlayerStateSnapshot
 import ru.arc.paper.playerstate.PaperLocationSnapshot
 import ru.arc.persistence.DurableRecordJournal
 import ru.arc.redis.RedisOperations
@@ -1195,6 +1196,28 @@ class ApocalypseRuntime internal constructor(
         } }
     }
 
+    private fun recoveryOrigin(envelope: PaperPlayerStateEnvelope): PaperPlayerStateSnapshot {
+        val snapshot = PaperPlayerStateCodec().decode(envelope)
+        val settings = config()
+        if (!host || settings.playerStateMode != PlayerStateMode.DISPOSABLE) return snapshot
+
+        // Old host receipts can point inside a released match. Only adjust the verified restore target,
+        // leaving the durable origin intact for any replay after a failed native save.
+        fun inArena(world: String, x: Double, y: Double, z: Double) =
+            settings.arenas.any { it.enabled && it.bounds?.contains(world, x, y, z) == true } ||
+                settings.retiredZombiesWorld == world
+        val at = snapshot.location
+        val worldName = plugin.server.getWorld(at.worldId)?.name ?: at.worldName
+        if (!inArena(worldName, at.x, at.y, at.z)) return snapshot
+
+        val lobby = requireNotNull(settings.lobbyWorld?.let { plugin.server.getWorld(it) }) { "Lobby world is not loaded" }
+        val spawn = lobby.spawnLocation
+        check(lobby.name != (parent ?: this).options.world && !lobby.name.startsWith(CAMPAIGN_WORLD_PREFIX) &&
+            !inArena(lobby.name, spawn.x, spawn.y, spawn.z)) { "Lobby spawn is inside an event" }
+        return snapshot.copy(location = PaperLocationSnapshot(lobby.uid, lobby.name,
+            spawn.x, spawn.y, spawn.z, spawn.yaw, spawn.pitch), fallDistance = 0f)
+    }
+
     private fun recoverOrigin(player: Player, record: ApocalypsePlayerRecord, requestedTeleport: (() -> Boolean)? = null,
         afterJoin: (() -> Unit)? = null) {
         if (!currentPlayer(player)) return
@@ -1206,7 +1229,7 @@ class ApocalypseRuntime internal constructor(
         moving += player.uniqueId
         try {
             player.getAttribute(Attribute.MOVEMENT_SPEED)?.removeModifier(infectionSpeed)
-            playerStates.restoreAndVerify(player, requireNotNull(record.origin), null) { p, at -> p.teleport(at) }
+            playerStates.restoreAndVerify(player, recoveryOrigin(requireNotNull(record.origin)))
             player.persistentDataContainer.remove(nativeSession)
             // Joining from a staff visit captures the normal inventory at its location in this world.
             if (player.world.name == (parent ?: this).options.world && player.hasPermission("arcevents.admin"))

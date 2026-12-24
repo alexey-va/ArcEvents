@@ -15,8 +15,9 @@ Standalone Kotlin/Paper plugin for network-wide RusCrafting custom events.
   network messages independent of Bukkit.
 - For network matches, a `RELAY` node advertises, queues, and routes. The
   configured `HOST` is the sole network match and inventory authority.
-  Spawn and Parkour also support private, self-enrolled Zombies administrator practice
-  in `builder_flat` using the practice journal. This practice has no network
+  While the Zombies map is under construction, keep `arcade.zombies.arena.enabled`
+  false on all production nodes. Only Spawn supports private administrator
+  practice with opt-in guests in `builder_flat`. This practice uses the journal, has no network
   route or statistics and must never edit a block in the builder world.
 - Capture the complete player-state batch with `PaperPlayerStateService` and
   commit it through `DurableRecordJournal` before teleporting, clearing, or

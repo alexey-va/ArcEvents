@@ -18,6 +18,39 @@ import java.util.Locale
 import java.util.UUID
 
 class ZombiesDialogModelTest : StringSpec({
+    "closed Zombies shows the invitation requirement in both locales with no public or admin start" {
+        val root = Files.createTempDirectory("zombies-closed-")
+        try {
+            Files.writeString(root.resolve("config.yml"), """
+                server-id: survival
+                locale: {default: ru, use-client-locale: true}
+                ui: {dialogs-enabled: true}
+                arcade: {zombies: {arena: {enabled: false}}}
+            """.trimIndent())
+            val settings = ArcEventsConfig.load(root)
+            val locale = ArcEventsLocale(root) { settings }
+            val player = mockk<Player>(relaxed = true)
+            every { player.hasPermission("arcevents.admin") } returns true
+            val service = mockk<ArcEventsService>(relaxed = true)
+            every { service.snapshot() } returns ServiceSnapshot("survival", NodeMode.RELAY, "parkour", true, true, true, null, 1, null, null, 0, 0, 0, 0, 0, 0)
+            val displayed = mutableListOf<PaperDialogScreen>()
+            val menu = ArcEventsDialogMenu(mockk(), service, locale, { settings }, { _, _, _ -> error("Unexpected action") },
+                ClientProtocolResolver { MIN_DIALOG_PROTOCOL }, mainSlot = { 15 }) { _, screen, _, _, _ -> displayed += screen }
+            val plain = PlainTextComponentSerializer.plainText()
+            for ((language, invitation) in listOf(Locale.forLanguageTag("ru") to "по приглашению на Спавне", Locale.US to "by invitation only")) {
+                every { player.locale() } returns language
+                menu.open(player, EventsView.Main) shouldBe true
+                val card = displayed.last().buttons.single { it.id.value == "action_arcade_zombies_practice_name" }
+                plain.serialize(requireNotNull(card.tooltip)).contains(invitation) shouldBe true
+                menu.open(player, EventsView.Arcade(EventMode.ZOMBIES)) shouldBe true
+                val details = displayed.last()
+                details.buttons.isEmpty() shouldBe true
+                (details.exitButton != null) shouldBe true
+                plain.serialize(details.body.single().text).contains(invitation) shouldBe true
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "native zombies guide has localized rules and context-correct join start leave controls" {
         val root = Files.createTempDirectory("zombies-dialog-")
         try {

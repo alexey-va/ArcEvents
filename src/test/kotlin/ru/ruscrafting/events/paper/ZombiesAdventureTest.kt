@@ -41,12 +41,103 @@ import ru.ruscrafting.events.domain.ZombieKind
 import ru.ruscrafting.events.domain.ZombiesDifficulty
 import ru.ruscrafting.events.domain.ZombiesGear
 import ru.ruscrafting.events.domain.ZombiesOffer
+import ru.ruscrafting.events.domain.ZombiesPhase
 import ru.ruscrafting.events.domain.ZombiesRules
 import ru.ruscrafting.events.domain.ZombiesStatus
 import java.util.UUID
 import java.util.function.Consumer
 
 class ZombiesAdventureTest : StringSpec({
+    "sentries stay ahead until the last survivor crosses the actual tunnel exit, then defense starts once" {
+        withZombieController(multiplayer = true, builder = true) { f ->
+            val area = requireNotNull(f.builderArea)
+            val game = f.game
+            game.start()
+            game.tick()
+            val guards = f.mobs.associateWith { it.location }
+            guards.isNotEmpty() shouldBe true
+            guards.values.all { it.x > f.at.x && it.distanceSquared(f.at) >= 64 } shouldBe true
+            f.now = 90_000
+            game.tickEffects()
+            game.tick()
+            game.director.phase shouldBe ZombiesPhase.TUNNEL
+            game.director.pending shouldBe 0
+            f.mobs.associateWith { it.location } shouldBe guards
+            val sentry = f.mobs.first()
+            val initial = game.director.players
+            game.hitByFirearm(f.player, sentry, FirearmHit(sentry.location.toVector(), false), 999.0, f.match.toString()) shouldBe true
+            game.director.players shouldBe initial
+            game.director.completedWaves shouldBe 0
+            f.at = area.point(-7, 70, -32)
+            game.tick()
+            game.director.phase shouldBe ZombiesPhase.TUNNEL
+            f.at = area.point(-6, 70, -32)
+            game.tick()
+            game.director.phase shouldBe ZombiesPhase.INTERMISSION
+            f.mobs.none(game::ownsBuilderMob) shouldBe true
+            for (z in listOf(-32, -27)) {
+                f.at = area.point(-6, 70, z)
+                area.outsideTunnel(requireNotNull(game.respawnPoint())) shouldBe true
+                area.dropLocations().all(area::outsideTunnel) shouldBe true
+            }
+            f.at = area.point(41, 70, -32)
+            f.now += 24_999
+            game.tick()
+            game.director.wave shouldBe 0
+            f.now++
+            game.tick()
+            game.director.wave shouldBe 1
+            val attackers = f.mobs.filter(game::ownsBuilderMob)
+            attackers.isNotEmpty() shouldBe true
+            attackers.all { area.outsideTunnel(it.location) && it.location.distanceSquared(f.at) >= 144 } shouldBe true
+            game.tickEffects()
+            f.blockWrites shouldBe 0
+        }
+    }
+
+    "lit caches accept one direct or unobstructed roof click per survivor without opening an inventory" {
+        withZombieController(multiplayer = true, builder = true) { f ->
+            val area = requireNotNull(f.builderArea)
+            val game = f.game
+            val guest = requireNotNull(f.teammate)
+            val chest = area.point(-76, 71, -35)
+            val hidden = area.point(-58, 71, -35)
+            val target = area.point(-59, 72, -35).add(0.0, .9, 0.0)
+            fun seed(at: Location) = f.block(at.blockX, at.blockY, at.blockZ).seed(Material.CHEST)
+            seed(chest)
+            seed(hidden)
+            game.start()
+            f.at = area.point(-79, 70, -35)
+            f.at.direction = chest.toVector().subtract(f.player.eyeLocation.toVector())
+            every { guest.eyeLocation } answers { f.player.eyeLocation }
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns
+                RayTraceResult(chest.toVector(), chest.block, BlockFace.WEST)
+            game.tick()
+            val marker = f.boards.single()
+            verify { marker.isGlowing = true; marker.showTo(f.player); marker.showTo(guest) }
+            repeat(2) { game.interact(f.player, chest) shouldBe true }
+            verify { marker.hideFrom(f.player) }
+            verify(exactly = 0) { marker.hideFrom(guest) }
+            game.director.players.getValue(f.player.uniqueId).points shouldBe 900
+            game.director.players.getValue(guest.uniqueId).points shouldBe 500
+            game.interact(guest, chest) shouldBe true
+            game.director.players.getValue(guest.uniqueId).points shouldBe 900
+            f.at = area.point(-62, 70, -35)
+            f.at.direction = target.toVector().subtract(f.player.eyeLocation.toVector())
+            game.tick()
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns
+                RayTraceResult(f.player.eyeLocation.toVector(), f.at.block, BlockFace.WEST)
+            game.interact(f.player, null) shouldBe false
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
+            repeat(2) { game.interact(f.player, null) shouldBe true }
+            val wallet = game.director.players.getValue(f.player.uniqueId)
+            listOf(wallet.points, wallet.iron, wallet.copper, wallet.powder) shouldBe listOf(1300, 2, 2, 4)
+            game.close()
+            f.boards.forEach { verify(exactly = 1) { it.remove() } }
+            f.blockWrites shouldBe 0
+        }
+    }
+
     "builder practice spawns and pursues locally with private actors, gear and airdrops without touching the terrain" {
         withZombieController(builder = true) { f ->
             val area = requireNotNull(f.builderArea)
@@ -298,6 +389,7 @@ class ZombiesAdventureTest : StringSpec({
     "losing all tunnel approaches closes an empty wave once without loading or modifying the terrain" {
         withZombieController(builder = true) { f ->
             f.game.start()
+            f.game.debugWave(1) shouldBe true
             every { f.world.isChunkLoaded(any<Int>(), any<Int>()) } returns false
             f.now = 15_000
             f.game.tick()
@@ -689,7 +781,12 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
             super.setBlockData(data, applyPhysics)
         }
     }
-    fun startWave() { game.start(); now = 15_000; game.tick() }
+    fun startWave() {
+        game.start()
+        if (builder) game.debugWave(1) shouldBe true
+        now = 15_000
+        game.tick()
+    }
     fun fundBox() {
         startWave()
         mobs.take(2).forEach { game.hitByFirearm(player, it, FirearmHit(it.location.toVector(), false), 1000.0, match.toString()) }

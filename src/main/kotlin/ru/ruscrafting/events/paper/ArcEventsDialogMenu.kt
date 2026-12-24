@@ -32,6 +32,9 @@ internal const val LEAVE_QUEUE_SLOT = 1001
 internal const val LEAVE_MATCH_SLOT = 1002
 internal const val ADMIN_SOLO_SLOT = 1003
 internal const val MODE_ADMIN_SLOT = 1004
+internal val ArcEventsConfig.zombiesEntryKey: String
+    get() = if (zombiesArenaEnabled) "arcade.zombies" else "arcade.zombies-practice"
+
 private val WHITE_COLOR = TextColor.fromHexString("#ffffff")!!
 private val GREEN_COLOR = TextColor.fromHexString("#9bd48d")!!
 private val BLUE_COLOR = TextColor.fromHexString("#92bed8")!!
@@ -95,6 +98,7 @@ private val NATIVE_DESTINATIONS = mapOf(
     "arcade.disasters-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.fishing-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.zombies-name" to NativeButtonRole.ACTIVITY_DESTINATION,
+    "arcade.zombies-practice-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "apocalypse.menu-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "apocalypse.campaign.friend-name" to NativeButtonRole.PLAYER_DESTINATION,
     "menu.main.stats-name" to NativeButtonRole.PERSONAL_DESTINATION,
@@ -155,6 +159,12 @@ internal class ArcEventsDialogMenu(
             EventsView.EventHelp -> { openRules(player, EventMode.TTT); return true }
             EventsView.Statistics -> statistics(player)
             EventsView.Apocalypse -> apocalypse(player)
+            EventsView.Arcade(EventMode.ZOMBIES) -> {
+                if (settings().zombiesArenaEnabled) return false
+                screen(player, "arcade.zombies-practice-name", listOf(
+                    panel(player, listOf("arcade.zombies-practice-lore"), skin = CatalogMode.ZOMBIES.skin),
+                ), emptyList(), 1, "events.zombies")
+            }
             else -> return false
         }
         show(player, view, screen)
@@ -223,7 +233,7 @@ internal class ArcEventsDialogMenu(
             add(entry("disasters", "arcade.disasters",
                 mapOf("queue" to locale.text(state.queueSize), "minimum" to locale.text(settings().arcade.rules(EventMode.DISASTERS).minimumPlayers))))
             add(entry("fishing", "arcade.fishing"))
-            add(entry("zombies", "arcade.zombies"))
+            add(entry("zombies", settings().zombiesEntryKey))
             add(entry("apocalypse", "apocalypse.menu"))
             add(entry("statistics", "menu.main.stats"))
             add(entry("help", "menu.main.help"))

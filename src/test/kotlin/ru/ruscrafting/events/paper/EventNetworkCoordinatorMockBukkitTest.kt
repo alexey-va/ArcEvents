@@ -400,6 +400,50 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
         }
     }
 
+    test("closed Zombies rejects stale solo, team and admin starts without creating or resuming a Parkour route") {
+        failOnUnsupportedMockBukkitOperation {
+            for (relay in listOf(true, false)) {
+                EventNetworkCoordinatorFixture(
+                    relay = relay, zombiesEnabled = false, combatArenas = if (relay) listOf("zombies") else listOf("test"),
+                    advertisedModes = listOf(EventMode.ZOMBIES, EventMode.FISHING),
+                ).use { f ->
+                    f.start()
+                    val player = f.addPlayer("ClosedZombies")
+                    val network = f.coordinator
+                    network.hostAvailable(EventMode.FISHING) shouldBe true
+                    network.selectableArenaIds(EventMode.ZOMBIES) shouldBe emptyList()
+                    f.await(network.join(player, EventMode.ZOMBIES)) shouldBe false
+                    f.await(network.reserveZombiesSolo(player)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                    f.await(network.reserveNow(player, mode = EventMode.ZOMBIES)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                    f.queueEntry(player) shouldBe null
+                    player.isOp = true
+                    f.await(network.reservePractice(player, EventMode.ZOMBIES)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                    f.await(network.reserveNow(mode = EventMode.ZOMBIES)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                    if (relay) {
+                        val late = f.addPlayer("DelayedZombie")
+                        val oldMatch = UUID.randomUUID()
+                        f.seedZombies(late, oldMatch)
+                        f.queueEntry(late)?.state shouldBe QueueState.RESERVED
+                        f.publishRoute(oldMatch, late, "parkour")
+                        f.tick(5)
+                        f.seedMatched(player, UUID.randomUUID())
+                        val before = f.queueEntry(player)
+                        f.await(network.reserveZombiesSolo(player)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                        f.await(network.reservePractice(player, EventMode.ZOMBIES)) shouldBe ReservationStartResult.ARENA_UNAVAILABLE
+                        f.queueEntry(player) shouldBe before
+                    } else {
+                        f.queuePlayer(player, "survival")
+                        f.publishSoloStart(player, "survival")
+                        f.tick(5)
+                        f.queueEntry(player)?.state shouldBe QueueState.QUEUED
+                    }
+                    f.reservations shouldBe emptyList()
+                    verify(exactly = 0) { f.transfer.connect(any(), any()) }
+                }
+            }
+        }
+    }
+
     test("solo Zombies starts only the requester and repeated clicks keep queued peers untouched") {
         failOnUnsupportedMockBukkitOperation {
             EventNetworkCoordinatorFixture().use { fixture ->
@@ -1142,6 +1186,7 @@ private class EventNetworkCoordinatorFixture(
     private val combatArenas: List<String> = listOf("test"),
     deadwoodTemplate: String = "deadwood-v1",
     weaponsEnabled: Boolean = true,
+    zombiesEnabled: Boolean = true,
     private val relay: Boolean = false,
     private val advertisedModes: List<EventMode> = listOf(EventMode.FISHING),
     private val disposable: Boolean = false,
@@ -1184,7 +1229,8 @@ private class EventNetworkCoordinatorFixture(
                 maximum: '88,102,87'
                 spawns: ['43.5,68,47.5']
         """.trimIndent() + "\n"
-        val configured = baseConfig.replace("weapons:\n  enabled: true", "weapons:\n  enabled: $weaponsEnabled") + layout
+        val configured = baseConfig.replace("weapons:\n  enabled: true", "weapons:\n  enabled: $weaponsEnabled")
+            .replace("      world: arcevents_zombies_store", "      enabled: $zombiesEnabled\n      world: arcevents_zombies_store") + layout
         Files.writeString(configPath, if (disposable) configured.replace("mode: PRESERVE", "mode: DISPOSABLE") else configured)
         copyResource("lang/ru.yml")
         copyResource("lang/en.yml")
@@ -1270,6 +1316,12 @@ private class EventNetworkCoordinatorFixture(
     fun publishSoundChange(origin: String) {
         redisStore.simulateExternalMessage(RedisEventNetworkRepository.EVENT_CHANNEL,
             Gson().toJson(EventNetworkMessage.create(EventNetworkSignal.FIREARM_SOUND_CHANGED, nowMs)), origin)
+    }
+
+    fun seedZombies(player: org.bukkit.entity.Player, matchId: UUID) {
+        queuePlayer(player)
+        repository.reserveForRequester(matchId, "parkour", player.uniqueId, settings.serverId, nowMs, 45_000L,
+            EventMode.ZOMBIES.id).get(5, TimeUnit.SECONDS)
     }
 
     fun seedMatched(player: org.bukkit.entity.Player, matchId: UUID, origin: String = "spawn") {

@@ -662,7 +662,13 @@ living participant inside it, including the thrower.
 
 ## Zombies: Sector Zero
 
-`/arcevents zombies` opens a compact native menu. **Play solo** reserves and starts
+Production keeps `arcade.zombies.arena.enabled: false` on all nodes while the map is under construction.
+The Zombies card explains the invitation on Spawn. Neither a new request nor a delayed reservation
+may transfer a player to Parkour. The disposable host protects its configured lobby against visitor
+building and sign edits. Legacy expedition restores inside a protected arena or the retired Zombies
+world use the verified lobby spawn without changing the saved inventory.
+
+When the network arena is enabled, `/arcevents zombies` opens a compact native menu. **Play solo** reserves and starts
 only the requester with one action. **Form a squad** joins the shared queue and
 keeps the dialog open with its current roster state and creator start action.
 The host places **Infection: Store** in `arcevents_zombies_store` using the `zombies-store-v1` template. The supermarket houses four supply stations including the mystery chest and six repairable entrances. Earlier worlds retain their existing chunks. Upgrades redirect the previous bundled arena names to the new worlds. For a custom world carrying an older generator marker, configure a fresh dedicated name before upgrading.
@@ -695,7 +701,7 @@ awards no points and does not enable arbitrary construction.
 
 All five mode screens expose their detailed rules. At match opening, a single
 title introduces the first objective while the HUD shows the countdown.
-The first Zombies wave opens with combat. Intermissions begin after a wave is cleared.
+The dedicated Store arena opens with combat. Intermissions begin after a wave is cleared.
 Native results, traders and supply screens share compact
 panels, readable text and the existing Back/Escape history.
 
@@ -710,24 +716,28 @@ available, with no Vault, premium-token or item reward.
 
 ### Administrator practice scenarios
 
-On the ArcEvents host, run `/events admin zombies start <difficulty>`
+With the network arena enabled on the ArcEvents host, run `/events admin zombies start <difficulty>`
 with `arcevents.admin`. The existing dedicated Store arena hosts the practice
 and ArcEvents restores the original inventory and position on exit.
-Inside `builder_flat` on Spawn or Parkour, the command starts a private practice in that world.
+Inside `builder_flat` on Spawn, the command starts a private practice in that world.
 Start alone or invite up to two players anywhere in that world. Each guest runs
 `/events zombies ready`. The administrator can then use
 `/events admin zombies start hardcore Alex Sam`. The sidebar lists the commands.
 The party faces east beside the “старт” sign at (-80, 70, -33), even when
 starting from Creative flight. An absent sign, unsafe landing or blocked
 entrance aborts the start. Only existing entrance chunks are loaded, with a
-seven-second deadline before player capture. The actors follow the walkable
-lanes around the wrecks and through the tunnel into the first courtyard.
+seven-second deadline before player capture. Nine sentries hold positions ahead of the party.
+Right-click the three accessible chests and five highlighted crates on wrecks. Each supplies
+400 points, one copper, two powder and one iron once per player. The real inventories stay closed.
+After the team exits the tunnel at X −6, players have 25 seconds to prepare defenses. The field
+bench in slot 5 is available on every builder difficulty. Wave spawns, resupply and respawns
+stay on the courtyard side. Spawn uses the same idle firearm models as the firing animations.
 Each participant can claim the same landed crate once. The practice uses temporary actors, drops and
 deployable defenses. It leaves the blocks in place and restores each original
 inventory and position. Leave the public queue before starting. An administrator
 can stop practice with `/events admin zombies stop`, and each player can leave
 with `/events leave`, `/home` or `/spawn`. The Spawn practice uses the player's
-local `/cmi spawn` when available. Public matches still run on the configured host.
+local `/cmi spawn` when available.
 The available profiles are `classic` (configured rules), `easy` (15 waves),
 `hard` (25), `hardcore` (35) and `insane` (one boss).
 Field turrets start at level I. After two distinct waves cleared since placement

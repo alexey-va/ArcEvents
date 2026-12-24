@@ -5,13 +5,13 @@ command:
   admin-mode-choice: '<prefix> <#e8dfd2>В ивенте откройте «Админ-панель» через Shift+F.<newline>  <#92bed8>/events admin <#e8dfd2>режим<newline>  <modes>'
   player-only: '<prefix> <#c42323>Эта команда доступна только игроку.'
   no-permission: '<prefix> <#c42323>У вас нет доступа к этому действию.'
-  help: |-
+  events-help: |-
     <prefix> <#e6fff3>Меню и правила <#92bed8>/events <#8c8c8c>или <#92bed8>/arcevents
     <#8c8c8c>   Очередь: <#92bed8>/arcevents join  <#8c8c8c>выйти: <#92bed8>/arcevents leave
     <#8c8c8c>   Запуск состава: <#92bed8>/arcevents start
     <#8c8c8c>   Матч: <#92bed8>/arcevents status  <#8c8c8c>состав: <#92bed8>/arcevents roster
     <#8c8c8c>   Магазин: <#92bed8>/arcevents shop  <#8c8c8c>итоги: <#92bed8>/arcevents report
-    <#e8dfd2>   Зомби — одному или командой: <#92bed8>/arcevents zombies
+    <#e8dfd2>   Зомби · <#92bed8>/arcevents zombies
     <#e8dfd2>   Меню события <#92bed8>Shift+F
     <#e8dfd2>   Настройки оружия <#92bed8>/events burst
     <#e8dfd2>   Войти в мир апокалипсиса <#92bed8>/arcevents apocalypse
@@ -684,8 +684,8 @@ admin:
   panel-hint: '  <#92bed8>/events admin ttt <#e8dfd2>— открыть панель режима'
   arena-unavailable: '<prefix> <#c42323>Арена не готова: проверьте мир и точки.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
-  zombies-usage: |-
-    <prefix> <#e6fff3>Тренировка «Зомби» <#c8c3b8>· Spawn или Parkour
+  zombies-practice-usage: |-
+    <prefix> <#e6fff3>Тренировка «Зомби» <#c8c3b8>· Spawn
       <#e8dfd2>Начать можно из любой точки <#f4d87a>builder_flat<#e8dfd2>.
       <#e8dfd2>Всех перенесёт к табличке у входа в тоннель.
       <#92bed8>/events admin zombies start easy [ник] [ник]
@@ -880,6 +880,10 @@ debug:
 
 arcade:
   zombies-title: '<#ffb277>Зомби: Нулевой сектор'
+  zombies-practice-name: '<#ff9c82>Зомби · Тренировка на Спавне'
+  zombies-practice-lore:
+    - '<#e8dfd2>Карта строится.'
+    - '<#e8dfd2>Вход по приглашению на Спавне.'
   zombies-name: '<#ff9c82><bold>Зомби: Нулевой сектор'
   zombies-guide-name: '<#ff9c82>Удержите сектор'
   zombies-dialog-unavailable: '<#e8dfd2>Для режима зомби нужен клиент Java 1.21.6 или новее с поддержкой диалогов.'
@@ -1334,6 +1338,15 @@ fishing:
   dynamite-cap: "<#e3b341>Сначала дождитесь взрыва уже брошенного динамита."
 
 zombies:
+  tunnel:
+    title: '<#ffb277>Тоннель'
+    objective: '<#e8dfd2>Пройдите к выходу. ПКМ по ящикам'
+    route: '<#ffb277>К выходу из тоннеля <#e8dfd2>· ПКМ по подсвеченным ящикам'
+    wait: '<#9bd48d>Вы у выхода <#e8dfd2>· Дождитесь отряда'
+    defense: '<#9bd48d>Рубеж обороны'
+    build: '<#e8dfd2>По дороге вперёд · Верстак в слоте 5'
+    prepare: '<#9bd48d>До волны <seconds> с <#e8dfd2>· Верстак в слоте 5 · <points> оч.'
+    loot: '<#9bd48d>+400 оч. <#e8dfd2>· 1 медь, 2 пороха, 1 железо'
   builder-guide:
     title: '<#ff9c82>Тренировка «Зомби»'
     admin-prefix: '<#f4d87a>/events admin zombies'
@@ -1370,7 +1383,7 @@ zombies:
       - '<#f4d87a>/events leave'
   builder-ready-on: '<#9bd48d>Вы готовы. Сообщите админу свой ник.<newline>  <#e8dfd2>На старте вас перенесёт ко входу в тоннель.'
   builder-ready-off: '<#e8dfd2>Готовность снята.'
-  builder-ready-world: '<#e8dfd2>Команда доступна в builder_flat на Spawn и Parkour.'
+  builder-ready-spawn: '<#e8dfd2>Команда доступна в builder_flat на Spawn.'
   builder-ready-active: '<#e8dfd2>Вы уже на тренировке. Выйти — <#92bed8>/events leave'
   builder-started: '<#9bd48d>Начинаем в тоннеле! <#e8dfd2>Сложность <#f4d87a><difficulty>'
   builder-stopped: '<#e8dfd2>Тренировка в тоннеле завершена.'

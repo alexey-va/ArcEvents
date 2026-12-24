@@ -32,6 +32,17 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
             (location.x >= origin.x + 66.5 || location.z in origin.z - 5.5..<origin.z + 6.5)
     }
 
+    // Coordinates in the surveyed build, relative to the signed entrance.
+    internal fun point(x: Int, y: Int, z: Int): Location =
+        Location(world, origin.blockX + x - SIGN_X + 1.5, origin.y + y - SIGN_Y, origin.blockZ + z - SIGN_Z + .5)
+
+    internal fun outsideTunnel(at: Location): Boolean = contains(at) && at.x >= origin.x + 74.5
+
+    internal fun guardPosts() = listOf(-70 to -27, -63 to -32, -55 to -31, -43 to -33,
+        -36 to -32, -29 to -28, -24 to -33, -17 to -30, -10 to -32).map { (x, z) ->
+        point(x, SIGN_Y, z).apply { yaw = 90f }
+    }
+
     // Before the snapshot is committed the whole party can still be anywhere in this world.
     internal fun canEnter(at: Location): Boolean = at.world === world
 
@@ -95,14 +106,25 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
 
     private fun Cell.point() = Location(world, x + .5, origin.y, z + .5)
 
-    internal fun spawnLocations(players: List<Location>): List<Location> {
+    internal fun spawnLocations(players: List<Location>, defense: Boolean = false): List<Location> {
         if (players.isEmpty()) return emptyList()
         if (sources.size != players.size || players.indices.any { i ->
                 sources[i].x != players[i].blockX || sources[i].z != players[i].blockZ
             }) refreshRoutes(players)
-        return routes.asSequence().filter { it.value.distance in 10..18 }
-            .map { it.key.point() }.filter { point -> players.all { it.distanceSquared(point) >= 64 } && usableFloor(point) }
+        val depth = if (defense) 14..24 else 10..18
+        return routes.asSequence().filter { it.value.distance in depth }
+            .map { it.key.point() }.filter { point ->
+                (!defense || outsideTunnel(point)) && players.all { it.distanceSquared(point) >= if (defense) 144 else 64 } && usableFloor(point)
+            }
             .sortedByDescending { point -> players.minOf(point::distanceSquared) }.take(16).toList()
+    }
+
+    internal var defending = false
+        private set
+
+    internal fun beginDefense(players: List<Location>) {
+        defending = true
+        refreshRoutes(players)
     }
 
     internal fun dropLocations(): List<Location> = routes.asSequence()
@@ -116,7 +138,8 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     /** Full-height clearance for the boss, including the half step past the rubble beside the sign. */
     private fun footing(x: Int, z: Int, placement: Boolean = false): Double? {
         val y = origin.blockY
-        if (!contains(Location(world, x + .5, origin.y, z + .5)) || !world.isChunkLoaded(x shr 4, z shr 4)) return null
+        val at = Location(world, x + .5, origin.y, z + .5)
+        if (!contains(at) || (defending && !outsideTunnel(at)) || !world.isChunkLoaded(x shr 4, z shr 4)) return null
         val base = world.getBlockAt(x, y - 1, z).type
         if (!base.isOccluding || base == Material.MAGMA_BLOCK) return null
         val feet = world.getBlockAt(x, y, z)
