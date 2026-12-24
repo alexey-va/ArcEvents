@@ -2,11 +2,13 @@ package ru.ruscrafting.events.paper
 
 import com.google.gson.Gson
 import org.bukkit.Location
+import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Player
 import ru.arc.network.BackendServerId
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.playerstate.PaperPlayerStateEnvelope
 import ru.arc.paper.playerstate.PaperPlayerStateService
+import ru.arc.paper.playerstate.PaperPlayerStateSnapshot
 import ru.arc.persistence.DurableAcknowledgementOutcome
 import ru.arc.persistence.DurableMutationReceipt
 import ru.arc.persistence.DurableRecoveryCompletion
@@ -70,6 +72,8 @@ class RecoveryBatchStore(
     private val mode: PlayerStateMode = PlayerStateMode.PRESERVE,
 ) {
     private val publicJournal by lazy { openJournal("recovery") }
+    private val manualJournal by lazy { openJournal("manual-recovery") }
+    private val manual = mutableSetOf<String>()
     private val practiceJournal by lazy { openJournal("practice-recovery") }
 
     private fun openJournal(name: String) = DurableRecordJournal(
@@ -100,9 +104,16 @@ class RecoveryBatchStore(
     private fun publish(batches: List<RecoveryBatch>) {
         val ordered = batches.sortedBy(RecoveryBatch::createdAtMs)
         val pendingIndex = buildMap {
-            ordered.forEach { batch -> batch.pending().forEach { state -> putIfAbsent(UUID.fromString(state.playerId), batch to state) } }
+            ordered.forEach { batch ->
+                batch.pending().forEach { state ->
+                    if ("${batch.matchId}-${state.playerId}" !in manual) putIfAbsent(UUID.fromString(state.playerId), batch to state)
+                }
+            }
         }
-        val matchIndex = ordered.associate { UUID.fromString(it.matchId) to it.pending().mapTo(linkedSetOf()) { state -> UUID.fromString(state.playerId) } }
+        val matchIndex = ordered.associate { batch ->
+            UUID.fromString(batch.matchId) to batch.pending().filterNot { "${batch.matchId}-${it.playerId}" in manual }
+                .mapTo(linkedSetOf()) { UUID.fromString(it.playerId) }
+        }
         view = RecoveryView(ordered, pendingIndex, matchIndex)
     }
 
@@ -159,12 +170,29 @@ class RecoveryBatchStore(
         return DurableAcknowledgementOutcome.ACKNOWLEDGED
     }
 
+    /** Archive only this player's exact snapshot before retiring automatic recovery. Never replay it over new loot. */
+    @Synchronized
+    internal fun archiveForReview(matchId: UUID, id: UUID) {
+        val (batch, state) = pendingFor(id) ?: return
+        check(batch.matchId == matchId.toString())
+        val key = "$matchId-$id"
+        val single = batch.copy(states = listOf(state), restoredPlayerIds = emptySet())
+        check(manualJournal.commit(key, single) == single)
+        check(acknowledgeExactly(batch, id) != DurableAcknowledgementOutcome.CONTENT_MISMATCH)
+    }
+
     fun loadAll(): List<RecoveryBatch> = view?.batches ?: buildList {
         if (mode == PlayerStateMode.PRESERVE) addAll(publicJournal.loadAll())
         addAll(practiceJournal.loadAll())
     }.map { stored ->
         stored.value.also { batch ->
             require(stored.recordId == batch.matchId) { "Recovery batch filename does not match its match id" }
+            // A crash between archive commit and acknowledgement must not replay the archived state.
+            batch.pending().forEach { state ->
+                val key = "${batch.matchId}-${state.playerId}"
+                val archived = manualJournal.loadOrNull(key)
+                if (archived?.matchId == batch.matchId && archived.states.singleOrNull() == state) manual += key
+            }
         }
     }.sortedBy(RecoveryBatch::createdAtMs).also(::publish)
 
@@ -262,8 +290,12 @@ class PlayerStateEscrow(
     }
 
     /** Native blob decoding/restoration runs only on Paper and acknowledgement follows actual verified saveData. */
-    fun recoverAsync(player: Player, teleport: (Location) -> Boolean = player::teleport): CompletableFuture<PlayerRecovery?> {
-        val tasks = work ?: return runCatching { recover(player, teleport) }.fold(CompletableFuture<PlayerRecovery?>::completedFuture, CompletableFuture<PlayerRecovery?>::failedFuture)
+    fun recoverAsync(
+        player: Player,
+        stayHere: Boolean = false,
+        teleport: (Location) -> Boolean = player::teleport,
+    ): CompletableFuture<PlayerRecovery?> {
+        val tasks = work ?: return runCatching { recover(player, stayHere, teleport) }.fold(CompletableFuture<PlayerRecovery?>::completedFuture, CompletableFuture<PlayerRecovery?>::failedFuture)
         check(enabled && !closed)
         val id = player.uniqueId
         if (id in inFlight) return CompletableFuture.failedFuture(IllegalStateException("Player state operation already pending"))
@@ -288,9 +320,7 @@ class PlayerStateEscrow(
                 tasks.capture(::current) {
                     requireRestoreConnection(player, batch.matchId)
                     // Native blob failures retain the exact journal record and never acknowledge it.
-                    val snapshot = stateCodec.decode(prepared)
-                    require(snapshot.playerId == id)
-                    playerStates.restoreAndVerify(player, snapshot) { _, location -> teleport(location) }
+                    restore(player, batch.matchId, stateCodec.decode(prepared), stayHere, teleport)
                     true
                 }
             }.thenCompose { it } }.thenCompose { tasks.compute {
@@ -347,14 +377,18 @@ class PlayerStateEscrow(
 
     fun pendingCount(matchId: UUID): Int = if (enabled) store.pendingPlayers(matchId).size else 0
 
-    fun recover(player: Player, teleport: (Location) -> Boolean = player::teleport): PlayerRecovery? {
+    fun recover(
+        player: Player,
+        stayHere: Boolean = false,
+        teleport: (Location) -> Boolean = player::teleport,
+    ): PlayerRecovery? {
         check(enabled) { "Player-state escrow is disabled by player-state.mode" }
         val (batch, state) = store.pendingFor(player.uniqueId) ?: return null
         requireRestoreConnection(player, batch.matchId)
         val completion = try {
             workflow.restoreThenAcknowledge(batch) {
                 completed {
-                    playerStates.restoreAndVerify(player, state.envelope) { _, location -> teleport(location) }
+                    restore(player, batch.matchId, stateCodec.decode(state.envelope), stayHere, teleport)
                     PlayerRestoreReceipt(player.uniqueId, PlayerRecovery(UUID.fromString(batch.matchId), state.returnServer))
                 }
             }
@@ -368,9 +402,58 @@ class PlayerStateEscrow(
         return completion.restoreReceipt.recovery
     }
 
-    fun pendingPlayers(): Set<UUID> = if (!enabled) emptySet() else store.pendingPlayers()
+    private fun restore(
+        player: Player, matchId: String, saved: PaperPlayerStateSnapshot, stayHere: Boolean, teleport: (Location) -> Boolean,
+    ) {
+        require(saved.playerId == player.uniqueId)
+        // Equipment or temporary health bonuses may have disappeared since capture. Keep the journal intact.
+        val maximum = player.getAttribute(Attribute.MAX_HEALTH)?.value ?: 20.0
+        val snapshot = saved.copy(health = saved.health.coerceAtMost(maximum))
+        try {
+            if (stayHere) playerStates.restoreStateAtCurrentLocationAndVerify(player, snapshot, fallbackWorld = player.world)
+            else playerStates.restoreAndVerify(player, snapshot) { _, location -> teleport(location) }
+        } catch (failure: Exception) {
+            if (!stayHere && !QueueEntry.isPracticeMatch(UUID.fromString(matchId))) throw failure
+            requireRestoreConnection(player, matchId)
+            // Preserve all recoverable items even if teleportation or an unrelated field failed.
+            runCatching { playerStates.restoreInventoryAndVerify(player, saved) }.onFailure(failure::addSuppressed)
+            throw failure
+        }
+    }
 
-    fun pendingPlayers(matchId: UUID): Set<UUID> = if (enabled) store.pendingPlayers(matchId) else emptySet()
+    private val released = mutableMapOf<UUID, UUID>()
+
+    internal fun pendingRecovery(id: UUID): PlayerRecovery? = if (!enabled) null else store.pendingFor(id)?.let { (batch, state) ->
+        PlayerRecovery(UUID.fromString(batch.matchId), state.returnServer).takeUnless { released[id] == it.matchId }
+    }
+
+    internal fun archiveForReview(id: UUID, recovery: PlayerRecovery): CompletableFuture<Unit> {
+        val result = CompletableFuture<Unit>()
+        check(inFlight.putIfAbsent(id, result) == null)
+        val match = recovery.matchId.toString()
+        val tail = CompletableFuture<Unit>()
+        val previous = recoveryTails.put(match, tail) ?: CompletableFuture.completedFuture(Unit)
+        val archive = { store.archiveForReview(recovery.matchId, id) }
+        previous.thenCompose { work?.compute(archive) ?: completed(archive) }.whenComplete { _, failure ->
+            val finish = {
+                if (failure != null) released[id] = recovery.matchId
+                inFlight.remove(id, result)
+                refreshRecoveryBacklog()
+                if (failure == null) result.complete(Unit) else result.completeExceptionally(failure)
+                recoveryTails.remove(match, tail)
+                tail.complete(Unit)
+                Unit
+            }
+            if (work == null) finish() else work.onMain(finish)
+        }
+        return result
+    }
+
+    fun pendingPlayers(): Set<UUID> = if (!enabled) emptySet() else if (released.isEmpty()) store.pendingPlayers()
+        else store.pendingPlayers().filterTo(mutableSetOf()) { pendingRecovery(it) != null }
+
+    fun pendingPlayers(matchId: UUID): Set<UUID> = if (!enabled) emptySet() else if (released.isEmpty()) store.pendingPlayers(matchId)
+        else store.pendingPlayers(matchId).filterTo(mutableSetOf()) { released[it] != matchId }
 
     private data class PlayerRestoreReceipt(val playerId: UUID, val recovery: PlayerRecovery)
 
@@ -395,6 +478,6 @@ class PlayerStateEscrow(
     }
 }
 
-data class PlayerRecovery(val matchId: UUID, val returnServer: String)
+data class PlayerRecovery(val matchId: UUID, val returnServer: String, val manualReview: Boolean = false)
 
 internal class RecoveryDeferredUntilJoin(val matchId: String) : CancellationException("Player disconnected before recovery for $matchId")

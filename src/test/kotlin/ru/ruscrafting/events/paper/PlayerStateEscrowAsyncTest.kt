@@ -3,6 +3,7 @@ package ru.ruscrafting.events.paper
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import org.bukkit.Material
+import org.bukkit.attribute.Attribute
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.inventory.ItemStack
 import ru.arc.core.BoundedAsyncExecutor
@@ -66,6 +67,65 @@ class PlayerStateEscrowAsyncTest : FunSpec({
             h.maxNativeSteps shouldBe 1
             (h.nativeTicks > 4) shouldBe true
             (h.workerCalls.get() > 4) shouldBe true
+        }
+    }
+
+    test("a lost max health bonus cannot strand a practice inventory on reconnect") {
+        EscrowHarness().use { h ->
+            val player = h.paper.server.addPlayer("Returning")
+            val maximum = requireNotNull(player.getAttribute(Attribute.MAX_HEALTH))
+            maximum.baseValue = 46.0
+            player.health = 46.0
+            val original = ItemStack.of(Material.EMERALD, 5)
+            player.inventory.setItem(12, original.clone())
+            val match = QueueEntry.newPracticeMatchId()
+            val captured = h.escrow.commitThenMutateAsync(match, listOf(player), mapOf(player.uniqueId to "spawn"), 1_787_730_000_000) {
+                player.inventory.clear()
+                player.health = 8.0
+                maximum.baseValue = 20.0
+            }
+            h.until { captured.isDone }
+            captured.join()
+            player.disconnect() shouldBe true
+            player.reconnect() shouldBe true
+            val recovery = h.escrow.recoverAsync(player)
+            h.until { recovery.isDone }
+            recovery.join() shouldBe PlayerRecovery(match, "spawn")
+            player.health shouldBe 20.0
+            player.inventory.getItem(12) shouldBe original
+            h.persisted.get() shouldBe 1
+            h.escrow.pendingCount(match) shouldBe 0
+            h.escrow.isLocked(player.uniqueId) shouldBe false
+            h.escrow.recoverAsync(player).join() shouldBe null
+        }
+    }
+
+    test("manual evacuation shares the batch queue with a teammate returning normally") {
+        EscrowHarness().use { h ->
+            val guest = h.paper.server.addPlayer("Guest")
+            val other = h.paper.server.addPlayer("Teammate")
+            val players = listOf(guest, other)
+            players.forEach { it.inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3)) }
+            val match = QueueEntry.newPracticeMatchId()
+            val capture = h.escrow.commitThenMutateAsync(match, players, players.associate { it.uniqueId to "spawn" }, 1_787_730_000_000) {
+                players.forEach { it.inventory.clear() }
+            }
+            h.until { capture.isDone }
+            capture.join()
+            h.rejectNativeDecode = true
+            val failed = h.escrow.recoverAsync(guest)
+            h.until { failed.isDone }
+            failed.isCompletedExceptionally shouldBe true
+            h.rejectNativeDecode = false
+            val normal = h.escrow.recoverAsync(other)
+            val exit = h.escrow.archiveForReview(guest.uniqueId, PlayerRecovery(match, "spawn"))
+            h.until { normal.isDone && exit.isDone }
+            normal.join() shouldBe PlayerRecovery(match, "spawn")
+            exit.join()
+            other.inventory.getItem(0) shouldBe ItemStack.of(Material.DIAMOND, 3)
+            h.escrow.pendingPlayers() shouldBe emptySet()
+            h.escrow.isLocked(guest.uniqueId) shouldBe false
+            h.escrow.recoverAsync(guest).join() shouldBe null
         }
     }
 

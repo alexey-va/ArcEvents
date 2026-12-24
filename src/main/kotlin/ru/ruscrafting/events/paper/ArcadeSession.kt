@@ -406,10 +406,12 @@ class ArcadeSession(
     fun markRecovered(player: Player, recovery: PlayerRecovery) {
         val match = current ?: return
         if (match.matchId != recovery.matchId || player.uniqueId !in match.participants) return
+        // Release gameplay locks before presentation cleanup can throw.
+        runtime.markRecoveryApplied(player.uniqueId)
+        if (!player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player) return
         closeFishing()
         clearWeaponState(player.uniqueId)
         removeHud(player)
-        runtime.markRecoveryApplied(player.uniqueId)
         zombies?.disconnect(player, restored = true)
     }
 

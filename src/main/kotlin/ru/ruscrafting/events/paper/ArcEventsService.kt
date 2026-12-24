@@ -150,6 +150,7 @@ class ArcEventsService(
     /** Another ArcEvents mode may own a durable inventory without joining the finite match roster. */
     internal var independentInventoryOwner: (UUID) -> Boolean = { false }
     internal var builderGuide: BuilderZombiesSidebar? = null
+    private val manualRecoveryKey = NamespacedKey(plugin, "manual_recovery")
     private val builderReady = mutableSetOf<UUID>()
     private var builderOpening: Set<UUID> = emptySet()
     private val localChat = TttLocalChat(plugin.server, settings, locale)
@@ -581,7 +582,7 @@ class ArcEventsService(
             } }
             return
         }
-        clearWeaponState(player.uniqueId)
+        clearExitWeapons(id)
         if ((id in arrivalPlayers || !isParticipant(id) && hasPendingRecovery(id)) &&
             participant(id)?.status in setOf(null, ParticipantStatus.RESTORED) && !arcade.isParticipant(id)) {
             departReservation(id)
@@ -591,8 +592,10 @@ class ArcEventsService(
             return
         }
         if (arcade.isParticipant(player.uniqueId)) {
-            arcade.disconnect(player)
-            if (practice?.ownerId == player.uniqueId) closePracticeFighters()
+            runCatching {
+                arcade.disconnect(player)
+                if (practice?.ownerId == player.uniqueId) closePracticeFighters()
+            }.onFailure { plugin.logger.log(Level.WARNING, "ArcEvents cleanup failed during evacuation for $id", it) }
             recoverPlayer(player) { recoveryResult -> recoveryResult.onSuccess { recovery ->
                 if (recovery != null) completeRecovery(player, recovery, "match.evacuated")
             }.onFailure { plugin.logger.log(Level.SEVERE, "ArcEvents arcade evacuation failed", it) } }
@@ -870,6 +873,14 @@ class ArcEventsService(
     override fun isBuilderZombiesParticipant(playerId: UUID): Boolean = arcade.builderZombiesArea != null && arcade.isParticipant(playerId)
     override fun ownsBuilderZombiesMob(entity: Entity): Boolean = arcade.ownsBuilderMob(entity)
     override fun handleChangedWorld(player: Player) {
+        val id = player.uniqueId
+        val round = matchIdentity()
+        if (round != null && isParticipant(id) && !escrow.isLocked(id)) {
+            // Let the transfer finish before touching inventory or starting another teleport.
+            Tasks.scheduler.runLater(1L) {
+                if (started && matchIdentity() == round && plugin.server.getPlayer(id) === player) evacuateOutsideArena(player)
+            }
+        }
         cancelBuilderOpening(player.uniqueId)
         if (!isBuilderZombiesWorld(player)) builderReady.remove(player.uniqueId)
         updateBuilderGuide(player)
@@ -2620,7 +2631,20 @@ class ArcEventsService(
         debug.event("match_active", "match" to current.matchId, "deadline" to active.deadlineMs)
     }
 
+    private fun evacuateOutsideArena(player: Player) {
+        val id = player.uniqueId
+        val status = arcade.participant(id)?.status ?: participant(id)?.status ?: return
+        if (status in DEPARTED || phase() !in ARENA_PHASES || !player.isOnline || player.isDead ||
+            escrow.isLocked(id) || independentInventoryOwner(id) || withinArena(player.location)) return
+        leave(player)
+    }
+
     private fun tick() {
+        // Respawns, vehicles and other plugins can bypass both move and teleport listeners.
+        if (phase() in ARENA_PHASES) {
+            val roster = arcade.current?.participants?.keys ?: match?.participants?.keys.orEmpty()
+            roster.mapNotNull(plugin.server::getPlayer).forEach(::evacuateOutsideArena)
+        }
         if (builderGuide != null) settings().builderZombiesWorld?.let(plugin.server::getWorld)?.players?.forEach(::updateBuilderGuide)
         scopes?.validate(::isScopeAuthorized)
         if (practiceFighters != null && (phase() != MatchPhase.ACTIVE || practiceFighters?.roster?.matchId != matchIdentity())) closePracticeFighters()
@@ -2954,8 +2978,9 @@ class ArcEventsService(
         matchSettings = null
     }
 
-    private fun markRecovered(playerId: UUID, recovery: PlayerRecovery) {
-        plugin.server.getPlayer(playerId)?.let { arcade.markRecovered(it, recovery) }
+    private fun markRecovered(player: Player, recovery: PlayerRecovery) {
+        val playerId = player.uniqueId
+        arcade.markRecovered(player, recovery)
         val current = match ?: return
         if (current.recoveryId(playerId) != recovery.matchId) return
         runtime.markRecoveryApplied(playerId)
@@ -3003,10 +3028,13 @@ class ArcEventsService(
         } else {
             disposableOrigins.remove(player.uniqueId)
         }
-        runCatching { markRecovered(player.uniqueId, recovery) }.onFailure { failure ->
+        runCatching { markRecovered(player, recovery) }.onFailure { failure ->
             plugin.logger.log(Level.SEVERE, "ArcEvents could not record recovery for ${player.uniqueId}", failure)
         }
-        if (!departing) runCatching { player.sendEventMessage(locale.render(messageKey, player)) }
+        if (!departing && (!player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player)) return
+        if (!departing) runCatching {
+            player.sendEventMessage(locale.render(if (recovery.manualReview) "match.manual-recovery" else messageKey, player))
+        }
         if (travel != null) {
             network.finishTravel(player, recovery)
             resumeTravel(player, travel)
@@ -3380,13 +3408,37 @@ class ArcEventsService(
         require(authorizedTeleport(player, destination))
     }
 
+    private fun clearExitWeapons(id: UUID) {
+        runCatching { clearWeaponState(id) }.onFailure { plugin.logger.log(Level.WARNING, "ArcEvents weapon cleanup failed for $id", it) }
+    }
+
     private fun recoverPlayer(player: Player, complete: (Result<PlayerRecovery?>) -> Unit) {
-        clearWeaponState(player.uniqueId)
+        clearExitWeapons(player.uniqueId)
         if (escrow.isLocked(player.uniqueId)) return
         if (match?.sessionId != null && participant(player.uniqueId)?.status?.let { it != ParticipantStatus.RESTORED } == true)
             arrivalPlayers += player.uniqueId
+        val id = player.uniqueId
+        val pending = escrow.pendingRecovery(id)
+        val localPractice = pending != null && QueueEntry.isPracticeMatch(pending.matchId) &&
+            pending.returnServer == settings().serverId && settings().builderZombiesWorld != null
+        val inMatch = arcade.isParticipant(id) || participant(id)?.status?.let { it != ParticipantStatus.RESTORED } == true
+        val escaped = inMatch && !withinArena(player.location) && phase() != MatchPhase.PREPARING
+        val stayHere = (escaped && !withinProtectedArena(player.location)) || (localPractice && !isBuilderZombiesWorld(player))
+        // The last acknowledgement can race a disconnect. Never leave a roster lock with no snapshot to retry.
+        if (pending == null && inMatch && (escaped || isBuilderZombiesParticipant(id)) && player.isOnline) {
+            val owner = arcade.current?.matchId ?: match?.recoveryId(id)
+            if (owner != null && !disposablePlayerState(owner)) {
+                val origin = arcade.participant(id)?.originServer ?: participant(id)?.originServer ?: settings().serverId
+                emergencyExit(player, PlayerRecovery(owner, origin), IllegalStateException("Missing event snapshot"), complete)
+                return
+            }
+        }
+        if (pending != null && player.persistentDataContainer.get(manualRecoveryKey, PersistentDataType.STRING) == pending.matchId.toString()) {
+            archiveExit(player, pending, complete)
+            return
+        }
         val operation = runCatching {
-            if (hasPendingRecovery(player.uniqueId)) escrow.recoverAsync(player) { destination -> authorizedTeleport(player, destination) }
+            if (pending != null) escrow.recoverAsync(player, stayHere) { destination -> authorizedTeleport(player, destination) }
             else CompletableFuture.completedFuture(disposableRecovery(player.uniqueId)?.also { resetDisposablePlayer(player) })
         }.getOrElse { CompletableFuture.failedFuture(it) }
         operation.whenComplete { recovery, failure -> onMain {
@@ -3397,8 +3449,52 @@ class ArcEventsService(
             } else if (failure == null) {
                 if (recovery == null) { arrivalPlayers.remove(player.uniqueId); arrivals.remove(player.uniqueId) }
                 complete(Result.success(recovery))
+            } else if (pending != null && (localPractice || escaped) && started && player.isOnline &&
+                plugin.server.getPlayer(id) === player && !independentInventoryOwner(id) && !escrow.isLocked(id)) {
+                emergencyExit(player, pending, failure, complete)
             } else complete(Result.failure(failure))
         } }
+    }
+
+    private fun emergencyExit(
+        player: Player, pending: PlayerRecovery, failure: Throwable, complete: (Result<PlayerRecovery?>) -> Unit,
+    ) {
+        val id = player.uniqueId
+        plugin.logger.log(Level.SEVERE, "ArcEvents emergency evacuation player=$id match=${pending.matchId}", failure)
+        runCatching {
+            val key = pending.matchId.toString()
+            player.inventory.contents.forEachIndexed { slot, item ->
+                if (items.belongsTo(item, key)) player.inventory.setItem(slot, null)
+            }
+            if (items.belongsTo(player.itemOnCursor, key)) player.setItemOnCursor(null)
+            if (player.gameMode == GameMode.ADVENTURE || player.gameMode == GameMode.SPECTATOR) player.gameMode = GameMode.SURVIVAL
+            player.isInvulnerable = false
+            player.updateInventory()
+        }.onFailure { plugin.logger.log(Level.WARNING, "ArcEvents emergency cleanup failed for $id", it) }
+        runCatching {
+            if (isBuilderZombiesWorld(player) || withinProtectedArena(player.location)) {
+                val lobby = settings().lobbyWorld?.let(plugin.server::getWorld)
+                    ?: plugin.server.worlds.firstOrNull { it.name != settings().builderZombiesWorld && !withinProtectedArena(it.spawnLocation) }
+                check(lobby != null && authorizedTeleport(player, lobby.spawnLocation))
+            }
+        }.onFailure { plugin.logger.log(Level.WARNING, "ArcEvents emergency teleport failed for $id", it) }
+        archiveExit(player, pending, complete)
+    }
+
+    private fun archiveExit(player: Player, pending: PlayerRecovery, complete: (Result<PlayerRecovery?>) -> Unit) {
+        val id = player.uniqueId
+        escrow.archiveForReview(id, pending).whenComplete { _, archiveFailure ->
+            try {
+                if (archiveFailure != null) {
+                    plugin.logger.log(Level.SEVERE, "ArcEvents manual recovery archive failed for $id", archiveFailure)
+                    // If the journal volume is unavailable, also prevent replay through the saved player file.
+                    player.persistentDataContainer.set(manualRecoveryKey, PersistentDataType.STRING, pending.matchId.toString())
+                    player.saveData()
+                }
+            } finally {
+                complete(Result.success(pending.copy(manualReview = true)))
+            }
+        }
     }
 
     private fun <T> onMain(action: () -> T): CompletableFuture<T> = if (work == null) {
@@ -3656,6 +3752,7 @@ class ArcEventsService(
     private fun Location.eventLocation(): EventLocation = EventLocation(world.name, x, y, z, yaw, pitch)
 
     companion object {
+        private val ARENA_PHASES = setOf(MatchPhase.COUNTDOWN, MatchPhase.ACTIVE, MatchPhase.RESOLVING, MatchPhase.INTERMISSION)
         private val LIVE_PHASES = setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE)
         private val DEPARTED = setOf(ParticipantStatus.DISCONNECTED, ParticipantStatus.RESTORED)
         private val DISCONNECT_PHASES = LIVE_PHASES + setOf(MatchPhase.RESOLVING, MatchPhase.INTERMISSION)

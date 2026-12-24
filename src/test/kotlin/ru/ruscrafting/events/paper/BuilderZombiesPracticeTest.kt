@@ -15,12 +15,21 @@ import org.bukkit.block.sign.Side
 import org.bukkit.command.PluginCommandUtils
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Zombie
+import org.bukkit.event.entity.EntityPickupItemEvent
+import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
+import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.inventory.ItemStack
+import org.mockbukkit.mockbukkit.entity.PlayerMock
 import org.mockbukkit.mockbukkit.world.WorldMock
+import ru.arc.paper.playerstate.NativePaperItemStackBinaryCodec
+import ru.arc.paper.playerstate.PaperItemStackBinaryCodec
+import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.events.network.QueueEntry
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ZombiesDifficulty
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.function.Consumer
@@ -149,6 +158,130 @@ class BuilderZombiesPracticeTest : FunSpec({
                         player.inventory.contents.toList() shouldBe original.getValue(player).second
                         f.service.escrowPending(player.uniqueId) shouldBe false
                     }
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("an actual world exit or a missed same-world move releases only the escaped Spawn guest") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn")
+                    .replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]")
+                }
+                val world = f.builderSite()
+                val spawn = f.paper.addSimpleWorld("rc_origin_spawn").spawnLocation
+                val admin = f.players.first()
+                admin.isOp = true
+                val guests = f.players.drop(1).take(2).map { it as PlayerMock }
+                guests.last().gameMode = GameMode.CREATIVE
+                (guests + admin).forEach { it.teleport(Location(world, 58.5, 70.0, -35.5)) shouldBe true }
+                val originals = guests.map { it.inventory.contents.map { item -> item?.clone() } }
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    guests.forEach(f.service::toggleBuilderZombiesReady)
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, guests).join() shouldBe DebugMutationResult.APPLIED
+                    f.advanceTime(16_000)
+                    fun checkItems(player: PlayerMock, blocked: Boolean) {
+                        val item = player.world.dropItem(player.location, ItemStack.of(Material.DIRT))
+                        f.paper.callEvent(PlayerDropItemEvent(player, item)).isCancelled shouldBe blocked
+                        f.paper.callEvent(EntityPickupItemEvent(player, item, 0)).isCancelled shouldBe blocked
+                    }
+                    val first = guests.first()
+                    checkItems(first, true)
+                    first.teleport(spawn, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.ENDER_PEARL) shouldBe false
+                    f.paper.performTicks(2)
+                    f.service.isParticipant(first.uniqueId) shouldBe true
+                    first.setLocation(spawn)
+                    f.paper.callEvent(PlayerChangedWorldEvent(first, world))
+                    f.paper.performTicks(2)
+                    f.service.isParticipant(first.uniqueId) shouldBe false
+                    f.service.escrowPending(first.uniqueId) shouldBe false
+                    first.location shouldBe spawn
+                    first.inventory.contents.toList() shouldBe originals.first()
+                    checkItems(first, false)
+                    val second = guests.last()
+                    checkItems(second, true)
+                    val outside = Location(world, 80.5, 70.0, -35.5)
+                    second.setLocation(outside)
+                    f.paper.performTicks(21)
+                    f.service.isParticipant(second.uniqueId) shouldBe false
+                    second.gameMode shouldBe GameMode.CREATIVE
+                    second.inventory.contents.toList() shouldBe originals.last()
+                    checkItems(second, false)
+                    f.service.isParticipant(admin.uniqueId) shouldBe true
+                    f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("unreadable event inventory never traps a guest or overwrites later items on restart") {
+        failOnUnsupportedMockBukkitOperation {
+            var broken = false
+            val codec = PaperPlayerStateCodec(object : PaperItemStackBinaryCodec by NativePaperItemStackBinaryCodec {
+                override fun decodeItems(payload: ByteArray): List<ItemStack?> {
+                    check(!broken) { "Injected native item failure" }
+                    return NativePaperItemStackBinaryCodec.decodeItems(payload)
+                }
+            })
+            TttRoundFixture(stateCodec = codec).use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn")
+                    .replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]")
+                }
+                val world = f.builderSite()
+                val spawn = f.paper.addSimpleWorld("rc_origin_spawn").spawnLocation
+                val admin = f.players.first()
+                val guest = f.players[1] as PlayerMock
+                admin.isOp = true
+                listOf(admin, guest).forEach { it.teleport(Location(world, 58.5, 70.0, -35.5)) shouldBe true }
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    f.service.toggleBuilderZombiesReady(guest)
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, listOf(guest)).join() shouldBe DebugMutationResult.APPLIED
+                    val match = requireNotNull(f.service.arcadeSnapshot()).matchId
+                    f.paper.server.pluginManager.registerEvents(
+                        EventStateProtection { f.service.pendingExit(it.uniqueId) },
+                        f.paper.createSimplePlugin("ExitGuard"),
+                    )
+                    guest.inventory.setItem(3, f.items.arcadeKnife(guest, match.toString()))
+                    guest.inventory.setItem(5, ItemStack.of(Material.STONE, 2))
+                    broken = true
+                    guest.setLocation(spawn)
+                    f.paper.callEvent(PlayerChangedWorldEvent(guest, world))
+                    f.paper.performTicks(3)
+                    f.service.isParticipant(guest.uniqueId) shouldBe false
+                    f.service.pendingExit(guest.uniqueId) shouldBe false
+                    f.service.escrowPending(guest.uniqueId) shouldBe false
+                    guest.gameMode shouldBe GameMode.SURVIVAL
+                    guest.location shouldBe spawn
+                    guest.inventory.getItem(3)?.takeUnless { it.isEmpty } shouldBe null
+                    guest.inventory.getItem(5) shouldBe ItemStack.of(Material.STONE, 2)
+                    val item = guest.world.dropItem(spawn, ItemStack.of(Material.DIRT))
+                    f.paper.callEvent(PlayerDropItemEvent(guest, item)).isCancelled shouldBe false
+                    f.paper.callEvent(EntityPickupItemEvent(guest, item, 0)).isCancelled shouldBe false
+                    f.escrow.pendingPlayers(match) shouldBe setOf(admin.uniqueId)
+                    val archive = f.manualArchive(match, guest.uniqueId)
+                    val record = com.google.gson.Gson().fromJson(Files.readString(archive), RecoveryBatch::class.java)
+                    broken = false
+                    codec.decode(record.states.single().envelope).playerId shouldBe guest.uniqueId
+                    guest.inventory.setItem(7, ItemStack.of(Material.APPLE, 4))
+                    f.restartAfterCrash()
+                    f.paper.performTicks(4)
+                    guest.inventory.getItem(7) shouldBe ItemStack.of(Material.APPLE, 4)
+                    f.service.escrowPending(guest.uniqueId) shouldBe false
+                    f.service.escrowPending(admin.uniqueId) shouldBe false
+                    Files.exists(archive) shouldBe true
                 } finally {
                     f.service.close()
                 }

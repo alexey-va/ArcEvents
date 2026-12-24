@@ -33,6 +33,7 @@ import ru.arc.paper.display.PacketDisplay
 import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PaperPacketDisplays
+import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.events.config.ArcEventsConfig
@@ -649,6 +650,7 @@ internal class TttRoundFixture(
     private val shots: FirearmShots? = null,
     spawnXs: List<Double> = listOf(0.5),
     private val escrowWork: EventWork? = null,
+    private val stateCodec: PaperPlayerStateCodec = PaperPlayerStateCodec(),
 ) : AutoCloseable {
     var rejectRecovery = false
     var clientProtocolVersion = MIN_DIALOG_PROTOCOL
@@ -731,7 +733,10 @@ internal class TttRoundFixture(
         }
     }
 
-    private fun openEscrow() = PlayerStateEscrow(RecoveryBatchStore(dataRoot, mode = settings.playerStateMode), work = escrowWork)
+    private fun openEscrow() = PlayerStateEscrow(RecoveryBatchStore(dataRoot, mode = settings.playerStateMode),
+        work = escrowWork, stateCodec = stateCodec)
+
+    fun manualArchive(match: UUID, id: UUID) = dataRoot.resolve("data/manual-recovery/$match-$id.json")
 
     /** Discard the old process's match and callbacks, leaving its committed journal and native players in place. */
     fun restartAfterCrash() {

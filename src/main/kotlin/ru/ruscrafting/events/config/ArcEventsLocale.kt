@@ -115,7 +115,7 @@ class ArcEventsLocale(
             "queue.arena-selected",
             "match.preparing-title", "match.preparing-subtitle", "match.preparing-guide", "match.started",
             "match.started-title", "match.started-subtitle", "match.eliminated-title",
-            "match.eliminated-subtitle", "match.detectives-announced", "match.restored", "match.evacuated",
+            "match.eliminated-subtitle", "match.detectives-announced", "match.restored", "match.evacuated", "match.manual-recovery",
             "match.spawn-return-requested", "match.spawn-return-actionbar", "match.spawn-return-cancelled",
             "match.spawn-return-complete", "match.spawn-return-unavailable", "match.spawn-return-already",
             "opening.gungame-title", "opening.gungame", "opening.disasters-title", "opening.fishing-title", "opening.fishing",
