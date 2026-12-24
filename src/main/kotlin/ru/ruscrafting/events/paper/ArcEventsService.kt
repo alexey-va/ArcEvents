@@ -3420,7 +3420,7 @@ class ArcEventsService(
         val id = player.uniqueId
         val pending = escrow.pendingRecovery(id)
         val localPractice = pending != null && QueueEntry.isPracticeMatch(pending.matchId) &&
-            pending.returnServer == settings().serverId && settings().builderZombiesWorld != null
+            pending.returnServer == settings().serverId && settings().nodeMode == NodeMode.RELAY && settings().builderZombiesWorld != null
         val inMatch = arcade.isParticipant(id) || participant(id)?.status?.let { it != ParticipantStatus.RESTORED } == true
         val escaped = inMatch && !withinArena(player.location) && phase() != MatchPhase.PREPARING
         val stayHere = (escaped && !withinProtectedArena(player.location)) || (localPractice && !isBuilderZombiesWorld(player))
