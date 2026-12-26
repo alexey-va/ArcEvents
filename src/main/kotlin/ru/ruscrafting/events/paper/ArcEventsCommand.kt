@@ -57,7 +57,10 @@ class ArcEventsCommand internal constructor(
             if (!sender.isLocalConsole()) deny(sender)
             else if (args.size == 1 || args.size == 2 && args[1].equals("status", true)) {
                 sender.sendEventMessage(Component.text(service.debugSnapshot()))
-            } else sender.sendEventMessage(Component.text("/events debug [status]"))
+            } else if (args.size in 2..3 && args[1].equals("zombies", true) &&
+                (args.size == 2 || args[2].lowercase() in LATENCY_ACTIONS)) {
+                sender.sendEventMessage(Component.text(service.debugZombiesLatency(args.getOrNull(2)?.lowercase() ?: "status")))
+            } else sender.sendEventMessage(Component.text("/events debug [status|zombies [status|on|off]]"))
             return true
         }
         if ((root == "admin" && !sender.canManageEvents()) ||
@@ -151,7 +154,7 @@ class ArcEventsCommand internal constructor(
                 "burst" -> if (sender is Player) listOf("1", "3", "6", "full", "default", "menu") else emptyList()
                 "zombies" -> if (sender is Player && service.canUseBuilderZombies(sender)) listOf("ready") else emptyList()
                 "qa" -> qaActions(sender)
-                "debug" -> listOf("status")
+                "debug" -> listOf("status", "zombies")
                 else -> emptyList()
             }
             else -> nestedCompletions(sender, args)
@@ -162,6 +165,7 @@ class ArcEventsCommand internal constructor(
     private fun nestedCompletions(sender: CommandSender, args: Array<out String>): List<String> {
         val root = args.getOrNull(0)?.lowercase()
         val action = args.getOrNull(1)?.lowercase()
+        if (root == "debug" && action == "zombies" && args.size == 3 && sender.isLocalConsole()) return LATENCY_ACTIONS
         if (root == "apocalypse" && args.size == 3 && sender is Player && campaigns != null) {
             if (action == "join") return campaigns.friends(sender)
             if (action in setOf("invite", "companion", "revoke") && campaigns.canManage(sender))
@@ -731,6 +735,7 @@ class ArcEventsCommand internal constructor(
     private fun parseZombiesDifficulty(raw: String?): ZombiesDifficulty? = ZombiesDifficulty.entries.firstOrNull { it.name.equals(raw, true) }
 
     companion object {
+        private val LATENCY_ACTIONS = listOf("status", "on", "off")
         private val QA_READ_ACTIONS = listOf("status", "player", "network", "arenas", "recovery")
         internal val QA_ACTIONS = QA_READ_ACTIONS + listOf(
             "help", "bodies",

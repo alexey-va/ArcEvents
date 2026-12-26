@@ -328,6 +328,10 @@ relays together before offering the arcade modes to a mixed-version network.
 - `/events debug [status]` — local console only, including when test commands
   are disabled. Reads cached counters, host heartbeat age and recovery state
   without validating worlds or contacting Redis.
+- `events debug zombies [status|on|off]` — local console only. Reads the last
+  samples from the current Spawn builder practice. `on` logs each one-second
+  sample for 60 seconds or until exit. `off` ends detailed tracing immediately.
+  An idle command cannot arm a future game.
 - `/arcevents qa bodies` — lab evidence records.
 - `/arcevents qa start` reserves the real distributed queue; `bootstrap
   [ttt|gungame|crown|breach|disasters] [arena|auto] [players...]` starts a local roster from online players for isolated tests;
@@ -778,6 +782,23 @@ The public queue uses Classic rules. On a configured lab, the existing
 | `grant <player>` | Give an active participant a test wallet and supplies |
 | `gear <player> <wire\|wall\|bench\|turret\|he\|ap\|frag\|smoke>` | Use a recipe supported by that practice. Spawn offers wire, wall, turret and frag |
 | `stop` | End practice through normal recovery |
+
+During Spawn practice, search the server log for `Zombies latency`. The plugin
+records a paired sample when any slot reports a Bukkit ping ≥150 ms, a keepalive
+≥200 ms, an event-loop wait ≥100 ms or a two-tick gap ≥250 ms. Each slot has a
+five-second window that keeps new peaks and suppresses repeated readings.
+Slots are private to one match. No player names, addresses or packet IDs appear.
+
+The `ka_reply_ms` interval runs from the outbound PacketEvents callback to
+the matching inbound callback. It **includes** `ka_write_ms`, the interval
+to Netty write completion. `ka_id_age_ms` estimates time before the outbound
+callback when Purpur uses its monotonic clock as the ID. `ka_pending_ms`
+is the age of the oldest observed unanswered request. A dash means unavailable.
+`loop_ms` measures a local channel task queued every two ticks, with only one
+outstanding per slot. `in`, `out`, `chunks`, `meta`, `particles`, `equipment` and `items` count packets
+visible to PacketEvents in the interval. Silent sends bypass it. `shots`
+counts actual muzzle events, including individual rounds of a burst. These readings alone
+cannot separate proxy, transport and client delay.
 
 Easy uses only walkers. Hard adds runners at 1.5 times walking speed and slow
 bloaters. Hardcore adds armored zombies that take 25% less regular damage.

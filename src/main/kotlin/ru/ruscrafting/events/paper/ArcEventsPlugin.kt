@@ -289,7 +289,10 @@ open class ArcEventsPlugin : JavaPlugin() {
             val shotRuntime = FirearmShots(packetDisplays, { settings.ui.particles }, { settings.ui.sounds },
                 scopedModel = scopeRuntime::hasViewmodel, scopeZoom = scopeRuntime::projectedZoom,
                 soundPreset = coordinator::firearmSoundPreset,
-                animateShot = scopeRuntime::animateShot,
+                animateShot = { player, weapon ->
+                    activeService.recordZombiesShot(player.uniqueId)
+                    scopeRuntime.animateShot(player, weapon)
+                },
                 showHitMarker = markerRuntime::show,
                 practiceViewers = { player -> activeService.zombiesAdventure(player)?.practiceViewers },
                 coverRange = { player, origin, direction, distance ->

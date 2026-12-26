@@ -118,9 +118,19 @@ class ZombiesAdventure(
     private var spawnCursor = 0
     private var blockedSince: Long? = null
     private var countdown = 0
-    private var nextLatencyReport = 0L
-    private var lastPulse: Long? = null
-    private var slowestPulse = 0L
+    private var latency = builderArea?.let { ZombiesLatency(plugin.logger) }
+
+    // Losing the diagnostic feed must not cancel a wave or interrupt player recovery.
+    private inline fun observeLatency(action: (ZombiesLatency) -> Unit) {
+        val monitor = latency ?: return
+        try {
+            action(monitor)
+        } catch (failure: Exception) {
+            latency = null
+            monitor.close()
+            plugin.logger.warning("Zombies latency monitoring disabled (${failure.javaClass.simpleName})")
+        }
+    }
 
     fun start() {
         check(!closed && active())
@@ -131,6 +141,7 @@ class ZombiesAdventure(
             mysteryBox?.start()
         } else {
             check(builderArea.ready()) { "Zombies practice floor is no longer available" }
+            observeLatency { it.start(roster.values) }
             navigator?.watchMovement(::handleBuilderMove)
             for (player in roster.values) {
                 arrivals[player.uniqueId] = player.location.clone()
@@ -161,10 +172,7 @@ class ZombiesAdventure(
         if (closed || !active()) return
         try {
             val now = clock()
-            if (builderArea != null) {
-                lastPulse?.let { slowestPulse = maxOf(slowestPulse, now - it) }
-                lastPulse = now
-            }
+            observeLatency { it.pulse(now) }
             mysteryBox?.tick(now)
             barricades?.tick(now)
             if (fieldGearEnabled) field.tick(now, heldGear)
@@ -244,7 +252,7 @@ class ZombiesAdventure(
         if (finish()) return
         val survivors = roster.values.filter(::standing)
         if (builderArea != null) {
-            reportLatency(survivors, now)
+            observeLatency { it.report(currentViewers(), now, director.phase, director.wave, enemies.size, builderArea) }
             retainCorridor()
             tunnel?.showJournalSupport(survivors)
         }
@@ -332,25 +340,9 @@ class ZombiesAdventure(
     }
 
     // One sample per second during a private match. No nicknames, positions or packet payloads.
-    private fun reportLatency(players: List<Player>, now: Long) {
-        val gap = slowestPulse
-        slowestPulse = 0L
-        if (now < nextLatencyReport || players.isEmpty()) return
-        val slowest = players.maxBy(Player::getPing)
-        val ping = slowest.ping
-        if (ping < 225 && gap < 250) return
-        nextLatencyReport = now + 15_000
-        val area = requireNotNull(builderArea)
-        val at = slowest.location
-        val sector = when {
-            !area.outsideTunnel(at) -> "tunnel"
-            at.y >= area.anchor.y + 8.5 -> "roof"
-            area.atDefensePoint(at) -> "bunker"
-            else -> "yard"
-        }
-        plugin.logger.info("Zombies latency sector=$sector phase=${director.phase} wave=${director.wave} " +
-            "players=${players.size} actors=${enemies.size} ping_ms=$ping max_two_tick_gap_ms=$gap")
-    }
+    internal fun debugLatency(action: String): String? = latency?.debug(action, clock())
+
+    internal fun recordShot(id: UUID) { latency?.shot(id) }
 
     // Pin only the existing, loaded approach as the team passes through it. The tunnel
     // mouth must remain simulated when the whole party is inside the far room.
@@ -986,6 +978,7 @@ class ZombiesAdventure(
     }
 
     fun disconnect(player: Player, restored: Boolean = false) {
+        latency?.forget(player.uniqueId)
         restoreTime(player)
         bench?.forget(player.uniqueId)
         arsenal?.forget(player.uniqueId)
@@ -1035,6 +1028,7 @@ class ZombiesAdventure(
         if (closed) return
         closed = true
         effects.close()
+        latency?.close()
         navigator?.close()
         roster.values.forEach(::restoreTime)
         corridor.values.forEach { lease ->

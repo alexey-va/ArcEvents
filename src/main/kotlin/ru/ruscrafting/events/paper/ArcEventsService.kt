@@ -2073,6 +2073,14 @@ class ArcEventsService(
         return changed.thenApply { DebugMutationResult.APPLIED }
     }
 
+    internal fun recordZombiesShot(playerId: UUID) {
+        arcade.zombiesPracticeAdventure()?.recordShot(playerId)
+    }
+
+    internal fun debugZombiesLatency(action: String): String =
+        arcade.zombiesPracticeAdventure()?.debugLatency(action)
+            ?: ArcEventsDebug.snapshot("zombies_latency" to "idle")
+
     internal fun zombiesPracticeStatus(): String {
         val difficulty = arcade.zombiesPracticeDifficulty
         val current = arcade.current.takeIf { difficulty != null }

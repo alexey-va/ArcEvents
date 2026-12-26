@@ -57,6 +57,37 @@ import java.util.UUID
 import java.util.function.Consumer
 
 class ZombiesAdventureTest : StringSpec({
+    "practice trace expires and drops a departing slot without exposing player identities" {
+        withZombieController(multiplayer = true, builder = true) { f ->
+            val guest = requireNotNull(f.teammate)
+            every { f.player.ping } returns 342
+            every { guest.ping } returns 40
+            f.game.start()
+            f.game.debugLatency("on")!!.contains("trace_ms=60000") shouldBe true
+            repeat(3) { f.game.recordShot(f.player.uniqueId) }
+            f.game.recordShot(UUID.randomUUID())
+            f.game.tick()
+            val status = f.game.debugLatency("status")!!
+            status.contains("ping_ms=342 max_two_tick_gap_ms=0 slot=1") shouldBe true
+            status.contains("ping_ms=40 max_two_tick_gap_ms=0 slot=2") shouldBe true
+            status.contains(guest.name) shouldBe false
+            status.contains(guest.uniqueId.toString()) shouldBe false
+            status.lines().single { "slot=1 " in it }.contains("shots=3 ") shouldBe true
+            status.lines().single { "slot=2 " in it }.contains("shots=0 ") shouldBe true
+            f.game.tick()
+            f.game.debugLatency("status")!!.contains("shots=3 ") shouldBe false
+            f.now += 60_001
+            f.game.debugLatency("status")!!.contains("trace_ms=0 ") shouldBe true
+            f.game.debugLatency("on")
+            f.game.debugLatency("off")!!.contains("trace_ms=0 ") shouldBe true
+            f.game.disconnect(guest)
+            f.game.debugLatency("status")!!.contains("slot=2") shouldBe false
+            f.game.close()
+            f.game.debugLatency("status")!!.contains("slot=") shouldBe false
+        }
+        withZombieController { f -> f.game.debugLatency("on") shouldBe null }
+    }
+
     "walkers pursue and hit in the tunnel, then waves enter from the tunnel after the last survivor reaches the bunker" {
         withZombieController(multiplayer = true, builder = true) { f ->
             val area = requireNotNull(f.builderArea)

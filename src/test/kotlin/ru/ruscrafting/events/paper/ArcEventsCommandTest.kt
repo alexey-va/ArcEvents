@@ -196,12 +196,13 @@ class ArcEventsCommandTest : StringSpec({
             for (root in listOf("arcevents", "events", "arcevents:events")) {
                 guarded.onTabComplete(source, command, root, arrayOf("deB")) shouldBe emptyList()
                 for (args in listOf(arrayOf("DeBuG"), arrayOf("debug", "bootstrap"), arrayOf("admin", "DEBUG"),
-                    arrayOf("qa", "debug"), arrayOf("apocalypse", "DeBuG"))) {
+                    arrayOf("qa", "debug"), arrayOf("apocalypse", "DeBuG"), arrayOf("debug", "zombies", "on"))) {
                     guarded.onCommand(source, command, root, args) shouldBe true
                 }
                 guarded.onTabComplete(source, command, root, arrayOf("DEBUG", "kill", "")) shouldBe emptyList()
+                guarded.onTabComplete(source, command, root, arrayOf("DEBUG", "zombies", "")) shouldBe emptyList()
             }
-            verify(exactly = 15) { source.sendMessage(Component.text("denied")) }
+            verify(exactly = 18) { source.sendMessage(Component.text("denied")) }
         }
     }
 
@@ -213,7 +214,17 @@ class ArcEventsCommandTest : StringSpec({
         val handler = ArcEventsCommand(plugin, lab, mockk(), mockk(), locale, { config }, { error("reload") })
         every { lab.debugSnapshot() } returns "ARCEVENTS_DEBUG phase=idle"
         handler.onTabComplete(console, command, "events", arrayOf("de")) shouldBe listOf("debug")
-        handler.onTabComplete(console, command, "events", arrayOf("DEBUG", "")) shouldBe listOf("status")
+        handler.onTabComplete(console, command, "events", arrayOf("DEBUG", "")) shouldBe listOf("status", "zombies")
+        handler.onTabComplete(console, command, "events", arrayOf("DEBUG", "Zombies", "")) shouldBe listOf("off", "on", "status")
+        every { lab.debugZombiesLatency(any()) } returns "ARCEVENTS_DEBUG zombies_latency=idle"
+        for (args in listOf(arrayOf("debug", "zombies"), arrayOf("debug", "ZOMBIES", "on"), arrayOf("debug", "zombies", "off"),
+            arrayOf("debug", "zombies", "mutate"), arrayOf("debug", "zombies", "on", "other"))) {
+            handler.onCommand(console, command, "events", args) shouldBe true
+        }
+        verify(exactly = 3) { lab.debugZombiesLatency(any()) }
+        verify(exactly = 1) { lab.debugZombiesLatency("status") }
+        verify(exactly = 1) { lab.debugZombiesLatency("on") }
+        verify(exactly = 1) { lab.debugZombiesLatency("off") }
         handler.onCommand(console, command, "events", arrayOf("DEBUG")) shouldBe true
         handler.onCommand(console, command, "events", arrayOf("debug", "cleanup")) shouldBe true
         verify(exactly = 1) { console.sendMessage(Component.text("ARCEVENTS_DEBUG phase=idle")) }
