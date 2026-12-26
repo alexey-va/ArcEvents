@@ -3474,7 +3474,9 @@ class ArcEventsService(
             if (pending != null) escrow.recoverAsync(player, stayHere) { destination -> authorizedTeleport(player, destination) }
             else CompletableFuture.completedFuture(disposableRecovery(player.uniqueId))
         }.getOrElse { CompletableFuture.failedFuture(it) }
-        operation.whenComplete { recovery, failure -> onMain {
+        // Escrow releases the lock and completes on Paper after the exact acknowledgement.
+        // Mark that roster entry in the same turn, before a tick can mistake it for a lost snapshot.
+        operation.whenComplete { recovery, failure -> onMain(inlineIfCurrent = pending != null && recovery != null) {
             val cause = (failure as? CompletionException)?.cause ?: failure
             if (cause is RecoveryDeferredUntilJoin) {
                 // Only the next live connection can finish this journal; keep the route and its escrow intact.
@@ -3530,9 +3532,10 @@ class ArcEventsService(
         }
     }
 
-    private fun <T> onMain(action: () -> T): CompletableFuture<T> = if (work == null) {
-        runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
-    } else work.onMain(action)
+    private fun <T> onMain(inlineIfCurrent: Boolean = false, action: () -> T): CompletableFuture<T> =
+        if (work == null || inlineIfCurrent && work.isCurrent() && plugin.server.isPrimaryThread) {
+            runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
+        } else work.onMain(action)
 
     private fun disposableRecovery(playerId: UUID): PlayerRecovery? {
         val activeTtt = match

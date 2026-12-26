@@ -26,13 +26,7 @@ class EventTravelMockBukkitTest : FunSpec({
     test("the recovery tick cannot take a Parkour arrival between isolation and joining the roster") {
         failOnUnsupportedMockBukkitOperation {
             val main = ArrayDeque<() -> Unit>()
-            val work = object : EventWork by delayedCommit(CompletableFuture.completedFuture(Unit)) {
-                override fun <T> onMain(action: () -> T): CompletableFuture<T> {
-                    val turn = CompletableFuture<Unit>()
-                    main.addLast { turn.complete(Unit) }
-                    return turn.thenApply { action() }
-                }
-            }
+            val work = queuedMainWork(main)
             TttRoundFixture(disposable = true, serviceWork = work).use { f ->
                 val player = f.players.first()
                 every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
@@ -441,6 +435,15 @@ class EventTravelMockBukkitTest : FunSpec({
         }
     }
 })
+
+internal fun queuedMainWork(main: ArrayDeque<() -> Unit>) =
+    object : EventWork by delayedCommit(CompletableFuture.completedFuture(Unit)) {
+        override fun <T> onMain(action: () -> T): CompletableFuture<T> {
+            val turn = CompletableFuture<Unit>()
+            main.addLast { turn.complete(Unit) }
+            return turn.thenApply { action() }
+        }
+    }
 
 private fun delayedCommit(gate: CompletableFuture<Unit>) = object : EventWork {
     override fun <T> compute(action: () -> T) = gate.thenApply { action() }

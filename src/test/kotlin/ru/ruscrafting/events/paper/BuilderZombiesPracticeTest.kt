@@ -299,6 +299,51 @@ class BuilderZombiesPracticeTest : FunSpec({
         }
     }
 
+    test("the last survivor is released on acknowledgement before the next restoration tick") {
+        failOnUnsupportedMockBukkitOperation {
+            val main = ArrayDeque<() -> Unit>()
+            val work = queuedMainWork(main)
+            fun drain() { while (main.isNotEmpty()) main.removeFirst().invoke() }
+            TttRoundFixture(escrowWork = work, serviceWork = work).use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn")
+                    .replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]")
+                }
+                val admin = f.players.first()
+                admin.isOp = true
+                val home = Location(f.builderSite(), 58.5, 70.0, -35.5)
+                admin.teleport(home) shouldBe true
+                val original = admin.inventory.contents.map { it?.clone() }
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    drain()
+                    val start = f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY)
+                    drain()
+                    start.getNow(null) shouldBe DebugMutationResult.APPLIED
+                    val id = requireNotNull(f.service.arcadeSnapshot()).matchId
+                    f.service.leave(admin)
+                    // Finish the exact journal acknowledgement, then let the roster tick win the next turn.
+                    while (f.escrow.isLocked(admin.uniqueId)) main.removeFirst().invoke()
+                    f.escrow.pendingCount(id) shouldBe 0
+                    admin.location shouldBe home
+                    f.paper.performTicks(22)
+                    drain()
+                    f.paper.performTicks(21)
+                    drain()
+                    admin.location shouldBe home
+                    admin.inventory.contents.toList() shouldBe original
+                    f.service.isParticipant(admin.uniqueId) shouldBe false
+                    f.service.arcadeSnapshot() shouldBe null
+                    Files.exists(f.manualArchive(id, admin.uniqueId)) shouldBe false
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
     test("Spawn replays the local spawn once as the departing player after restoring their inventory") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->
