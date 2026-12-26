@@ -16,7 +16,6 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
-import io.mockk.verifyOrder
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.title.Title
 import org.bukkit.Bukkit
@@ -42,7 +41,6 @@ import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.display.PacketBlockDisplay
-import ru.arc.paper.display.PacketTextDisplay
 import ru.ruscrafting.events.domain.FirearmProjectile
 import ru.ruscrafting.events.domain.FirearmId
 import ru.ruscrafting.events.domain.FirearmSoundPreset
@@ -51,11 +49,6 @@ import ru.ruscrafting.events.domain.TttFirearmCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
-import kotlin.math.tan
 
 class FirearmShotsTest : StringSpec({
     "a full selected magazine launches at bounded intervals and only charges emitted rounds" {
@@ -1016,8 +1009,6 @@ class FirearmShotsTest : StringSpec({
             f.eventFeedback = true
             f.soundsEnabled = true
             if (particles) f.enableVisuals()
-            val marker = mockk<PacketTextDisplay>(relaxed = true)
-            every { f.displays.spawnText(any(), any()) } returns marker
             val other = f.listener(f.eye.clone().add(0.0, 0.0, 8.0))
             var pellets = 0
             f.ray = { origin, direction, _ ->
@@ -1033,14 +1024,11 @@ class FirearmShotsTest : StringSpec({
             f.until { f.scheduler.timerCount() == 0 }
             damageCalls shouldBe if (contact) 2 else 0
             val expected = if (accepted) 1 else 0
+            f.markers.map { it.first } shouldBe List(expected) { f.player }
             verify(exactly = expected) {
-                marker.showTo(f.player)
-                marker.attachTo(f.player)
-                marker.remove()
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS, .64f, any<Float>())
             }
             verify(exactly = 0) {
-                marker.showTo(other)
                 other.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, any<SoundCategory>(), any<Float>(), any<Float>())
             }
         }
@@ -1051,8 +1039,6 @@ class FirearmShotsTest : StringSpec({
             Triple(false, 1.0, false), Triple(false, 1.5, true))) withShotFixture { f ->
             f.eventFeedback = true
             f.soundsEnabled = true
-            val marker = mockk<PacketTextDisplay>(relaxed = true)
-            every { f.displays.spawnText(any(), any()) } returns marker
             val other = f.listener(f.eye.clone().add(0.0, 0.0, 2.0))
             var pellet = 0
             f.ray = { _, _, _ ->
@@ -1064,75 +1050,10 @@ class FirearmShotsTest : StringSpec({
                 target === other || bodyAccepted
             } shouldBe true
             f.until { f.scheduler.timerCount() == 0 }
-            val color = if (critical) 0xFF8950 else 0xFFF3DF
+            f.markers shouldBe listOf(f.player to critical)
             verify(exactly = 1) {
-                f.displays.spawnText(any(), match { it.color()?.value() == color })
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
                     .64f, if (critical) 1.95f else 1.65f)
-            }
-            verify(exactly = 0) { marker.text(any()) }
-        }
-    }
-
-    "a mark refreshes in place, fits the scoped camera and ends after four ticks or a world change" {
-        withShotFixture { f ->
-            val display = mockk<PacketTextDisplay>(relaxed = true)
-            val poses = mutableListOf<Transformation>()
-            every { f.displays.spawnText(any(), any()) } returns display
-            every { display.transformation = any() } answers { poses += firstArg<Transformation>() }
-            val marks = FirearmHitMarkers(f.displays) { f.zoom }
-            marks.show(f.player, 10, critical = false)
-            val hip = poses.last()
-            (hip.scale.x / -hip.translation.z).toDouble() shouldBe (.29 plusOrMinus 1e-6)
-            f.zoom = 3f
-            marks.advance(13) shouldBe true
-            marks.show(f.player, 13, critical = true)
-            marks.show(f.player, 14, critical = false)
-            verifyOrder {
-                display.textOpacity = 115
-                display.text(match { it.color()?.value() == 0xFF8950 })
-                display.textOpacity = -1
-                display.text(match { it.color()?.value() == 0xFFF3DF })
-            }
-            marks.advance(17) shouldBe true
-            (poses.last().scale.x * 3).toDouble() shouldBe (hip.scale.x.toDouble() plusOrMinus 1e-6)
-            verify(exactly = 1) { f.displays.spawnText(any(), any()) }
-            verify(exactly = 2) { display.textOpacity = 115 }
-            marks.advance(18) shouldBe false
-            marks.show(f.player, 20, critical = false)
-            every { f.player.world } returns mockk(relaxed = true)
-            marks.advance(21) shouldBe false
-            verify(exactly = 2) { display.remove() }
-        }
-    }
-
-    "the bitmap stays on the eye ray and vanilla walking sway peaks below three pixels at 1080p and 70 degrees" {
-        withShotFixture { f ->
-            val display = mockk<PacketTextDisplay>(relaxed = true)
-            lateinit var pose: Transformation
-            every { f.displays.spawnText(any(), any()) } returns display
-            every { display.transformation = any() } answers { pose = firstArg() }
-            FirearmHitMarkers(f.displays) { f.zoom }.use { marks ->
-                marks.show(f.player, 0, critical = false)
-                val depth = -pose.translation.z
-                // GameRenderer.bobView in 1.21.11 and 26.3, over one full stride at bob = .1.
-                val peak = (0 until 360).maxOf {
-                    val phase = Math.toRadians(it.toDouble())
-                    val pitch = Math.toRadians(abs(cos(phase - .2)) * .5)
-                    val roll = Math.toRadians(sin(phase) * .3)
-                    val x = .05 * sin(phase) - depth * sin(pitch) * sin(roll)
-                    val y = -.1 * abs(cos(phase)) + depth * sin(pitch) * cos(roll)
-                    hypot(x, y) * 540.0 / (depth * cos(pitch) * tan(Math.toRadians(35.0)))
-                }
-                (peak < 3.0) shouldBe true
-                for (pitch in listOf(-90f, -23f, 0f, 67f, 90f)) for (zoom in listOf(1f, 3f, 5f)) {
-                    f.eye.pitch = pitch
-                    f.zoom = zoom
-                    marks.advance(1) shouldBe true
-                    val center = Vector3f(.0125f, .1375f, 0f).mul(pose.scale).add(pose.translation)
-                    val expected = scopeLaserCameraEyeOffset(-.18f, pitch).add(0f, 0f, -depth)
-                    center.distance(expected).toDouble() shouldBe (0.0 plusOrMinus 1e-5)
-                }
             }
         }
     }
@@ -1142,32 +1063,24 @@ class FirearmShotsTest : StringSpec({
             Triple(30, false, true), Triple(30, true, true), Triple(30, true, false))) withShotFixture { f ->
             f.soundsEnabled = sounds
             f.acceptsDamage = accepted
-            val marker = mockk<PacketTextDisplay>(relaxed = true)
-            every { f.displays.spawnText(any(), any()) } returns marker
             f.ray = { origin, direction, length ->
                 val travel = (distance - origin.z) / direction.z
                 if (travel !in 0.0..length) null else RayTraceResult(origin.toVector().add(direction.clone().multiply(travel)), f.target)
             }
             f.fire() shouldBe true
             f.until { f.hits.isNotEmpty() }
-            verify(exactly = if (accepted) 1 else 0) {
-                f.displays.spawnText(any(), match { it.font()?.asString() == "minecraft:include/default" })
-                marker.isVisibleByDefault = false
-                marker.attachTo(f.player)
-                marker.showTo(f.player)
-            }
+            f.markers shouldBe if (accepted) listOf(f.player to false) else emptyList()
             verify(exactly = if (accepted && sounds) 1 else 0) {
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS, .64f, 1.65f)
             }
             f.until { f.scheduler.timerCount() == 0 }
             verify(exactly = 0) {
-                marker.showTo(f.target)
+                f.displays.spawnText(any(), any())
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_HAT, any<SoundCategory>(), any<Float>(), any<Float>())
                 f.player.sendActionBar(any<Component>())
                 f.player.showTitle(any<Title>())
                 f.player.clearTitle()
             }
-            verify(exactly = if (accepted) 1 else 0) { marker.remove() }
         }
     }
 
@@ -1553,7 +1466,9 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     var acceptsDamage = true
     private var mockedBukkit = false
     val animations = mutableListOf<Pair<Int, FirearmId>>()
+    val markers = mutableListOf<Pair<Player, Boolean>>()
     val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback },
+        showHitMarker = { player, critical -> markers += player to critical },
         animateShot = { _, id -> animations += tick to id })
     val spec: FirearmSpec = TttFirearmCatalog.specs.getValue(FirearmId.VSS_VINTOREZ).copy(spreadDegrees = 0.0)
     var eye = Location(world, 0.0, 64.0, 0.0)

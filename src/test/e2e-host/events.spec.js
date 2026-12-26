@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, test } from '@drownek/plugwright';
+import nbt from 'prismarine-nbt';
 import { observeSounds, readQa, until, waitForQa } from './qa.js';
 
 function snapshot(player) {
@@ -195,22 +196,21 @@ test('Gun Game confirms only a hit and plays positional shots beyond 30 blocks',
   await listener.makeOp();
   const nearSounds = observeSounds(player);
   const farSounds = observeSounds(listener);
-  const markers = new Set();
-  const rivalMarkers = new Set();
-  const receivedDisplays = new Map();
-  const textIndex = player.bot.registry.entitiesByName.text_display.metadataKeys.indexOf('text');
-  const isMarker = (entity) => entity.name === 'text_display' && /[×✕]/.test(JSON.stringify(entity.metadata[textIndex]));
-  const mark = (entity) => {
-    if (entity.name === 'text_display') receivedDisplays.set(entity.id, entity.metadata[textIndex]);
-    if (isMarker(entity)) markers.add(entity.id);
+  const titles = [];
+  const rivalTitles = [];
+  const titlePacket = (capture) => (data, { name }) => {
+    if (name === 'set_title_text' || name === 'set_title_subtitle') capture.push({ name, text: nbt.simplify(data.text) });
+    if (name === 'set_title_time' || name === 'clear_titles') capture.push({ name, ...data });
   };
-  const rivalMark = (entity) => { if (isMarker(entity)) rivalMarkers.add(entity.id); };
+  const mark = titlePacket(titles);
+  const rivalMark = titlePacket(rivalTitles);
+  const isMarker = (packet) => packet.name === 'set_title_text' && JSON.stringify(packet.text).includes('arc:hit_marker');
   const isShot = ({ name }) => name.startsWith('arc:weapon_') && name.endsWith('_fire');
   // The fixture uses a unique gain/pitch pair for this cue when the client cannot resolve the vanilla sound ID.
   const isHitCue = ({ name, volume, pitch }) => name.endsWith('block.note_block.snare') ||
     (Math.abs(volume - .64) < .001 && [1.65, 1.95].some((value) => Math.abs(pitch - value) < .001));
-  player.bot.on('entityUpdate', mark);
-  rival.bot.on('entityUpdate', rivalMark);
+  player.bot._client.on('packet', mark);
+  rival.bot._client.on('packet', rivalMark);
   try {
     await startGunGame([player, rival], listener);
     listener.chat(`/gamemode spectator ${listener.username}`);
@@ -233,18 +233,35 @@ test('Gun Game confirms only a hit and plays positional shots beyond 30 blocks',
     await pause(700);
     assert.equal(nearSounds.sounds.filter(isShot).length, 1, 'The shooter heard a duplicate positional shot');
     assert.equal(farSounds.sounds.filter(isShot).length, 1, 'The observer heard a duplicate shot');
-    assert.equal(markers.size, 0, 'A miss displayed the hit marker');
+    assert.ok(!titles.some(isMarker), 'A miss displayed the hit marker');
     assert.ok(!nearSounds.sounds.some(isHitCue), 'A miss sounded like a confirmed hit');
 
+    // End the event opening banner, then give future titles a distinctive lifetime.
+    listener.chat(`/minecraft:title ${player.username} reset`);
+    listener.chat(`/minecraft:title ${player.username} times 7 123 9`);
+    const originalTimes = { name: 'set_title_time', fadeIn: 7, stay: 123, fadeOut: 9 };
+    await until(() => titles.some((packet) => isDeepStrictEqual(packet, originalTimes)), 'Missing custom title lifetime');
     await shoot(player, rival);
-    await until(() => markers.size === 1,
-      `A confirmed hit did not send one hit marker to the shooter; observed displays=${JSON.stringify([...receivedDisplays])}, sounds=${JSON.stringify(nearSounds.sounds.slice(-12))}`);
+    assert.equal(titles.filter(isMarker).length, 1, `Expected one private hit title: ${JSON.stringify(titles)}`);
+    const index = titles.findIndex(isMarker);
+    assert.match(JSON.stringify(titles[index].text), /×/);
+    assert.deepEqual(titles[index - 1], { name: 'set_title_time', fadeIn: 0, stay: 3, fadeOut: 1 });
+    assert.deepEqual(titles[index + 1], { name: 'clear_titles', reset: false });
+    assert.deepEqual(titles[index + 2], originalTimes);
     await until(() => nearSounds.sounds.filter(isHitCue).length === 1, 'A confirmed hit did not play one distinct hit sound');
-    assert.equal(rivalMarkers.size, 0, 'The victim received the shooter-only hit marker');
+    assert.ok(!rivalTitles.some(isMarker), 'The victim received the shooter-only hit marker');
     assert.ok(!farSounds.sounds.some(isHitCue), 'The distant listener received the shooter-only hit sound');
+
+    listener.chat(`/minecraft:title ${player.username} subtitle "Keep subtitle"`);
+    listener.chat(`/minecraft:title ${player.username} title "Keep title"`);
+    await until(() => titles.some(({ text }) => JSON.stringify(text ?? '').includes('Keep title')), 'Missing priority title');
+    const before = titles.length;
+    await shoot(player, rival);
+    assert.equal(nearSounds.sounds.filter(isHitCue).length, 2, 'The protected title suppressed hit audio');
+    assert.deepEqual(titles.slice(before), [], 'A hit modified an active title or its lifetime');
   } finally {
-    player.bot.removeListener('entityUpdate', mark);
-    rival.bot.removeListener('entityUpdate', rivalMark);
+    player.bot._client.removeListener('packet', mark);
+    rival.bot._client.removeListener('packet', rivalMark);
     nearSounds.stop();
     farSounds.stop();
     await cleanup([player, rival]);

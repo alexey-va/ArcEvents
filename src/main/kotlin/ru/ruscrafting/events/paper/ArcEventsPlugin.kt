@@ -64,6 +64,7 @@ open class ArcEventsPlugin : JavaPlugin() {
     private var nameplates: TttNameplateRuntime? = null
     private var chatIsolation: AutoCloseable? = null
     private var scopes: TttScopes? = null
+    private var hitMarkers: FirearmHitMarkers? = null
     private var arenaProvisioner: ArenaWorldProvisioner? = null
     private lateinit var io: BoundedAsyncExecutor
     private lateinit var workScope: LifecycleTaskScope
@@ -284,10 +285,12 @@ open class ArcEventsPlugin : JavaPlugin() {
             )
             network = coordinator
             lifecycle.own(coordinator)
+            val markerRuntime = FirearmHitMarkers(lifecycle.tasks, logger).also { hitMarkers = it }
             val shotRuntime = FirearmShots(packetDisplays, { settings.ui.particles }, { settings.ui.sounds },
                 scopedModel = scopeRuntime::hasViewmodel, scopeZoom = scopeRuntime::projectedZoom,
                 soundPreset = coordinator::firearmSoundPreset,
                 animateShot = scopeRuntime::animateShot,
+                showHitMarker = markerRuntime::show,
                 coverRange = { player, origin, direction, distance ->
                     activeService.zombiesAdventure(player)?.coverRange(origin, direction, distance) ?: distance
                 },
@@ -485,6 +488,9 @@ open class ArcEventsPlugin : JavaPlugin() {
         var scopeDrain = CompletableFuture.completedFuture(Unit)
         detach { scopeDrain = scopes?.closeAsync() ?: scopeDrain }
         scopes = null
+        var markerDrain = CompletableFuture.completedFuture(Unit)
+        detach { markerDrain = hitMarkers?.closeAsync() ?: markerDrain }
+        hitMarkers = null
         val retiredArenas = arenaProvisioner
         arenaProvisioner = null
         detach { retiredArenas?.close() }
@@ -509,7 +515,7 @@ open class ArcEventsPlugin : JavaPlugin() {
         detach { hotload.retireGameplayRegistrations() }
         Tasks.reset()
         val displayDrain = packetDisplayRetirement(displayCleanup, serverStopping = !isEnabled && server.isStopping)
-        return CompletableFuture.allOf(nativeDrain, displayDrain, scopeDrain, apocalypseDrain, sourceDrain,
+        return CompletableFuture.allOf(nativeDrain, displayDrain, scopeDrain, markerDrain, apocalypseDrain, sourceDrain,
             retiredArenas?.closeCompletion ?: CompletableFuture.completedFuture(Unit)).handle { _, failure ->
             nativeFailure?.let { problem -> failure?.let(problem::addSuppressed); throw problem }
             failure?.let { throw it }

@@ -1,99 +1,168 @@
 package ru.ruscrafting.events.paper
 
+import com.github.retrooper.packetevents.PacketEvents
+import com.github.retrooper.packetevents.event.PacketListenerAbstract
+import com.github.retrooper.packetevents.event.PacketListenerPriority
+import com.github.retrooper.packetevents.event.PacketSendEvent
+import com.github.retrooper.packetevents.event.UserDisconnectEvent
+import com.github.retrooper.packetevents.netty.channel.ChannelHelper
+import com.github.retrooper.packetevents.protocol.packettype.PacketType
+import com.github.retrooper.packetevents.protocol.player.User
+import com.github.retrooper.packetevents.wrapper.PacketWrapper
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerClearTitles
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleSubtitle
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleText
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleTimes
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.ShadowColor
 import net.kyori.adventure.text.format.TextColor
-import org.bukkit.Color
-import org.bukkit.entity.Display
 import org.bukkit.entity.Player
-import org.bukkit.util.Transformation
-import org.joml.Quaternionf
-import org.joml.Vector3f
-import ru.arc.paper.display.PacketTextDisplay
-import ru.arc.paper.display.PaperPacketDisplays
-import java.util.UUID
+import ru.arc.core.LifecycleTaskScope
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.logging.Level
+import java.util.logging.Logger
 
-/** One private, camera-facing mark per shooter. Another hit refreshes the same display. */
-internal class FirearmHitMarkers(
-    private val displays: PaperPacketDisplays,
-    private val scopeZoom: (UUID) -> Float?,
-) : AutoCloseable {
-    private class Marker(val player: Player, val display: PacketTextDisplay, var until: Long) {
-        val worldId = player.world.uid
-        val entityId = player.entityId
-        fun current() = player.isOnline && !player.isDead && player.world.uid == worldId && player.entityId == entityId
+/** Observe ordinary packets and emit private markers in the same order as the player's connection. */
+internal class FirearmHitMarkers(private val tasks: LifecycleTaskScope, private val logger: Logger) :
+    PacketListenerAbstract(PacketListenerPriority.MONITOR) {
+    private val slots = ConcurrentHashMap<User, HitTitleSlot>()
+    @Volatile private var closed = false
+
+    init {
+        PacketEvents.getAPI().eventManager.registerListener(this)
     }
 
-    private val active = mutableMapOf<UUID, Marker>()
+    private fun slot(user: User) = slots.computeIfAbsent(user) { HitTitleSlot(it::sendPacketSilently) }
 
-    fun show(player: Player, tick: Long, critical: Boolean) {
-        val cross = if (critical) CRITICAL_CROSS else CROSS
-        val previous = active[player.uniqueId]
-        if (previous != null) {
-            if (previous.player === player && previous.current()) {
-                previous.display.text(cross)
-                previous.display.textOpacity = -1
-                previous.until = tick + VISIBLE_TICKS
-                return
+    fun show(player: Player, critical: Boolean) {
+        if (closed) return
+        val user = PacketEvents.getAPI().playerManager.getUser(player) ?: return
+        val token = Any()
+        if (tasks.runLater(HitTitleSlot.TICKS) { onChannel(user) { slots[user]?.expire(token) } } == null) return
+        onChannel(user) { if (!closed) slot(user).flash(token, critical) }
+    }
+
+    override fun onPacketSend(event: PacketSendEvent) {
+        if (event.isCancelled) return
+        val type = event.packetType
+        if (type != PacketType.Play.Server.SET_TITLE_TIMES && type != PacketType.Play.Server.SET_TITLE_TEXT &&
+            type != PacketType.Play.Server.SET_TITLE_SUBTITLE && type != PacketType.Play.Server.CLEAR_TITLES) return
+        val current = if (closed) slots[event.user] ?: return else slot(event.user)
+        when (type) {
+            PacketType.Play.Server.SET_TITLE_TIMES -> with(WrapperPlayServerSetTitleTimes(event)) {
+                current.times(fadeInTicks, stayTicks, fadeOutTicks)
             }
-            previous.display.remove()
-            active.remove(player.uniqueId)
+            PacketType.Play.Server.SET_TITLE_TEXT -> current.title()
+            PacketType.Play.Server.SET_TITLE_SUBTITLE -> current.subtitle(WrapperPlayServerSetTitleSubtitle(event).subtitle)
+            PacketType.Play.Server.CLEAR_TITLES -> current.clear(WrapperPlayServerClearTitles(event).reset)
         }
-        val display = displays.spawnText(player.location, cross)
+    }
+
+    override fun onUserDisconnect(event: UserDisconnectEvent) {
+        slots.remove(event.user)
+    }
+
+    private fun onChannel(user: User, action: () -> Unit): CompletableFuture<Unit> {
+        val done = CompletableFuture<Unit>()
         try {
-            display.isVisibleByDefault = false
-            display.pauseWhenNotObserved = false
-            display.billboard = Display.Billboard.CENTER
-            display.brightness = Display.Brightness(15, 15)
-            display.isShadowed = true
-            display.isSeeThrough = true
-            display.isDefaultBackground = false
-            display.backgroundColor = Color.fromARGB(0)
-            display.transformation = transform(player)
-            display.attachTo(player)
-            display.showTo(player)
-            active[player.uniqueId] = Marker(player, display, tick + VISIBLE_TICKS)
-        } catch (failure: Exception) {
-            display.remove()
-            throw failure
-        }
-    }
-
-    fun advance(tick: Long): Boolean {
-        val iterator = active.values.iterator()
-        while (iterator.hasNext()) {
-            val marker = iterator.next()
-            if (tick >= marker.until || !marker.current()) {
-                marker.display.remove()
-                iterator.remove()
-            } else {
-                marker.display.transformation = transform(marker.player)
-                marker.display.textOpacity = if (marker.until - tick == 1L) 115 else -1
+            ChannelHelper.runInEventLoop(user.channel) {
+                try {
+                    if (ChannelHelper.isOpen(user.channel)) action()
+                    done.complete(Unit)
+                } catch (failure: Exception) {
+                    done.completeExceptionally(failure)
+                }
             }
+        } catch (failure: Exception) {
+            done.completeExceptionally(failure)
         }
-        return active.isNotEmpty()
+        return done.whenComplete { _, failure ->
+            if (failure != null) logger.log(Level.WARNING, "Could not update firearm hit title", failure)
+        }
     }
 
-    private fun transform(player: Player): Transformation {
-        val eye = scopeLaserCameraEyeOffset((player.eyeHeight - player.height).toFloat(), player.eyeLocation.pitch)
-        // Preserve the original angular size. At 16 blocks the translation and rotation in vanilla
-        // bobView largely cancel, and a delayed eye-height correction moves the mark four times less.
-        val scale = .29f * DEPTH / (scopeZoom(player.uniqueId) ?: 1f)
-        // At .025 blocks/font pixel the bitmap centre sits (.5, 5.5) px above the display origin.
-        val translation = eye.add(-.0125f * scale, -.1375f * scale, -DEPTH)
-        return Transformation(translation, Quaternionf(), Vector3f(scale), Quaternionf())
+    fun closeAsync(): CompletableFuture<Unit> {
+        closed = true
+        val drains = slots.map { (user, current) -> onChannel(user) { current.release() } }
+        return CompletableFuture.allOf(*drains.toTypedArray()).whenComplete { _, _ ->
+            PacketEvents.getAPI().eventManager.unregisterListener(this)
+            slots.clear()
+        }.thenApply { Unit }
+    }
+}
+
+/** Client title state for one connection. All calls run on its event loop. */
+internal class HitTitleSlot(
+    private val send: (PacketWrapper<*>) -> Unit,
+    private val now: () -> Long = System::nanoTime,
+) {
+    private data class Times(val fadeIn: Int = 10, val stay: Int = 70, val fadeOut: Int = 20) {
+        val duration = (fadeIn.toLong() + stay + fadeOut) * TICK_NS
     }
 
-    override fun close() {
-        active.values.forEach { it.display.remove() }
-        active.clear()
+    private var saved = Times()
+    private var titleEnd = now() - GRACE_NS
+    private var stagedSubtitle = false
+    private var owner: Any? = null
+
+    fun flash(token: Any, critical: Boolean) {
+        if (stagedSubtitle || now() - titleEnd < GRACE_NS) return
+        if (owner == null) send(WrapperPlayServerSetTitleTimes(0, TICKS.toInt() - 1, 1))
+        owner = token
+        send(WrapperPlayServerSetTitleText(if (critical) CRITICAL_CROSS else CROSS))
+    }
+
+    fun expire(token: Any) {
+        if (owner === token) release()
+    }
+
+    fun release() {
+        if (owner == null) return
+        owner = null
+        // SET_TITLE_TIMES restarts a visible title. Retire our own glyph before restoring the clock.
+        send(WrapperPlayServerClearTitles(false))
+        send(WrapperPlayServerSetTitleTimes(saved.fadeIn, saved.stay, saved.fadeOut))
+    }
+
+    fun title() {
+        release()
+        stagedSubtitle = false
+        titleEnd = now() + saved.duration
+    }
+
+    fun subtitle(text: Component) {
+        release()
+        // A subtitle may arrive before its title. A hit must never reveal or discard it.
+        stagedSubtitle = text != Component.empty() && now() - titleEnd >= 0
+    }
+
+    fun times(fadeIn: Int, stay: Int, fadeOut: Int) {
+        release()
+        saved = Times(if (fadeIn < 0) saved.fadeIn else fadeIn, if (stay < 0) saved.stay else stay,
+            if (fadeOut < 0) saved.fadeOut else fadeOut)
+        val time = now()
+        if (time - titleEnd < 0) titleEnd = time + saved.duration
+    }
+
+    fun clear(reset: Boolean) {
+        if (reset) {
+            owner = null
+            saved = Times()
+        } else release()
+        titleEnd = now() - GRACE_NS
+        stagedSubtitle = false
     }
 
     companion object {
-        private const val VISIBLE_TICKS = 4L
-        private const val DEPTH = 16f
-        // Keep the 5×5 vanilla bitmap even with the client's uniform font option enabled.
-        private val CROSS = Component.text("×", TextColor.color(0xFFF3DF)).font(Key.key("minecraft:include/default"))
+        const val TICKS = 4L
+        private const val TICK_NS = 50_000_000L
+        // Allow two extra client ticks for network and render jitter.
+        private const val GRACE_NS = 2 * TICK_NS
+        // The title renderer scales the 2x2 bitmap by four around its own screen-space centre.
+        private val CROSS = Component.text("×", TextColor.color(0xFFF3DF))
+            .font(Key.key("arc:hit_marker")).shadowColor(ShadowColor.none())
         private val CRITICAL_CROSS = CROSS.color(TextColor.color(0xFF8950))
     }
 }

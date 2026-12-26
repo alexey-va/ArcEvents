@@ -61,6 +61,7 @@ class FirearmShots(
     private val soundPreset: () -> FirearmSoundPreset = { FirearmSoundPreset.ORIGINAL },
     private val eventFeedback: (Player) -> Boolean = { true },
     private val coverRange: (Player, Location, Vector, Double) -> Double = { _, _, _, distance -> distance },
+    private val showHitMarker: (Player, Boolean) -> Unit = { _, _ -> },
     private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private class Shot(
@@ -121,7 +122,6 @@ class FirearmShots(
     private val rocketSweeps = ArrayDeque<Pair<Shot, RocketSweep>>()
     private val retired = ArrayDeque<Retired>()
     private val impactMarks = FirearmImpactMarks(displays, particles)
-    private val hitMarkers = FirearmHitMarkers(displays, scopeZoom)
     private val completed = ArrayDeque<Round>()
     private val recoils = linkedMapOf<UUID, Recoil>()
     private var reserved = 0
@@ -278,8 +278,7 @@ class FirearmShots(
         }
         recoverRecoil()
         val marksAlive = impactMarks.advance(tick)
-        val hitMarkersAlive = hitMarkers.advance(tick)
-        if (!marksAlive && !hitMarkersAlive && inputCompletions.isEmpty() && rounds.isEmpty() && bullets.isEmpty() && blasts.isEmpty() && rocketSweeps.isEmpty() && completed.isEmpty() && retired.isEmpty() && recoils.isEmpty()) {
+        if (!marksAlive && inputCompletions.isEmpty() && rounds.isEmpty() && bullets.isEmpty() && blasts.isEmpty() && rocketSweeps.isEmpty() && completed.isEmpty() && retired.isEmpty() && recoils.isEmpty()) {
             task?.cancel()
             task = null
         }
@@ -293,7 +292,7 @@ class FirearmShots(
         round.confirmed = true
         val critical = impact.headshot && shot.headshotMultiplier > 1.0
         // Like the ammo HUD, this private mark stays readable with world particles disabled.
-        cosmetic(shot, "hit-marker") { hitMarkers.show(player, tick, critical) }
+        cosmetic(shot, "hit-marker") { showHitMarker(player, critical) }
         if (sounds()) cosmetic(shot, "hit-sound") {
             player.playSound(player.eyeLocation, Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
                 .64f, if (critical) 1.95f else 1.65f)
@@ -758,7 +757,6 @@ class FirearmShots(
         task?.cancel()
         task = null
         impactMarks.close()
-        hitMarkers.close()
         bullets.forEach { it.display?.remove() }
         retired.forEach { it.display.remove() }
         bullets.clear()
