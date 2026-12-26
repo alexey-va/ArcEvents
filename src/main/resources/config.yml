@@ -358,7 +358,7 @@ arcade:
     # One personal expedition. Existing public modes keep their own player limits.
     minimum-players: 1
     maximum-players: 1
-    countdown-seconds: 3
+    countdown-seconds: 0
     round-seconds: 1800
     post-round-seconds: 8
     # Rules reload while the host is idle; an active expedition keeps its contract.

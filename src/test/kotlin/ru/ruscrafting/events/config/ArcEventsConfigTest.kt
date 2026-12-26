@@ -175,6 +175,7 @@ class ArcEventsConfigTest : StringSpec({
             val current = ArcEventsConfig.load(root)
             current.arcade.fishing.minimumPlayers shouldBe 1
             current.arcade.fishing.maximumPlayers shouldBe 1
+            current.arcade.fishing.countdownSeconds shouldBe 0
             val original = Files.readString(root.resolve("config.yml"))
             Files.writeString(root.resolve("config.yml"), original.replace("catches-per-island: 3", "catches-per-island: 2"))
             val candidate = ArcEventsConfig.inspect(root)
@@ -186,6 +187,8 @@ class ArcEventsConfigTest : StringSpec({
             host.arenas.single { it.id == "fishing" }.let { arena ->
                 arena.world shouldBe "arcevents_fishing_archipelago_v2"
                 arena.template shouldBe "fishing-archipelago-v2"
+                arena.playerSpawn.z shouldBe 17.5
+                arena.playerSpawn.pitch shouldBe 16f
                 arena.operational(1) shouldBe true
             }
             current.arenas.none { it.id == "fishing" } shouldBe true

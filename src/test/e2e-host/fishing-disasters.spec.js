@@ -6,9 +6,9 @@ import { click, nextScreen, observe, observeSounds, ready, restoreObserved, seed
 
 const mainMenu = '/arcevents menu';
 const idle = { phase: 'idle', participants: 0, queue: 0 };
-const dock = new Vec3(0.5, 65, 15.5);
+const dock = new Vec3(0.5, 65, 17.5);
 const castTarget = new Vec3(0.5, 63.7, 25.5);
-const landing = new Vec3(0.5, 65, 10.5);
+const landing = new Vec3(0.5, 65, 14.5);
 const camp = new Vec3(0.5, 65, 0.5);
 const campTrader = new Vec3(8.5, 65, -1.5);
 const coinNbt = Buffer.from([0xed, 0xa0, 0xbd, 0xed, 0xb2, 0xb0]); // U+1F4B0 in Java's modified UTF-8.
@@ -31,7 +31,7 @@ const tagged = (item, kind, match) => {
 function componentText(component) {
   if (typeof component === 'string') return component;
   if (Array.isArray(component)) return component.map(componentText).join('');
-  return (component?.text ?? '') + componentText(component?.extra ?? []);
+  return (component?.text ?? component?.fallback ?? '') + componentText(component?.extra ?? []);
 }
 
 function observeFishingSidebar(bot) {
@@ -93,6 +93,12 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
   bot._client.on('entity_destroy', markRemoved);
   bot._client.on('world_particles', markInjury);
   let reeled = false;
+  const titles = [];
+  const subtitles = [];
+  const recordTitle = ({ text }) => titles.push(componentText(nbt.simplify(text)));
+  const recordSubtitle = ({ text }) => subtitles.push(componentText(nbt.simplify(text)));
+  bot._client.on('set_title_text', recordTitle);
+  bot._client.on('set_title_subtitle', recordSubtitle);
   let releaseHint = false;
   let restored = false;
   const handleHint = (entity) => {
@@ -102,7 +108,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
       reeled = true;
       bot.activateItem();
     }
-    if (text.includes('RMB on ground') && text.includes('Release')) releaseHint = true;
+    if (text.includes('RMB') && text.includes('Release on deck')) releaseHint = true;
   };
   try {
     await waitForQa(admin, 'status', idle);
@@ -113,18 +119,22 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     await until(() => observed.world === 'minecraft:arcevents_fishing_archipelago_v2' && bot.heldItem?.name === 'fishing_rod' &&
       tagged(bot.heldItem, 'FISHING_ROD', match), 'The dedicated fishing world or its selected expedition rod did not arrive');
     assert.equal(bot.inventory.slots[40], null, 'Origin hotbar remained exposed inside Fishing');
+    const compass = await until(() => bot.bossBars.find(bar => /^<[ NSEW]*◇[ NSEW]*>$/u.test(String(bar.title))),
+      'The expedition compass did not mark the buoys ahead');
+    const direction = () => String(bot.bossBars.find(bar => bar.entityUUID === compass.entityUUID)?.title);
     try {
-      await until(() => sidebar.visible() && sidebar.hasRow('Expedition coins 0💰'),
+      await until(() => sidebar.visible() && sidebar.hasRow('1/5 · Time left ') && sidebar.hasRow('· 0💰'),
         'The Fishing sidebar did not show a starting balance with the coin glyph');
     } catch (failure) {
       throw new Error(`${failure.message}: ${JSON.stringify(sidebar.snapshot())}`, { cause: failure });
     }
 
-    await walkTo(player, dock);
+    assert.ok(bot.entity.position.distanceTo(dock) < .5, 'Fishing must start within casting range');
+    assert.equal(bot.game.difficulty, 'normal', 'Peaceful clients can discard the hostile catch before rendering it');
     await until(() => bot.blockAt(castTarget)?.name === 'water' &&
       [-17, 9].every((x) => bot.blockAt(new Vec3(x, 86, 47))?.name === 'cobblestone_stairs'),
     'The harbour gables or their open casting water did not arrive');
-    await bot.lookAt(castTarget, true);
+    // Cast straight from the default camera without walking or correcting the server-supplied pitch.
     const catchSince = player.getMessageBufferIndex();
     bot.on('entityUpdate', handleHint);
     bot.activateItem();
@@ -135,13 +145,15 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     await until(() => !bot.entities[hook.id] && bot.heldItem?.name === 'tropical_fish' &&
       tagged(bot.heldItem, 'FISHING_LIVE_CATCH', match), 'Retrieval did not consume the hook and issue its match-bound live catch');
     await until(() => releaseHint, 'The live catch did not show its native release hint');
+    await until(() => titles.includes('Caught!') && subtitles.includes('Turn around'),
+      'The first catch did not explain how to turn and release it');
+    await until(() => /[←→]/u.test(direction()), 'The same compass did not turn the angler back to the deck');
 
-    await walkTo(player, landing.offset(0, 0, 2));
     const floor = bot.blockAt(landing.offset(0, -1, 0));
     assert.equal(floor?.name, 'oak_planks', 'The dry landing block did not arrive');
     const releaseSince = player.getMessageBufferIndex();
     await bot.activateBlock(floor, new Vec3(0, 1, 0), new Vec3(0.5, 1, 0.5));
-    await expect(player).toHaveReceivedMessage(/Catch ashore\..*strike with LMB/, { since: releaseSince });
+    await expect(player).toHaveReceivedMessage(/Catch on the dock\..*strike with LMB/, { since: releaseSince });
     const catchEntity = await until(() => !bot.inventory.slots[40] && bot.nearestEntity((entity) =>
       ['silverfish', 'spider', 'salmon'].includes(entity.name) && entity.position.distanceTo(landing) < 1),
     'Releasing the caught item did not replace it with a native encounter on the dock');
@@ -208,7 +220,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     assert.ok(Math.abs(rotation?.x - Math.SQRT1_2) < .001,
       'The ground model did not lie flat on the surface');
     assert.equal(bot.inventory.slots[40], null, 'Killing the catch issued it before pickup');
-    await until(() => sidebar.hasRow('Defeated 1/3') && sidebar.hasRow('Expedition coins 0💰'),
+    await until(() => sidebar.hasRow('Defeated 1/3') && sidebar.hasRow('· 0💰'),
       'The kill did not advance the quota while leaving the balance unpaid');
     if (bot.entity.position.distanceTo(pickup.position) > 1.8) {
       await walkTo(player, pickup.position, () => bot.entity.position.distanceTo(pickup.position) < 1.8);
@@ -221,8 +233,8 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     // Paper may resync metadata after cancelling the pickup interaction. Mineflayer can recreate an untyped entry.
     await until(() => [body, pickup].every(({ id, name }) => removedEntities.has(id) && bot.entities[id]?.name !== name),
       'Pickup did not remove the ground model and its clickable target from the client');
-    await until(() => sidebar.hasRow('Carrying 1'), 'The sidebar did not reflect the picked-up catch');
-    assert.ok(sidebar.hasRow('Expedition coins 0💰'), 'Pickup credited coins before the trader was fed');
+    await until(() => sidebar.hasRow('Bag 1'), 'The sidebar did not reflect the picked-up catch');
+    assert.ok(sidebar.hasRow('· 0💰'), 'Pickup credited coins before the trader was fed');
 
     await walkTo(player, landing);
     await walkTo(player, camp);
@@ -235,12 +247,12 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     const traderMenu = await nextScreen(observed, traderSince, 'armory');
     assert.ok(traderMenu.actions.every(({ action }) => !/\/(feed|trophy)$/.test(action?.id ?? '')),
       'The trader menu still has a shortcut around the physical handover');
-    assert.ok(tagged(bot.inventory.slots[40], 'FISHING_CATCH_BAG', match) && sidebar.hasRow('Expedition coins 0💰'),
+    assert.ok(tagged(bot.inventory.slots[40], 'FISHING_CATCH_BAG', match) && sidebar.hasRow('· 0💰'),
       'Opening the trader with the rod handed over a catch from another slot');
     bot.setQuickBarSlot(4);
     await bot.activateEntityAt(trader, trader.position.offset(0, 1.1, 0));
     await bot.activateEntity(trader);
-    await until(() => !bot.inventory.slots[40] && sidebar.hasRow('Expedition coins 10💰'),
+    await until(() => !bot.inventory.slots[40] && sidebar.hasRow('· 10💰'),
       'Right-clicking the trader with the clam did not consume it and pay 10 coins');
 
     const since = observed.screens.length;
@@ -249,12 +261,16 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     click(player, await nextScreen(observed, since, leaveId), leaveId);
     await restoreObserved(player, observed, before);
     await until(() => !sidebar.visible(), 'The Fishing sidebar remained active after leaving');
+    await until(() => !bot.bossBars.some(bar => bar.entityUUID === compass.entityUUID),
+      'The expedition compass remained active after leaving');
     await waitForQa(admin, 'status', idle);
     await waitForQa(admin, `player ${player.username}`, { status: 'none', recovery: false });
     restored = true;
   } finally {
     if (!restored && bot.entity) player.chat('/arcevents leave');
     bot.removeListener('entityUpdate', handleHint);
+    bot._client.removeListener('set_title_text', recordTitle);
+    bot._client.removeListener('set_title_subtitle', recordSubtitle);
     bot._client.removeListener('hurt_animation', markHurt);
     bot._client.removeListener('entity_destroy', markRemoved);
     bot._client.removeListener('world_particles', markInjury);

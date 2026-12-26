@@ -31,10 +31,11 @@ ArcEvents is the network event engine for RusCrafting. Its arcade modes are:
 - **Disasters** (`disasters`): six survival waves alternate meteors, lightning
   and low fog. Survivors earn one point per wave; everyone returns for the next
   wave. The dedicated Pirate Cove arena provides shelter and high ground.
-- **Islands of the Deep** (`fishing`): a solo fishing expedition across a camp,
-  reef ruins and an underwater shrine. Reel in dangerous creatures, defeat them,
-  unlock the next island and defeat the final boss. The native menu offers
-  **Start solo**; `/arcevents fishing` starts the same personal journey.
+- **Islands of the Deep** (`fishing`): choose **Start solo** or run
+  `/arcevents fishing`. Cast from the end of the pier into the turquoise ring.
+  Reel in when the float dips. Turn around and right-click the dry deck with
+  the catch. Follow the compass to the glowing creature, defeat it and pick
+  up the catch. Bring it to the trader to progress through five islands.
 - **Zombies: Sector Zero** (`zombies`): solo or 1–4-player cooperative waves,
   a physical random-weapon chest, repairable ingress windows and match-local upgrades.
 
@@ -106,7 +107,8 @@ The source-loot increment and native substitutions are recorded in
 Player-state handling is selected per host with `player-state.mode`. `PRESERVE`
 is the default: arcade modes use durable player-state escrow and origin-server
 return routes. `DISPOSABLE` is for hosts whose inventory is independent of the
-origin backend: for public arcade matches ArcEvents skips snapshots and restores, clears event loadout and
+origin backend. For both public matches and private practice ArcEvents skips
+snapshots and restores, clears the event loadout and
 temporary gameplay state on exit, and returns to the pre-event host location
 before dispatching travel. A missing home or failed proxy transfer leaves the
 player outside the arena. After a disconnect, a login inside a released arena
@@ -137,8 +139,10 @@ backend and inventory according to the host's player-state policy. The last
 departure releases the public match slot. While a match is starting, the same
 command or **Leave event** cancels the reservation. A failed transfer gets one
 retry. The host logs missing arrivals and closes a match that can no longer start.
-Players can also use `/home [name]` or `/spawn`. ArcEvents restores their ordinary
-inventory before running the requested command as that player.
+Players can browse `/homes` without leaving. Using `/home [name]`, `/spawn` or
+the host's `/stuck` alias ends participation. ArcEvents applies the host's
+inventory policy before running the requested command as that player. A completed
+transfer outside the arena keeps its destination and cancels automatic return.
 
 Administrators can open a mode card and select the solo test, or run
 `/arcevents admin solo <ttt|gungame|crown|breach|disasters|fishing|zombies|apocalypse>`.
@@ -146,11 +150,10 @@ For the seven match modes this reserves one human on the event host without
 recruiting public queue members or recording public match statistics. TTT,
 Gun Game, Crown Hunt and Breach have practice opponents, Disasters has a rival, Fishing has a fellow
 angler, and Zombies uses its usual waves. Apocalypse opens the shared persistent
-world with the player's normal expedition save. Private matches journal the
-human participant's host inventory under `data/practice-recovery` on either
-host type and restore it before the return transfer. On disconnect, a private
-snapshot on Parkour stays in its own journal until the next visit. The player
-can stay on their chosen backend without being sent back into practice.
+world with the player's normal expedition save. On `PRESERVE`, private matches
+journal each human's inventory under `data/practice-recovery`. Parkour reads
+existing practice snapshots once on login without redirecting the player.
+New practices on that disposable host use temporary kits and no journal.
 
 Arcade wins contribute to shared match/win statistics without changing TTT karma
 or role-specific wins. Old-round projectiles cannot affect a later match.
@@ -162,8 +165,9 @@ geometry automatically. If a custom world already has the
 is excluded from public combat-map rotation.
 Its temporary rod, weapons, creatures and hooks leave no permanent item or XP
 reward; original player state is restored on success, defeat, evacuation and
-recovery in `PRESERVE` mode and in administrator practice. Public expeditions
-on a `DISPOSABLE` host clear the event state on exit. Gameplay tuning is under `arcade.fishing`:
+recovery in `PRESERVE` mode. Expeditions on a `DISPOSABLE` host clear the event
+state on exit. The fishing world uses normal difficulty with natural spawning
+disabled so older clients can render hostile catches. Gameplay tuning is under `arcade.fishing`:
 reload rules while idle; changing the generated world's identity requires a
 restart. No backend name is
 embedded in the fishing implementation.
@@ -216,9 +220,8 @@ decorations; changing the template does not require recompilation.
   verifies every restored surface, saves player data, and only then acknowledges
   the snapshot.
 - A host configured as `player-state.mode: DISPOSABLE` skips snapshot capture
-  and restoration entirely. Existing recovery files are retained but ignored
-  while this mode is active; review those records before switching back to
-  `PRESERVE`.
+  for new matches. It still recovers legacy private practice snapshots. Public
+  recovery files remain untouched until the operator switches back to `PRESERVE`.
 - After confirmed recovery, players are returned through the proxy to the
   backend from which they joined the event.
 

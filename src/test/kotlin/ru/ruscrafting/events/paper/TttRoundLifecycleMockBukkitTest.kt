@@ -248,12 +248,13 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
 
                 val mockPlayer = player as org.mockbukkit.mockbukkit.entity.PlayerMock
                 mockPlayer.disconnect() shouldBe true
+                verify(exactly = 0) { fixture.network.returnRecoveredPlayer(player, any()) }
 
                 fixture.service.isParticipant(player.uniqueId) shouldBe false
                 player.inventory.contents.filterNotNull() shouldBe emptyList()
                 player.isInvulnerable shouldBe false
                 player.allowFlight shouldBe false
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(player, any()) }
+                verify(exactly = 1) { fixture.network.finishTravel(player, any()) }
 
                 mockPlayer.reconnect() shouldBe true
                 fixture.paper.performTicks(2)
@@ -266,7 +267,7 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
 
                 fixture.service.currentMatch()?.matchId shouldBe freshMatchId
                 fixture.service.phase() shouldBe MatchPhase.PREPARING
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(player, any()) }
+                verify(exactly = 1) { fixture.network.finishTravel(player, any()) }
             }
         }
     }
@@ -282,25 +283,26 @@ class TttRoundLifecycleMockBukkitTest : FunSpec({
                 val mockPlayer = player as org.mockbukkit.mockbukkit.entity.PlayerMock
 
                 mockPlayer.disconnect() shouldBe true
+                verify(exactly = 0) { fixture.network.returnRecoveredPlayer(player, any()) }
 
                 fixture.service.isParticipant(player.uniqueId) shouldBe false
                 player.inventory.contents.filterNotNull() shouldBe emptyList()
                 player.isInvulnerable shouldBe false
                 player.allowFlight shouldBe false
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(player, any()) }
+                verify(exactly = 1) { fixture.network.finishTravel(player, any()) }
 
                 fixture.service.stopByAdmin() shouldBe AdminStopResult.MATCH
                 fixture.service.currentMatch() shouldBe null
                 mockPlayer.reconnect() shouldBe true
                 fixture.paper.performTicks(2)
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(player, any()) }
+                verify(exactly = 1) { fixture.network.finishTravel(player, any()) }
 
                 fixture.startReservation()
                 val freshMatchId = fixture.reservationMatchId()
                 fixture.players.forEach { fixture.arrive(it) shouldBe true }
                 fixture.service.currentMatch()?.matchId shouldBe freshMatchId
                 fixture.service.phase() shouldBe MatchPhase.PREPARING
-                verify(exactly = 1) { fixture.network.returnRecoveredPlayer(player, any()) }
+                verify(exactly = 1) { fixture.network.finishTravel(player, any()) }
             }
         }
     }
@@ -673,7 +675,7 @@ internal class TttRoundFixture(
     }
 
     private var settings: ArcEventsConfig
-    private val locale: ArcEventsLocale
+    val locale: ArcEventsLocale
     val items: TttItems
     val firearms: TttFirearms
     val lootSpawner: TttLootSpawner = mockk(relaxed = true) {

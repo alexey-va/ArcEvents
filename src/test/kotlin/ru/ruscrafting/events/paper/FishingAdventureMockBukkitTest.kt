@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
@@ -170,6 +171,39 @@ internal class FishingTestWorld(private val server: org.mockbukkit.mockbukkit.Se
 }
 
 class FishingAdventureMockBukkitTest : FunSpec({
+    test("arrival immediately selects a castable rod and teaches release only on the first catch") {
+        failOnUnsupportedMockBukkitOperation { TttRoundFixture().use { f ->
+            val player = f.players.first() as PlayerMock
+            f.prepareArcadeTerrain(EventMode.FISHING)
+            f.service.start()
+            f.paper.performTicks(1)
+            f.service.debugStartLocal(listOf(player), "fishing", EventMode.FISHING) shouldBe DebugMutationResult.APPLIED
+            f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
+            player.location.z shouldBe 17.5
+            player.location.pitch shouldBe 16f
+            player.inventory.heldItemSlot shouldBe 0
+            f.items.kind(player.inventory.itemInMainHand) shouldBe EventItemKind.FISHING_ROD
+            val adventure = requireNotNull(f.service.fishingAdventure(player))
+            val before = f.paper.adventureTitles(player).size
+            castCatch(f, player, adventure, moveToPier = false)
+            val first = f.paper.adventureTitles(player)
+            first.size shouldBe before + 1
+            first.last().title() shouldBe f.locale.render("fishing.first-title", player)
+            first.last().subtitle() shouldBe f.locale.render("fishing.first-subtitle", player)
+            placeCatch(f, player, adventure)
+            val mob = player.world.entities.filterIsInstance<org.bukkit.entity.Silverfish>().single()
+            mob.isGlowing shouldBe true
+            mob.isCustomNameVisible shouldBe true
+            val name = PlainTextComponentSerializer.plainText().serialize(requireNotNull(mob.customName()))
+            name.contains("♥ 4") shouldBe true
+            strike(f, player, mob)
+            pickUp(f, player, adventure)
+            val after = f.paper.adventureTitles(player).size
+            castCatch(f, player, adventure)
+            f.paper.adventureTitles(player).size shouldBe after
+        } }
+    }
+
     test("five island expedition requires defeated catches, bait, boss trophies and trader hand-in") {
         failOnUnsupportedMockBukkitOperation { TttRoundFixture().use { fixture ->
             fixture.startActiveArcade(EventMode.FISHING)
@@ -789,10 +823,12 @@ private fun feedTrader(fixture: TttRoundFixture, player: PlayerMock) {
     fixture.interact(player, npc).isCancelled shouldBe true
 }
 
-private fun castCatch(fixture: TttRoundFixture, player: PlayerMock, adventure: FishingAdventure) {
+private fun castCatch(fixture: TttRoundFixture, player: PlayerMock, adventure: FishingAdventure, moveToPier: Boolean = true) {
     val stage = FishingArenaStage.entries[adventure.snapshot().stage]
-    player.simulatePlayerMove(Location(player.world, stage.centerX + 0.5, 65.0, 16.5))
-    player.inventory.heldItemSlot = 0
+    if (moveToPier) {
+        player.simulatePlayerMove(Location(player.world, stage.centerX + 0.5, 65.0, 16.5))
+        player.inventory.heldItemSlot = 0
+    }
     val zone = FishingArenaGenerator.fishingZone(stage)
     val water = Location(player.world, zone.center.x, zone.waterSurfaceY.toDouble(), zone.center.z)
     water.block.type = Material.WATER

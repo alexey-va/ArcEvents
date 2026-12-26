@@ -446,8 +446,8 @@ opening:
   breach-title: '<#70cfff>Прорыв'
   breach: '<#f2f0e6>Выберите слот <#ffbf60>1–3'
   disasters-title: '<#9fc6ff><bold><hazard>'
-  fishing-title: '<#74ded2><bold>Первый улов'
-  fishing: '<#f2f0e6>Забросьте между буями'
+  fishing-title: "<#83ede0>Заброс"
+  fishing: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#fff0c5>в круг"
   zombies: '<#f2f0e6>Защитите окна от зомби'
   innocent: '<#f2f0e6>Ищите предателей по уликам'
   detective: '<#f2f0e6>ПКМ по телу для осмотра'
@@ -1007,17 +1007,18 @@ arcade:
   - <#e8dfd2>Одиночная экспедиция
   fishing-guide-name: '<#74ded2><bold>Правила островов глубин'
   fishing-guide:
-  - <#74ded2>Рыбачьте → сражайтесь → улучшайте снаряжение
-  - <#e8dfd2>Забросьте у причала. С уловом в руке нажмите ПКМ по земле.
-  - <#e8dfd2>На первом острове улов удирает. На других уворачивайтесь от его бросков.
-  - <#e8dfd2>Победите улов и подберите его с земли нажатием ПКМ.
-  - <#e8dfd2>С уловом в руке нажмите ПКМ по торговцу. Он заплатит за рыбу.
-  - ''
-  - <#74ded2>Откройте следующий остров
-  - <#e8dfd2>Выполните задание торговца и заберите наживку босса.
-  - <#e8dfd2>Победите босса, подберите его трофей и отнесите торговцу.
-  - ''
-  - <#e8dfd2>Монеты и покупки действуют только в этой экспедиции.
+  - "<#80e6d9>Первый улов"
+  - "<#e8dfd2>Забросьте между буями <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e8dfd2>. Клюнуло? Нажмите ещё раз."
+  - "<#e8dfd2>Развернитесь. С уловом в руке нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e8dfd2> по настилу."
+  - "<#e8dfd2>Догоните добычу и бейте <white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white><#e8dfd2>. Уклоняйтесь от бросков."
+  - "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e8dfd2>по добыче на земле — подобрать."
+  - "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e8dfd2>по торговцу с уловом в руке — получить монеты."
+  - ""
+  - "<#80e6d9>Следующий остров"
+  - "<#e8dfd2>Хватает побед? У торговца есть наживка для босса."
+  - "<#e8dfd2>Победите босса. Отнесите трофей торговцу."
+  - "<#e8dfd2>Для переправы встаньте под бирюзовый флаг."
+  - "<#bcd6d5>Монеты и покупки действуют только в этой экспедиции."
   fishing-start-name: '<#7bd88f><bold>Начать одному'
   fishing-start-lore:
   - <#e8dfd2>Начать одиночную экспедицию.
@@ -1100,7 +1101,7 @@ arcade:
   crown-briefing: <#ffe27a>Первое устранение даёт корону. Владелец светится.<newline>  <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
   breach-briefing: '<#70cfff>Включайте и отключайте маяк в приседе.<newline>  <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка'
   disasters-briefing: <#9fc6ff>На причал летят метеоры. <#ffffff>Выйдите из огненного круга.
-  fishing-briefing: <#74ded2>Идите по настилу к буям. Возьмите удочку.
+  fishing-briefing: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>между буями. Клюнуло? Нажмите ещё раз."
   zombies-solo-name: <#9bd48d>Играть одному
   zombies-solo-lore:
   - <#e8dfd2>Начать отдельный матч только для вас.
@@ -1134,25 +1135,28 @@ practice:
     runner: '<#9fc6ff><name> <#e8dfd2>· Соперник'
 
 fishing:
-  start: <#74ded2>С конца причала забросьте крючок между буями.
+  start: "<#e1f6f1>Клюнуло? Ещё раз нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e1f6f1>.  <#cce5e3>Выйти — <#ffda88>/home"
+  first-title: "<#ffda88>Улов!"
+  first-subtitle: "<#f2faf9>Развернитесь"
+  target-name: "<#ffb180><species> <#ff7278>♥ <white><health>"
   catch: '<#74ded2>Ваш улов — <catches>.'
   complete: "<newline>  <#7bd88f>Экспедиция завершена. Все пять трофеев сданы.<newline>"
-  creature-defeated: '<#9bd48d>Улов побеждён. <#e8dfd2>Нажмите ПКМ по добыче на земле.'
-  card-bite: '<#74ded2><bold>Клюёт!</bold></#74ded2><newline><white>ПКМ</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Подсечь</#e2eeed>'
-  card-release: '<#74ded2><species></#74ded2><newline><white>ПКМ по земле</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Выпустить</#e2eeed>'
-  card-pickup: '<#74ded2><species></#74ded2><newline><white>ПКМ по добыче</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Поднять</#e2eeed>'
-  card-feed: '<#74ded2><species></#74ded2><newline><white>ПКМ по торговцу</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Накормить</#e2eeed>'
-  card-trophy: '<#f4d87a><species></#f4d87a><newline><white>ПКМ по торговцу</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Сдать трофей</#e2eeed>'
+  creature-defeated: "<#83ede0>Подберите добычу с земли <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e1f6f1>."
+  card-bite: "<#83ede0><bold>Клюёт!</bold></#83ede0><newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>Подсечь"
+  card-release: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>по настилу"
+  card-pickup: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>Поднять"
+  card-feed: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>Накормить"
+  card-trophy: "<#ffda88><species><newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#f2faf9>Сдать трофей"
   picked-up: '<#74ded2><species> <#e8dfd2>теперь в руке. Отнесите улов торговцу.'
   creature-hit: "<#7bd88f>Здоровье добычи: <health>."
   creature-name: "<#ff9f0f>Опасная добыча"
   boss-name: "<#d6a8ff>Хозяин острова"
-  boss-summoned: <#ff6b61>Босс на берегу. <#e8dfd2>Уходите с пути его броска и бейте ЛКМ.
-  creature-summoned: <#ffb277>Добыча на берегу. <#e8dfd2>Догоняйте и бейте ЛКМ.
+  boss-summoned: "<#ff9d87>Босс на причале. <#e1f6f1>Шаг в сторону, затем удар <white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white><#e1f6f1>."
+  creature-summoned: "<#ffb180>Добыча на причале. <#e1f6f1>Догоните и бейте <white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white><#e1f6f1>."
   creature-missing: "<#e3b341>Схватка восстановлена. Продолжайте бой."
   boss-warning: "<#d84a4a>Босс разворачивается для броска. Шаг в сторону!"
   braced: "<#9bd48d>Добыча замерла. Подойдите и ударьте!"
-  boss-defeated: <#9bd48d>Босс побеждён. <#e8dfd2>Подберите трофей с земли нажатием ПКМ.
+  boss-defeated: "<#83ede0>Босс побеждён. <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e1f6f1>по трофею — подобрать."
   bait-ready: <#86dcf1>Наживка готова. <#e8dfd2>Следующий улов — босс.
   bag-full: "<#e3b341>Сумка полна. Скормите улов торговцу или съешьте часть добычи."
   dynamite-thrown: "<#ffb277>Фитиль горит. Отойдите от динамита!"
@@ -1167,11 +1171,10 @@ fishing:
   live-catch-name: "<#ff9f0f>Живой улов: <species>"
   live-catch-lore:
     - ""
-    - "<#b8b8b8>Выпустите рыбу на берег, чтобы сразиться с ней."
-    - ""
-    - "<#8c8c8c>[<#7bd88f>▶<#8c8c8c>] <#7bd88f>ПКМ по земле<#b8b8b8> — начать бой"
+    - "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#83ede0>по настилу — выпустить"
+    - "<#bfdad7>Добыча оживёт. Приготовьтесь к бою."
   place-failed: "<#e3b341>Не удалось выпустить рыбу. Она осталась у вас — попробуйте ещё раз."
-  place-ground: "<#e3b341>Нажмите сверху на сухую землю рядом с причалом. Нужно свободное место вокруг."
+  place-ground: "<#ffda88>Нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#ffda88> по свободной доске сверху."
   catch-bag-name: "<#67d7ff><species> | В сумке: <count>"
   catch-bag-lore:
     - "<#e8dfd2>Держите в руке и нажмите ПКМ по торговцу."
@@ -1188,36 +1191,38 @@ fishing:
   purchase-failed: "<#e3b341>Покупка недоступна. Проверьте запас монет и номер острова."
   hud: '<#74ded2><island> <white>· <stage>/<total> · улов <catches>/<needed> · <#f4d87a><coins><white>💰</white>'
   sidebar:
+    title: "<lang_or:ruscrafting.item_lore.icon:'':'<white></white>'><#80ebe2><bold>Острова глубин</bold>"
     rows:
-      - '<#74ded2><stage>/<total>  <white><island>'
-      - '<#a0b9b6>Побеждено <white><catches>/<needed>'
-      - '<#a0b9b6>Монеты экспедиции <#f4d87a><coins><white>💰</white>'
-      - '<#a0b9b6>С собой <white><cargo>'
-      - '<#74ded2><objective>'
-    trophy: 'трофей'
+      - "<white><island>"
+      - "<#ffda88><stage>/<total> <#a1bfbc>· <#cce5e3>Осталось <white><time>"
+      - ""
+      - "<#ffda88>◇ <objective>"
+      - "<#cce5e3>Победы <#83ede0><catches>/<needed>"
+      - "<#cce5e3>В сумке <white><cargo> <#a1bfbc>· <#ffda88><coins><white>💰</white>"
+    trophy: "трофей"
   quest-ready: "<#7bd88f>Задание выполнено. Подберите улов и зайдите к торговцу за наживкой."
   quest-bait: "<#67d7ff>Особая наживка на крючке: выловите босса."
   travel-unlocked: "<newline>  <#7bd88f>Трофей принят. Идите под бирюзовый флаг.<newline>"
   travel-started: "<#67d7ff>Остров <stage> · <island>"
   travel-marker: "<#67d7ff>Переправа<newline><#e8dfd2>Встаньте под флаг"
-  trader-marker: <#f4d87a>Торговец<newline><#e8dfd2>ПКМ с уловом — накормить
-  invalid-catch: "<#e3b341>С конца причала цельтесь между буями."
-  reel-now: "<#f4d87a>Клюёт! Нажмите ПКМ, чтобы подсечь."
+  trader-marker: "<#ffda88>Торговец<newline><white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e1f6f1>с уловом — накормить"
+  invalid-catch: "<#ffda88>Забросьте с края причала между буями."
+  reel-now: "<#ffda88>Клюёт! <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e1f6f1>Подсечь"
   travel-retry: "<#e3b341>Переправа задержалась. Подойдите к флагу ещё раз."
   encounter-restored: "<#7bd88f>Схватка восстановлена."
   telegraph: "<#ffb277>Добыча развернулась к вам. Шаг в сторону!"
   phase:
     casting: "Забросьте между буями"
     bite: "Следите за поплавком"
-    caught: "ПКМ по земле — выпустить"
-    creature: "Победите добычу на берегу"
-    grounded: "ПКМ по добыче — поднять"
-    feed: "С уловом — к торговцу"
-    collect-bait: "За наживкой к торговцу"
-    cast-boss: "Забросьте наживку босса"
-    travel: "Идите к флагу переправы"
+    caught: "Выпустите на настил"
+    creature: "Победите добычу"
+    grounded: "Подберите улов"
+    feed: "С уловом к торговцу"
+    collect-bait: "Возьмите наживку"
+    cast-boss: "Забросьте наживку"
+    travel: "Идите к флагу"
     boss: "Победите босса"
-    trophy: "С трофеем — к торговцу"
+    trophy: "Сдайте трофей"
     complete: "Экспедиция завершена"
     closed: "Экспедиция окончена"
   rod-name: "<#67d7ff>Удочка экспедиции"
@@ -1289,7 +1294,7 @@ fishing:
     mackerel: "Скумбрия"
     rockfish: "Каменный окунь"
     ash_carp: "Пепельный карп"
-    lava_salmon: "Вулканический лосось"
+    lava_salmon: "Лавовый лосось"
     ember_trout: "Искристая форель"
     spider_crab: "Краб-паук"
     giant_piranha: "Гигантская пиранья"
@@ -1642,17 +1647,18 @@ dialog:
   - '<#e8dfd2>Разряд пройдёт по полосе искр. Сойдите вбок или под крышу.'
   - '<#e8dfd2>Туман поднимется дважды. Лестница ведёт на смотровую.'
   rules-fishing-0:
-  - <#74ded2>Рыбачьте → сражайтесь → улучшайте снаряжение
-  - <#e8dfd2>Забросьте у причала. С уловом в руке нажмите ПКМ по земле.
-  - <#e8dfd2>На первом острове улов удирает. На других уворачивайтесь от его бросков.
-  - <#e8dfd2>Победите улов и подберите его с земли нажатием ПКМ.
-  - <#e8dfd2>С уловом в руке нажмите ПКМ по торговцу. Он заплатит за рыбу.
-  - ''
-  - <#74ded2>Откройте следующий остров
-  - <#e8dfd2>Выполните задание торговца и заберите наживку босса.
-  - <#e8dfd2>Победите босса, подберите его трофей и отнесите торговцу.
-  - ''
-  - <#e8dfd2>Монеты и покупки действуют только в этой экспедиции.
+  - "<#80e6d9>Первый улов"
+  - "<#e8dfd2>Забросьте между буями <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e8dfd2>. Клюнуло? Нажмите ещё раз."
+  - "<#e8dfd2>Развернитесь. С уловом в руке нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e8dfd2> по настилу."
+  - "<#e8dfd2>Догоните добычу и бейте <white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white><#e8dfd2>. Уклоняйтесь от бросков."
+  - "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e8dfd2>по добыче на земле — подобрать."
+  - "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <#e8dfd2>по торговцу с уловом в руке — получить монеты."
+  - ""
+  - "<#80e6d9>Следующий остров"
+  - "<#e8dfd2>Хватает побед? У торговца есть наживка для босса."
+  - "<#e8dfd2>Победите босса. Отнесите трофей торговцу."
+  - "<#e8dfd2>Для переправы встаньте под бирюзовый флаг."
+  - "<#bcd6d5>Монеты и покупки действуют только в этой экспедиции."
   rules-zombies-0:
   - <#ff9c82>Удержите сектор
   - <#e8dfd2>Пройдите <waves> волн в составе <minimum>–<maximum> игроков.

@@ -2,9 +2,17 @@ package ru.ruscrafting.events.paper
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import org.bukkit.Difficulty
 import org.bukkit.Material
 
 class FishingArenaGeneratorTest : StringSpec({
+    "the client must accept hostile catch bodies, while non-combat arenas stay peaceful" {
+        ArenaWorldProvisioner.arenaDifficulty(FishingArenaGenerator.TEMPLATE) shouldBe Difficulty.NORMAL
+        ArenaWorldProvisioner.arenaDifficulty(ZombiesArenaGenerator.TEMPLATE) shouldBe Difficulty.NORMAL
+        ArenaWorldProvisioner.arenaDifficulty(DisasterArenaGenerator.TEMPLATE) shouldBe Difficulty.PEACEFUL
+        ArenaWorldProvisioner.arenaDifficulty("") shouldBe Difficulty.PEACEFUL
+    }
+
     fun block(stage: FishingArenaStage, x: Int, y: Int, z: Int) =
         FishingArenaGenerator.materialAt(stage.centerX + x, y, z)
 
@@ -29,7 +37,18 @@ class FishingArenaGeneratorTest : StringSpec({
 
     "arrival, merchant, landing and departure connect at walking height with full headroom" {
         for (stage in FishingArenaStage.entries) {
-            FishingArenaGenerator.spawn(stage).yaw shouldBe 0f
+            val spawn = FishingArenaGenerator.spawn(stage)
+            spawn.yaw shouldBe 0f
+            spawn.pitch shouldBe 16f
+            spawn.z shouldBe 17.5
+            val release = FishingArenaGenerator.release(stage)
+            release.z shouldBe 14.5
+            for (dx in -1..1) for (dz in -1..1) {
+                val x = release.x.toInt() + dx
+                val z = release.z.toInt() + dz
+                FishingArenaGenerator.materialAt(x, 64, z) shouldBe stage.deck
+                for (y in 65..67) FishingArenaGenerator.materialAt(x, y, z) shouldBe null
+            }
             FishingArenaGenerator.exit(stage).z shouldBe -8.5
             FishingArenaGenerator.catchLanding(stage).z shouldBe 10.5
             val route = (-9..17).map { 0 to it } + (0..9).map { it to 1 } +

@@ -18,6 +18,7 @@ import ru.ruscrafting.events.domain.FirearmSoundPreset
 import ru.ruscrafting.events.domain.TttFirearmCatalog
 import ru.ruscrafting.events.paper.DisasterArenaGenerator
 import ru.ruscrafting.events.paper.FishingArenaGenerator
+import ru.ruscrafting.events.paper.FishingArenaStage
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.floor
@@ -281,7 +282,7 @@ data class ArcadeSettings(
     val disasters: ArcadeRules,
     val crown: ArcadeRules,
     val breach: ArcadeRules,
-    val fishing: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 1, countdownSeconds = 3, roundSeconds = 1800),
+    val fishing: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 1, countdownSeconds = 0, roundSeconds = 1800),
     val zombies: ArcadeRules = ArcadeRules(minimumPlayers = 1, maximumPlayers = 4, countdownSeconds = 3, roundSeconds = 1800),
 ) {
     fun rules(mode: EventMode): ArcadeRules = when (mode) {
@@ -341,7 +342,11 @@ class ArcEventsConfig(private val config: Config) {
         return ArcadeRules(
             minimumPlayers = config.int("$path.minimum-players", minimum),
             maximumPlayers = config.int("$path.maximum-players", maximum),
-            countdownSeconds = config.int("$path.countdown-seconds", if (id in setOf("fishing", "zombies")) 3 else 5),
+            countdownSeconds = config.int("$path.countdown-seconds", when (id) {
+                "fishing" -> 0
+                "zombies" -> 3
+                else -> 5
+            }),
             roundSeconds = config.int("$path.round-seconds", seconds),
             postRoundSeconds = config.int("$path.post-round-seconds", 8),
             respawnSeconds = config.int("$path.respawn-seconds", 3),
@@ -592,7 +597,7 @@ class ArcEventsConfig(private val config: Config) {
             "arcevents_lab_fishing_v3", "arcevents_lab_fishing_v4", "arcevents_lab_archipelago" -> "arcevents_lab_archipelago_v2"
             else -> configured
         }
-        val spawn = EventLocation(world, 0.5, 65.0, 0.5)
+        val spawn = FishingArenaGenerator.spawn(FishingArenaStage.CAMP).run { EventLocation(world, x, y, z, yaw, pitch) }
         return ArenaSettings("fishing", true, world, FishingArenaGenerator.TEMPLATE, spawn, spawn,
             EventBounds(EventLocation(world, -320.0, 53.0, -70.0), EventLocation(world, 1857.0, 130.0, 121.0)),
             listOf(spawn), emptyList())

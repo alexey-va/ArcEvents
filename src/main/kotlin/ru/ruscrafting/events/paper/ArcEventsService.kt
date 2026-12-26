@@ -185,6 +185,11 @@ class ArcEventsService(
     private var preparingPlayers: UUID? = null
     private val eventRecoveries = mutableMapOf<UUID, PlayerRecovery>()
     private val disposableOrigins = mutableMapOf<UUID, EventLocation>()
+    // Older Parkour versions journalled private practices. Finish those snapshots once,
+    // without treating the restored inventory as a new, disposable kit.
+    private val legacyPracticeMatches = if (settings().playerStateMode == PlayerStateMode.DISPOSABLE) {
+        escrow.pendingPlayers().mapNotNullTo(mutableSetOf()) { escrow.pendingRecovery(it)?.matchId }
+    } else emptySet()
     private val arrivalPlayers = java.util.concurrent.ConcurrentHashMap.newKeySet<UUID>()
     private val sessionTasks = mutableListOf<ScheduledTask>()
     private var mainTickTask: ScheduledTask? = null
@@ -528,7 +533,8 @@ class ArcEventsService(
         return network.join(player, mode)
     }
 
-    private data class ExitTravel(val player: Player, val action: () -> Boolean)
+    /** A null action means the transfer has already happened, so only the route needs releasing. */
+    private data class ExitTravel(val player: Player, val action: (() -> Boolean)?)
     private val exitTravel = mutableMapOf<UUID, ExitTravel>()
 
     override fun pendingExit(playerId: UUID): Boolean = !independentInventoryOwner(playerId) &&
@@ -557,7 +563,9 @@ class ArcEventsService(
         val id = player.uniqueId
         if (!started || independentInventoryOwner(id) || !isParticipant(id) && !pendingExit(id)) return
         val request = ExitTravel(player, travel)
-        if (exitTravel.putIfAbsent(id, request) != null) return
+        val previous = exitTravel.put(id, request)
+        // A failed attempt may still be waiting for a retry. Keep only the newest destination.
+        if (previous != null && (id in arrivalOperations || escrow.isLocked(id))) return
         leave(player)
     }
 
@@ -769,10 +777,11 @@ class ArcEventsService(
         exitTravel.remove(player.uniqueId)
         network.handleQuit(player)
         builderReady.remove(player.uniqueId)
-        builderGuide?.hide(player.uniqueId)
-        clearWeaponState(player.uniqueId)
+        runCatching { builderGuide?.hide(player.uniqueId) }.onFailure {
+            plugin.logger.log(Level.WARNING, "ArcEvents guide cleanup failed for ${player.uniqueId}", it)
+        }
+        clearExitWeapons(player.uniqueId)
         val quitRecovery = disposableRecovery(player.uniqueId)
-        if (quitRecovery != null) resetDisposablePlayer(player)
         departReservation(player.uniqueId)
         if (player.uniqueId in arrivalPlayers && !arcade.isParticipant(player.uniqueId) && participant(player.uniqueId) == null) {
             recoverPlayer(player) { recoveryResult -> recoveryResult.onSuccess { recovery ->
@@ -783,14 +792,18 @@ class ArcEventsService(
             return
         }
         if (arcade.isParticipant(player.uniqueId)) {
-            arcade.disconnect(player)
+            runCatching { arcade.disconnect(player) }.onFailure {
+                plugin.logger.log(Level.SEVERE, "ArcEvents disconnect failed for ${player.uniqueId}", it)
+            }
             quitRecovery?.let { recovery ->
                 if (recovery.matchId == arcade.current?.matchId) completeRecovery(player, recovery, departing = true)
             }
             return
         }
         cancelMapSpawnReturn(player.uniqueId, notify = false)
-        hud.remove(player.uniqueId)
+        runCatching { hud.remove(player.uniqueId) }.onFailure {
+            plugin.logger.log(Level.WARNING, "ArcEvents HUD cleanup failed for ${player.uniqueId}", it)
+        }
         val current = match ?: return
         val departing = current.participant(player.uniqueId) ?: return
         if (departing.status == ParticipantStatus.RESTORED) return
@@ -802,7 +815,8 @@ class ArcEventsService(
         val (changed, outcome) = runtime.disconnect(player.uniqueId)
         debug.event("participant_disconnected", "match" to current.matchId, "player" to player.uniqueId, "phase" to current.phase)
         if (isPracticeMatch(changed.matchId)) {
-            // Paper refuses recovery teleports during quit. The durable snapshot is reapplied on join.
+            quitRecovery?.let { completeRecovery(player, it, departing = true) }
+            // Paper refuses recovery teleports during quit. Any durable snapshot is reapplied on join.
             sessionTasks += Tasks.scheduler.runLater(1L) {
                 if (match?.matchId == changed.matchId) cancel(MatchEndReason.ADMIN)
             }
@@ -2638,6 +2652,7 @@ class ArcEventsService(
         val status = arcade.participant(id)?.status ?: participant(id)?.status ?: return
         if (status in DEPARTED || phase() !in ARENA_PHASES || !player.isOnline || player.isDead ||
             escrow.isLocked(id) || independentInventoryOwner(id) || withinArena(player.location)) return
+        if (!withinProtectedArena(player.location)) exitTravel[id] = ExitTravel(player, null)
         leave(player)
     }
 
@@ -2990,13 +3005,14 @@ class ArcEventsService(
 
     /** Never replay a command from a previous connection or inside another teleport event. */
     private fun resumeTravel(player: Player, travel: ExitTravel) {
+        val action = travel.action ?: return
         Tasks.scheduler.runLater(1L) {
             val id = player.uniqueId
             if (exitTravel[id] !== travel) return@runLater
             try {
                 if (!started || !player.isOnline || plugin.server.getPlayer(id) !== player || isParticipant(id) ||
                     escrowPending(id) || independentInventoryOwner(id)) return@runLater
-                if (!runCatching(travel.action).getOrDefault(false))
+                if (!runCatching(action).getOrDefault(false))
                     player.sendEventMessage(locale.render("command.failed", player, mapOf("reason" to locale.render("reason.transfer", player))))
             } finally {
                 exitTravel.remove(id, travel)
@@ -3026,7 +3042,7 @@ class ArcEventsService(
             }
             val localOrigin = disposableOrigins.remove(player.uniqueId)
             // A successful command dispatch or proxy send does not prove that the player moved.
-            if (!departing) returnOutsideArena(player, localOrigin)
+            if (!departing && (travel == null || travel.action != null)) returnOutsideArena(player, localOrigin)
         } else {
             disposableOrigins.remove(player.uniqueId)
         }
@@ -3037,9 +3053,14 @@ class ArcEventsService(
         if (!departing) runCatching {
             player.sendEventMessage(locale.render(if (recovery.manualReview) "match.manual-recovery" else messageKey, player))
         }
-        if (travel != null) {
-            network.finishTravel(player, recovery)
-            resumeTravel(player, travel)
+        val localBuilderRecovery = settings().nodeMode == NodeMode.RELAY && recovery.returnServer == settings().serverId && settings().builderZombiesWorld != null &&
+            QueueEntry.isPracticeMatch(recovery.matchId)
+        if (travel != null || departing && disposablePlayerState(recovery.matchId)) {
+            if (travel?.action == null) exitTravel.remove(player.uniqueId)
+            if (!localBuilderRecovery) runCatching { network.finishTravel(player, recovery) }.onFailure {
+                plugin.logger.log(Level.SEVERE, "ArcEvents travel release failed for ${player.uniqueId}", it)
+            }
+            if (travel != null) resumeTravel(player, travel)
             return
         }
         // Parkour has its own inventory. A restored snapshot from a previous connection
@@ -3048,8 +3069,6 @@ class ArcEventsService(
             network.handleJoin(player)
             return
         }
-        val localBuilderRecovery = settings().nodeMode == NodeMode.RELAY && recovery.returnServer == settings().serverId && settings().builderZombiesWorld != null &&
-            QueueEntry.isPracticeMatch(recovery.matchId)
         if (localBuilderRecovery) {
             if (started && !departing && arcade.builderZombiesArea == null) network.handleJoin(player)
             return
@@ -3441,7 +3460,7 @@ class ArcEventsService(
         }
         val operation = runCatching {
             if (pending != null) escrow.recoverAsync(player, stayHere) { destination -> authorizedTeleport(player, destination) }
-            else CompletableFuture.completedFuture(disposableRecovery(player.uniqueId)?.also { resetDisposablePlayer(player) })
+            else CompletableFuture.completedFuture(disposableRecovery(player.uniqueId))
         }.getOrElse { CompletableFuture.failedFuture(it) }
         operation.whenComplete { recovery, failure -> onMain {
             val cause = (failure as? CompletionException)?.cause ?: failure
@@ -3557,7 +3576,7 @@ class ArcEventsService(
     }
 
     private fun disposablePlayerState(matchId: UUID?): Boolean =
-        settings().playerStateMode == PlayerStateMode.DISPOSABLE && (matchId == null || !QueueEntry.isPracticeMatch(matchId))
+        settings().playerStateMode == PlayerStateMode.DISPOSABLE && matchId !in legacyPracticeMatches
 
     private fun commitPlayerMutation(
         matchId: UUID,
@@ -3612,6 +3631,9 @@ class ArcEventsService(
 
     private fun resetDisposablePlayer(player: Player) {
         player.closeInventory()
+        player.inventory.clear()
+        player.inventory.armorContents = arrayOfNulls(4)
+        player.inventory.setItemInOffHand(null)
         player.activePotionEffects.forEach { player.removePotionEffect(it.type) }
         player.gameMode = GameMode.SURVIVAL
         player.isInvulnerable = false
@@ -3628,9 +3650,6 @@ class ArcEventsService(
         player.level = 0
         player.exp = 0f
         player.totalExperience = 0
-        player.inventory.clear()
-        player.inventory.armorContents = arrayOfNulls(4)
-        player.inventory.setItemInOffHand(null)
     }
 
     private fun authorizedTeleport(player: Player, destination: Location): Boolean =

@@ -36,7 +36,7 @@ ttt:
 
 arcade:
   fishing:
-    countdown-seconds: 1
+    countdown-seconds: 0
   disasters:
     minimum-players: 2
     maximum-players: 2

@@ -96,7 +96,7 @@ class ArcadeSession(
         this.zombiesPracticeDifficulty = zombiesPracticeDifficulty
         builderZombiesArea = builderArea
         var mutationAttempted = false
-        val preservePlayerState = practice != null || QueueEntry.isPracticeMatch(matchId) || settings().playerStateMode == PlayerStateMode.PRESERVE
+        val preservePlayerState = settings().playerStateMode == PlayerStateMode.PRESERVE
         fun stillPreparing() = current?.matchId == matchId && current?.phase == MatchPhase.PREPARING && players.all {
             it.isOnline && (builderArea == null || builderArea.canEnter(it.location))
         }
@@ -112,6 +112,19 @@ class ArcadeSession(
             val point = if (preparing.mode == EventMode.BREACH)
                 BreachRound.spawn(requireNotNull(plugin.server.getWorld(arena.world)), preparing, player.uniqueId)
             else arena.spawnFor(slot, players.size)
+            if (mode == EventMode.FISHING) {
+                val config = settings()
+                val adventure = FishingAdventure(plugin, locale, items, firearms, config.fishing, matchId, player,
+                    requireNotNull(plugin.server.getWorld(point.world)), teleport, ::hurt, {
+                        if (current?.matchId == matchId && current?.phase == MatchPhase.ACTIVE && isAlive(player.uniqueId)) {
+                            runtime.completeFishing(player.uniqueId)
+                            showResult()
+                        }
+                    }, packetDisplays, clock, work, ui = { settings().ui })
+                fishing = adventure
+                // Admission is complete. Send the rod in the same mutation as the first teleport.
+                adventure.equipForArrival()
+            }
             teleport(player, point)
             if (preservePlayerState) player.saveData()
         }
@@ -149,18 +162,8 @@ class ArcadeSession(
                 throw failure
             }
             check(stillPreparing()) { "Arcade preparation superseded" }
-            if (mode == EventMode.FISHING) {
-                val player = players.single()
-                val adventure = FishingAdventure(plugin, locale, items, firearms, settings().fishing, matchId, player,
-                    player.world, teleport, ::hurt, {
-                        if (current?.matchId == matchId && current?.phase == MatchPhase.ACTIVE && isAlive(player.uniqueId)) {
-                            runtime.completeFishing(player.uniqueId)
-                            showResult()
-                        }
-                    }, packetDisplays, clock, work)
-                fishing = adventure
-                adventure.prepareAsync()
-            } else CompletableFuture.completedFuture(Unit)
+            if (mode == EventMode.FISHING) requireNotNull(fishing).prepareAsync()
+            else CompletableFuture.completedFuture(Unit)
         } }.thenCompose { it }
     }
 
@@ -168,14 +171,20 @@ class ArcadeSession(
         runCatching(action).fold(CompletableFuture<T>::completedFuture, CompletableFuture<T>::failedFuture)
     } else work.onMain(action)
 
-    fun confirmRoster(): Boolean {
+    fun confirmRoster(): Boolean = try {
+        openRound()
+    } catch (failure: Exception) {
+        plugin.logger.log(Level.SEVERE, "ArcEvents could not open ${current?.mode} ${current?.matchId}", failure)
+        cancel(MatchEndReason.SHUTDOWN)
+        false
+    }
+
+    private fun openRound(): Boolean {
         if (current?.phase != MatchPhase.PREPARING) return false
         val match = runtime.beginCountdown()
         if (match.mode == EventMode.BREACH) {
-            return runCatching { startBreach(match) }.onFailure { failure ->
-                plugin.logger.log(Level.SEVERE, "ArcEvents could not open Breach ${match.matchId}", failure)
-                cancel(MatchEndReason.SHUTDOWN)
-            }.isSuccess
+            startBreach(match)
+            return true
         }
         online().forEach { player ->
             val title = when (match.mode) {
@@ -193,12 +202,10 @@ class ArcadeSession(
             }
             player.showEventOpening(title, locale.render(objective, player))
         }
-        if (builderZombiesArea != null) {
-            // The local party has already committed its journal and landed. Start in this turn.
-            return runCatching { tick() }.onFailure { failure ->
-                plugin.logger.log(Level.SEVERE, "Could not start builder Zombies for ${match.matchId}", failure)
-                cancel(MatchEndReason.SHUTDOWN)
-            }.isSuccess && current?.phase == MatchPhase.ACTIVE
+        if (builderZombiesArea != null || match.mode == EventMode.FISHING && match.rules.countdownSeconds == 0) {
+            // The roster is final and the players have landed with their kits. Start in this turn.
+            tick()
+            return current?.phase == MatchPhase.ACTIVE
         }
         updateHud(match)
         return true
@@ -296,8 +303,8 @@ class ArcadeSession(
                         crown = CrownRound(match, locale, { settings().ui.sounds }, actor)
                         gadgets = CrownGadgets(match.matchId, { current }, actor, packetDisplays, { settings().ui }, crownHit, clock)
                     }
-                    // Builder practice already reset and placed everyone in the journalled preparation.
-                    if (builderZombiesArea == null) roster.forEachIndexed { slot, player ->
+                    // Builder practice and fishing already reset and equipped the party during preparation.
+                    if (builderZombiesArea == null && match.mode != EventMode.FISHING) roster.forEachIndexed { slot, player ->
                         resetPlayer(player)
                         spawn(player, arena, arena.spawnFor(slot, roster.size))
                         giveLoadout(player)
@@ -339,13 +346,12 @@ class ArcadeSession(
                         adventure.start()
                     }
                     if (match.mode == EventMode.FISHING) {
-                        val adventure = requireNotNull(fishing)
-                        adventure.startAsync().whenComplete { _, failure ->
-                            if (failure != null && work?.isCurrent() != false && fishing === adventure &&
-                                current?.matchId == match.matchId) {
-                                plugin.logger.log(Level.SEVERE, "Could not start fishing match ${match.matchId}", failure)
-                                cancel(MatchEndReason.ADMIN)
-                            }
+                        try {
+                            requireNotNull(fishing).start()
+                        } catch (failure: Exception) {
+                            plugin.logger.log(Level.SEVERE, "Could not start fishing match ${match.matchId}", failure)
+                            cancel(MatchEndReason.ADMIN)
+                            return
                         }
                     }
                 }
@@ -392,24 +398,37 @@ class ArcadeSession(
 
     fun disconnect(player: Player) {
         if (!isParticipant(player.uniqueId)) return
-        if (current?.phase == MatchPhase.COUNTDOWN) player.clearTitle()
-        closeFishing()
-        clearWeaponState(player.uniqueId)
-        removeHud(player)
-        gadgets?.remove(player.uniqueId)
+        val wasCountingDown = current?.phase == MatchPhase.COUNTDOWN
         val after = runtime.disconnect(player.uniqueId)
-        crown?.syncHolder(after, online())
-        if (after.phase == MatchPhase.RESOLVING) showResult()
         if (practiceRoster?.ownerId == player.uniqueId && current?.phase in setOf(MatchPhase.ACTIVE, MatchPhase.PREPARING, MatchPhase.COUNTDOWN)) {
             runtime.cancel(MatchEndReason.ADMIN)
         }
-        zombies?.disconnect(player)
         // PlayerQuitEvent still exposes the departing player as online; restoring there rejects teleport.
         val departingMatchId = current?.takeIf { it.phase == MatchPhase.CANCELLED || it.phase == MatchPhase.RESOLVING }?.matchId
         if (departingMatchId != null) Tasks.scheduler.runLater(1L) {
             val live = current?.takeIf { it.matchId == departingMatchId } ?: return@runLater
             if (live.phase == MatchPhase.CANCELLED || live.phase == MatchPhase.RESOLVING && online().isEmpty()) beginRestoration()
         }
+        if (wasCountingDown) cleanup("title") { player.clearTitle() }
+        clearPlayerEffects(player)
+        cleanup("gadgets") { gadgets?.remove(player.uniqueId) }
+        cleanup("zombies") { zombies?.disconnect(player) }
+        cleanup("crown") { crown?.syncHolder(after, online()) }
+        if (after.phase == MatchPhase.RESOLVING) cleanup("result") { showResult() }
+    }
+
+    private inline fun cleanup(part: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (failure: Exception) {
+            plugin.logger.log(Level.WARNING, "ArcEvents ${current?.matchId} cleanup failed for $part", failure)
+        }
+    }
+
+    private fun clearPlayerEffects(player: Player) {
+        cleanup("fishing") { closeFishing() }
+        cleanup("weapons") { clearWeaponState(player.uniqueId) }
+        cleanup("HUD") { removeHud(player) }
     }
 
     fun markRecovered(player: Player, recovery: PlayerRecovery) {
@@ -418,10 +437,8 @@ class ArcadeSession(
         // Release gameplay locks before presentation cleanup can throw.
         runtime.markRecoveryApplied(player.uniqueId)
         if (!player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player) return
-        closeFishing()
-        clearWeaponState(player.uniqueId)
-        removeHud(player)
-        zombies?.disconnect(player, restored = true)
+        clearPlayerEffects(player)
+        cleanup("restored zombies") { zombies?.disconnect(player, restored = true) }
     }
 
     // The host refreshes the HUD once per second. A player action can fall between that tick and the deadline.
@@ -788,15 +805,15 @@ class ArcadeSession(
         val match = current ?: return
         if (match.phase !in setOf(MatchPhase.RESOLVING, MatchPhase.CANCELLED)) return
         runtime.beginRestoring()
-        closeBreach()
-        closeCrown()
+        cleanup("breach") { closeBreach() }
+        cleanup("crown") { closeCrown() }
         crown = null
-        closeFishing()
-        closeZombies()
-        closePracticeCompanions()
-        closeDisasters()
+        cleanup("fishing") { closeFishing() }
+        cleanup("zombies") { closeZombies() }
+        cleanup("practice") { closePracticeCompanions() }
+        cleanup("disasters") { closeDisasters() }
         recentAttacks.clear()
-        online().forEach { clearWeaponState(it.uniqueId); removeHud(it) }
+        online().forEach(::clearPlayerEffects)
         restorePlayers()
     }
 
@@ -826,7 +843,11 @@ class ArcadeSession(
         online().forEach { player ->
             val state = match.participants.getValue(player.uniqueId)
             if (match.mode == EventMode.FISHING && match.phase == MatchPhase.ACTIVE) {
-                hud.updateFishingSidebar(player, fishingAdventure(player)?.snapshot())
+                hud.updateFishingSidebar(player, fishingAdventure(player)?.snapshot(), secondsRemaining())
+                if (settings().ui.scoreboard) {
+                    removeHud(player)
+                    return@forEach
+                }
             }
             val values = mapOf("mode" to modeName(player), "seconds" to locale.text(secondsRemaining()),
                 "score" to locale.text(if (match.mode == EventMode.GUN_GAME) state.kills else state.score), "stage" to locale.text(state.stage + 1),

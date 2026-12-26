@@ -37,12 +37,13 @@ class SoloPracticeMatchTest : FunSpec({
             f.paper.performTicks(2)
             f.service.matchState().first shouldBe null
             f.arenaPool.active() shouldBe null
-            f.escrow.pendingPlayers(batch.matchId) shouldBe setOf(owner.uniqueId)
+            f.escrow.pendingPlayers(batch.matchId) shouldBe emptySet()
+            verify(exactly = 1) { f.network.finishTravel(owner, PlayerRecovery(batch.matchId, "survival")) }
             verify(exactly = 0) { f.network.returnRecoveredPlayer(owner, any()) }
             owner.reconnect() shouldBe true
             f.paper.performTicks(2)
             f.escrow.pendingCount() shouldBe 0
-            owner.inventory.itemInMainHand.type shouldBe Material.DIAMOND
+            owner.inventory.contents.filterNotNull() shouldBe emptyList()
             verify(exactly = 0) { f.network.returnRecoveredPlayer(owner, any()) }
             verify(atLeast = 1) { f.network.handleJoin(owner) }
         }

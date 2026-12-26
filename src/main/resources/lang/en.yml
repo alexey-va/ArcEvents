@@ -446,8 +446,8 @@ opening:
   breach-title: '<#70cfff>Breach'
   breach: '<#f2f0e6>Pick a kit in slot <#ffbf60>1–3'
   disasters-title: '<#9fc6ff><bold><hazard>'
-  fishing-title: '<#74ded2><bold>First catch'
-  fishing: '<#f2f0e6>Cast between the buoys'
+  fishing-title: "<#83ede0>Cast"
+  fishing: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#fff0c5>in ring"
   zombies: '<#f2f0e6>Stop zombies at the windows'
   innocent: '<#f2f0e6>Use clues to find the traitors'
   detective: '<#f2f0e6>Right-click a body for clues'
@@ -1007,17 +1007,18 @@ arcade:
   - <#e8dfd2>Solo expedition
   fishing-guide-name: '<#74ded2><bold>Islands of the Deep rules'
   fishing-guide:
-  - <#74ded2>Fish → fight → upgrade
-  - <#e8dfd2>Cast by the pier. Hold your catch and RMB the ground.
-  - <#e8dfd2>On the first island the catch flees. On later islands dodge its lunges.
-  - <#e8dfd2>Defeat the catch, then right-click it on the ground to pick it up.
-  - <#e8dfd2>Right-click the trader with the catch in hand to feed them and earn coins.
-  - ''
-  - <#74ded2>Unlock the next island
-  - <#e8dfd2>Complete the trader’s task and claim the boss bait.
-  - <#e8dfd2>Defeat the boss, pick up its trophy and take it to the trader.
-  - ''
-  - <#e8dfd2>Coins and purchases last for this expedition only.
+  - "<#80e6d9>Your first catch"
+  - "<#e8dfd2>Cast between the buoys with <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e8dfd2>. Press again on a bite."
+  - "<#e8dfd2>Turn with your catch in hand. Press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e8dfd2> on the deck."
+  - "<#e8dfd2>Chase the catch and hit it with <white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white><#e8dfd2>. Dodge its lunges."
+  - "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e8dfd2>on the fallen catch to pick it up."
+  - "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e8dfd2>on the trader with the catch in hand to earn coins."
+  - ""
+  - "<#80e6d9>Next island"
+  - "<#e8dfd2>Reach your goal and get boss bait from the trader."
+  - "<#e8dfd2>Beat the boss. Take its trophy to the trader."
+  - "<#e8dfd2>Stand under the teal flag to sail on."
+  - "<#bcd6d5>Coins and purchases only last for this expedition."
   fishing-start-name: '<#7bd88f><bold>Start solo'
   fishing-start-lore:
   - <#e8dfd2>Start a solo expedition.
@@ -1100,7 +1101,7 @@ arcade:
   crown-briefing: <#ffe27a>First elimination wins the crown. The holder glows.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload
   breach-briefing: '<#70cfff>Crouch at a beacon to activate or disable it.<newline>  <#e8dfd2>LMB — fire · RMB — aim · F — reload'
   disasters-briefing: <#9fc6ff>Meteors are falling on the wharf. <#ffffff>Step outside the ring of fire.
-  fishing-briefing: <#74ded2>Follow the planks to the buoys and take out your rod.
+  fishing-briefing: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>between the buoys. Press again on a bite."
   zombies-solo-name: <#9bd48d>Play solo
   zombies-solo-lore:
   - <#e8dfd2>Start a separate match just for you.
@@ -1134,25 +1135,28 @@ practice:
     runner: '<#9fc6ff><name> <#e8dfd2>· Rival'
 
 fishing:
-  start: <#74ded2>Cast between the buoys from the end of the pier.
+  start: "<#e1f6f1>On a bite, press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e1f6f1> again.  <#cce5e3>Exit with <#ffda88>/home"
+  first-title: "<#ffda88>Caught!"
+  first-subtitle: "<#f2faf9>Turn around"
+  target-name: "<#ffb180><species> <#ff7278>♥ <white><health>"
   catch: '<#74ded2>You caught <catches>.'
   complete: "<newline>  <#7bd88f>Expedition complete. All five trophies delivered.<newline>"
-  creature-defeated: '<#9bd48d>Catch defeated. <#e8dfd2>Right-click it on the ground to pick it up.'
-  card-bite: '<#74ded2><bold>Fish on!</bold></#74ded2><newline><white>RMB</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Reel in</#e2eeed>'
-  card-release: '<#74ded2><species></#74ded2><newline><white>RMB on ground</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Release</#e2eeed>'
-  card-pickup: '<#74ded2><species></#74ded2><newline><white>RMB the catch</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Pick up</#e2eeed>'
-  card-feed: '<#74ded2><species></#74ded2><newline><white>RMB the trader</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Feed</#e2eeed>'
-  card-trophy: '<#f4d87a><species></#f4d87a><newline><white>RMB the trader</white> <#a0b9b6>·</#a0b9b6> <#e2eeed>Hand in trophy</#e2eeed>'
+  creature-defeated: "<#83ede0>Catch down. <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e1f6f1>to pick it up."
+  card-bite: "<#83ede0><bold>Fish on!</bold></#83ede0><newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>Reel in"
+  card-release: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>Release on deck"
+  card-pickup: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>Pick up"
+  card-feed: "<#83ede0><species><newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>Feed trader"
+  card-trophy: "<#ffda88><species><newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#f2faf9>Hand in trophy"
   picked-up: '<#74ded2><species> <#e8dfd2>in hand. Bring your catch to the trader.'
   creature-hit: "<#7bd88f>Prey health: <health>."
   creature-name: "<#ff9f0f>Dangerous catch"
   boss-name: "<#d6a8ff>Island boss"
-  boss-summoned: <#ff6b61>Boss ashore. <#e8dfd2>Dodge its lunge, then strike with LMB.
-  creature-summoned: <#ffb277>Catch ashore. <#e8dfd2>Chase it and strike with LMB.
+  boss-summoned: "<#ff9d87>Boss on the dock. <#e1f6f1>Dodge, then strike with <white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white><#e1f6f1>."
+  creature-summoned: "<#ffb180>Catch on the dock. <#e1f6f1>Chase it and strike with <white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white><#e1f6f1>."
   creature-missing: "<#e3b341>Encounter restored. Keep fighting."
   boss-warning: "<#d84a4a>The boss is turning to strike. Sidestep!"
   braced: "<#9bd48d>The catch is winded. Move in and strike!"
-  boss-defeated: <#9bd48d>Boss defeated. <#e8dfd2>Right-click the trophy on the ground to pick it up.
+  boss-defeated: "<#83ede0>Boss defeated. <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e1f6f1>on the trophy to pick it up."
   bait-ready: <#86dcf1>Bait ready. <#e8dfd2>Your next catch is the boss.
   bag-full: "<#e3b341>Your bag is full. Feed your catch to the trader or eat some of it."
   dynamite-thrown: "<#ffb277>The fuse is burning. Move away from the dynamite!"
@@ -1167,11 +1171,10 @@ fishing:
   live-catch-name: "<#ff9f0f>Live catch: <species>"
   live-catch-lore:
     - ""
-    - "<#b8b8b8>Release the fish on land to fight it."
-    - ""
-    - "<#8c8c8c>[<#7bd88f>▶<#8c8c8c>] <#7bd88f>Right-click ground<#b8b8b8> — start the fight"
+    - "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#83ede0>on the deck to release"
+    - "<#bfdad7>Get ready to fight your catch."
   place-failed: "<#e3b341>Could not release the fish. It is still in your hand — try again."
-  place-ground: "<#e3b341>Click the top of dry ground near the dock. Leave clear space around it."
+  place-ground: "<#ffda88>Press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#ffda88> on a clear patch of deck."
   catch-bag-name: "<#67d7ff><species> | In bag: <count>"
   catch-bag-lore:
     - "<#e8dfd2>Hold this and right-click the trader."
@@ -1188,36 +1191,38 @@ fishing:
   purchase-failed: "<#e3b341>Purchase unavailable. Check your expedition coins and island."
   hud: '<#74ded2><island> <white>· <stage>/<total> · catch <catches>/<needed> · <#f4d87a><coins><white>💰</white>'
   sidebar:
+    title: "<lang_or:ruscrafting.item_lore.icon:'':'<white></white>'><#80ebe2><bold>Islands of the Deep</bold>"
     rows:
-      - '<#74ded2><stage>/<total>  <white><island>'
-      - '<#a0b9b6>Defeated <white><catches>/<needed>'
-      - '<#a0b9b6>Expedition coins <#f4d87a><coins><white>💰</white>'
-      - '<#a0b9b6>Carrying <white><cargo>'
-      - '<#74ded2><objective>'
-    trophy: 'trophy'
+      - "<white><island>"
+      - "<#ffda88><stage>/<total> <#a1bfbc>· <#cce5e3>Time left <white><time>"
+      - ""
+      - "<#ffda88>◇ <objective>"
+      - "<#cce5e3>Defeated <#83ede0><catches>/<needed>"
+      - "<#cce5e3>Bag <white><cargo> <#a1bfbc>· <#ffda88><coins><white>💰</white>"
+    trophy: "trophy"
   quest-ready: "<#7bd88f>Task complete. Pick up the catch and see the trader for boss bait."
   quest-bait: "<#67d7ff>Special bait is on the hook: catch the boss."
   travel-unlocked: "<newline>  <#7bd88f>Trophy accepted. Board under the teal flag.<newline>"
   travel-started: "<#67d7ff>Island <stage> · <island>"
   travel-marker: "<#67d7ff>Ferry<newline><#e8dfd2>Stand under the flag"
-  trader-marker: <#f4d87a>Trader<newline><#e8dfd2>RMB with catch to feed
-  invalid-catch: "<#e3b341>Cast between the buoys from the pier tip."
-  reel-now: "<#f4d87a>Bite! Right-click to reel in."
+  trader-marker: "<#ffda88>Trader<newline><white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e1f6f1>with catch to feed"
+  invalid-catch: "<#ffda88>Cast between the buoys from the pier tip."
+  reel-now: "<#ffda88>Fish on! <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e1f6f1>Reel in"
   travel-retry: "<#e3b341>Passage delayed. Walk back to the flag to retry."
   encounter-restored: "<#7bd88f>Encounter restored."
   telegraph: "<#ffb277>The catch has turned towards you. Sidestep!"
   phase:
     casting: "Cast between the buoys"
     bite: "Watch the bobber"
-    caught: "Release on land with RMB"
-    creature: "Defeat the catch on shore"
-    grounded: "Pick up the catch with RMB"
-    feed: "Take the catch to the trader"
-    collect-bait: "Get bait from the trader"
+    caught: "Release on the deck"
+    creature: "Defeat your catch"
+    grounded: "Pick up your catch"
+    feed: "Feed the trader"
+    collect-bait: "Get bait from trader"
     cast-boss: "Cast with boss bait"
     travel: "Go to the ferry flag"
-    boss: "Defeat the island boss"
-    trophy: "Take the trophy to the trader"
+    boss: "Defeat the boss"
+    trophy: "Hand in the trophy"
     complete: "Expedition complete"
     closed: "Expedition over"
   rod-name: "<#67d7ff>Expedition rod"
@@ -1289,7 +1294,7 @@ fishing:
     mackerel: "Mackerel"
     rockfish: "Rockfish"
     ash_carp: "Ash carp"
-    lava_salmon: "Volcanic salmon"
+    lava_salmon: "Lava salmon"
     ember_trout: "Ember trout"
     spider_crab: "Spider crab"
     giant_piranha: "Giant piranha"
@@ -1642,17 +1647,18 @@ dialog:
   - '<#e8dfd2>Lightning hits the strip between the sparks. Step aside or under a roof.'
   - '<#e8dfd2>The fog rises twice. Take the stairs to the lookout.'
   rules-fishing-0:
-  - <#74ded2>Fish → fight → upgrade
-  - <#e8dfd2>Cast by the pier. Hold your catch and RMB the ground.
-  - <#e8dfd2>On the first island the catch flees. On later islands dodge its lunges.
-  - <#e8dfd2>Defeat the catch, then right-click it on the ground to pick it up.
-  - <#e8dfd2>Right-click the trader with the catch in hand to feed them and earn coins.
-  - ''
-  - <#74ded2>Unlock the next island
-  - <#e8dfd2>Complete the trader’s task and claim the boss bait.
-  - <#e8dfd2>Defeat the boss, pick up its trophy and take it to the trader.
-  - ''
-  - <#e8dfd2>Coins and purchases last for this expedition only.
+  - "<#80e6d9>Your first catch"
+  - "<#e8dfd2>Cast between the buoys with <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e8dfd2>. Press again on a bite."
+  - "<#e8dfd2>Turn with your catch in hand. Press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e8dfd2> on the deck."
+  - "<#e8dfd2>Chase the catch and hit it with <white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white><#e8dfd2>. Dodge its lunges."
+  - "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e8dfd2>on the fallen catch to pick it up."
+  - "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <#e8dfd2>on the trader with the catch in hand to earn coins."
+  - ""
+  - "<#80e6d9>Next island"
+  - "<#e8dfd2>Reach your goal and get boss bait from the trader."
+  - "<#e8dfd2>Beat the boss. Take its trophy to the trader."
+  - "<#e8dfd2>Stand under the teal flag to sail on."
+  - "<#bcd6d5>Coins and purchases only last for this expedition."
   rules-zombies-0:
   - <#ff9c82>Hold the sector
   - <#e8dfd2>Survive <waves> waves with <minimum>–<maximum> players.

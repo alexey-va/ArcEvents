@@ -1,7 +1,7 @@
 package ru.ruscrafting.events.paper
 
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.util.TriState
+import net.kyori.adventure.title.Title
 import org.bukkit.FluidCollisionMode
 import org.bukkit.GameMode
 import org.bukkit.Location
@@ -10,6 +10,7 @@ import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.attribute.Attribute
+import org.bukkit.block.Block
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.Cod
 import org.bukkit.entity.Drowned
@@ -56,9 +57,11 @@ import ru.ruscrafting.events.domain.FishingCatch
 import ru.ruscrafting.events.domain.FishingGear
 import ru.ruscrafting.events.domain.FishingOffer
 import ru.ruscrafting.events.domain.FishingOfferKind
+import ru.ruscrafting.events.config.UiSettings
 import ru.ruscrafting.events.domain.FishingPhase
 import ru.ruscrafting.events.domain.FishingProgress
 import ru.ruscrafting.events.domain.FishingRules
+import java.time.Duration
 import java.util.EnumMap
 import java.util.UUID
 import java.util.concurrent.ThreadLocalRandom
@@ -83,6 +86,7 @@ class FishingAdventure(
     private val displays: PaperPacketDisplays,
     private val clock: () -> Long = System::currentTimeMillis,
     private val work: EventWork? = null,
+    private val ui: () -> UiSettings,
 ) {
     private enum class Motion(val travelMs: Long, val windupHeight: Double, val arcHeight: Double) {
         FLEE(530, 0.10, 0.90),
@@ -147,11 +151,11 @@ class FishingAdventure(
     private var movement: CatchMove? = null
     private var moveNumber = 0
     private var combatTask: ScheduledTask? = null
+    private val compass = FishingCompass(player)
+    private var guidanceFailed = false
     private var nextMoveAtMs = 0L
     private var nextHitAcceptedAtMs = 0L
     private var started = false
-    private var preparation: CompletableFuture<Unit>? = null
-    private var starting: CompletableFuture<Unit>? = null
     private var transitioning = false
     private val staleCleanupCancelled = java.util.concurrent.atomic.AtomicBoolean()
     private var closed = false
@@ -170,36 +174,20 @@ class FishingAdventure(
             traderNpc?.let { canUseTraderNpc(candidate, it) } == true
     }
 
-    fun start() {
-        startAsync().whenComplete { _, failure ->
-            if (failure != null && !closed) plugin.logger.log(java.util.logging.Level.WARNING,
-                "Could not prepare fishing entities for match $matchIdString", failure)
-        }
+    internal fun equipForArrival() {
+        check(!closed && !started)
+        player.inventory.heldItemSlot = 0
+        syncLoadout()
     }
 
-    /** Sweep stale entities before the roster countdown. Equipment and controls unlock at ACTIVE. */
-    fun prepareAsync(): CompletableFuture<Unit> =
-        preparation ?: cleanupEntities(stale = true).also { preparation = it }
+    internal fun prepareAsync(): CompletableFuture<Unit> = cleanupEntities(stale = true)
 
-    fun startAsync(): CompletableFuture<Unit> {
-        if (started || closed) return CompletableFuture.completedFuture(Unit)
-        starting?.let { return it }
-        val prepared = prepareAsync().thenCompose {
-            onMain {
-                if (closed || !player.isOnline || player.world.uid != world.uid) {
-                    throw CancellationException("Fishing source changed before entity cleanup completed")
-                }
-                started = true
-                syncLoadout()
-                player.inventory.heldItemSlot = 0
-                player.updateInventory()
-                teleportTo(FishingArenaStage.CAMP)
-                combatTask = Tasks.scheduler.runTimer(1L, 1L) { tickCombat() }
-                message("fishing.start")
-            }
-        }
-        starting = prepared
-        return prepared
+    /** Called on main only after cleanup and authoritative roster confirmation. */
+    internal fun start() {
+        check(!closed && !started && owns(player)) { "Fishing source changed before admission" }
+        started = true
+        combatTask = Tasks.scheduler.runTimer(1L, 1L) { tickCombat() }
+        message("fishing.start")
     }
 
     private fun <T> onMain(action: () -> T): CompletableFuture<T> =
@@ -235,7 +223,6 @@ class FishingAdventure(
                 travelMarker?.remove()
                 travelMarker = null
                 showTraderMarker()
-                showFishingSpot()
             }
             else -> {
                 travelMarker?.remove()
@@ -255,6 +242,8 @@ class FishingAdventure(
         staleCleanupCancelled.set(true)
         combatTask?.cancel()
         combatTask = null
+        runCatching { compass.close() }.onFailure { plugin.logger.warning("Fishing compass cleanup failed for $matchIdString: ${it.message}") }
+        if (player.isOnline && player.world.uid == world.uid && !completionSignalled) runCatching { player.clearTitle() }
         progress = progress.close()
         nextHitAcceptedAtMs = 0L
         cleanupEntities(stale = false)
@@ -270,7 +259,7 @@ class FishingAdventure(
     fun handleFish(event: PlayerFishEvent) {
         if (event.player.uniqueId != player.uniqueId || event.player.world.uid != world.uid) return
         if (!started || transitioning) {
-            if (starting != null || transitioning) cancelFishEvent(event)
+            cancelFishEvent(event)
             return
         }
         val hook = event.hook
@@ -452,6 +441,7 @@ class FishingAdventure(
             }
             encounterLanding = landing
             progress = progress.placeCatch()
+            if (progress.totalCatches == 0) player.clearTitle()
             syncLoadout()
             player.inventory.heldItemSlot = 1
             message(if (catch.boss) "fishing.boss-summoned" else "fishing.creature-summoned")
@@ -517,15 +507,16 @@ class FishingAdventure(
 
     private fun catchPlacement(event: PlayerInteractEvent): Location? {
         val floor = event.clickedBlock ?: return null
-        if (event.action != Action.RIGHT_CLICK_BLOCK || event.blockFace != BlockFace.UP ||
-            floor.world.uid != world.uid || !floor.type.isSolid || floor.isLiquid
-        ) return null
+        if (event.action != Action.RIGHT_CLICK_BLOCK || event.blockFace != BlockFace.UP) return null
+        return catchLanding(floor)?.takeIf { player.eyeLocation.distanceSquared(it) <= 25.0 }
+    }
+
+    private fun catchLanding(floor: Block): Location? {
+        if (floor.world.uid != world.uid || !floor.type.isSolid || floor.isLiquid) return null
         val box = floor.boundingBox
         if (box.widthX < 0.9 || box.widthZ < 0.9) return null
         val landing = Location(world, floor.x + 0.5, box.maxY, floor.z + 0.5)
-        if (!inStageBounds(landing) || player.eyeLocation.distanceSquared(landing) > 25.0 ||
-            abs(landing.y - FishingArenaGenerator.SPAWN_Y) > 0.6
-        ) return null
+        if (!inStageBounds(landing) || abs(landing.y - FishingArenaGenerator.SPAWN_Y) > 0.6) return null
         // A bounded 3x3 clearance also fits the largest boss; never alter arena blocks.
         for (x in -1..1) for (z in -1..1) for (y in 1..3) {
             val block = floor.getRelative(x, y, z)
@@ -694,6 +685,18 @@ class FishingAdventure(
         encounterLanding = null
         syncLoadout()
         player.inventory.heldItemSlot = 4
+        if (progress.totalCatches == 0) {
+            player.showTitle(Title.title(localized("fishing.first-title"), localized("fishing.first-subtitle"),
+                Title.Times.times(Duration.ofMillis(120), Duration.ofSeconds(3), Duration.ofMillis(300))))
+        }
+    }
+
+    private fun targetName(catch: FishingCatch, health: Double): Component {
+        val name = localized("fishing.species.${catch.species}")
+        return localized("fishing.target-name", mapOf(
+            "species" to if (catch.rare) localized("fishing.rare-prefix").append(name) else name,
+            "health" to locale.text(ceil(health).toInt()),
+        ))
     }
 
     private fun spawnCreature(catch: FishingCatch, announce: Boolean = true, landing: Location? = encounterLanding) {
@@ -712,10 +715,7 @@ class FishingAdventure(
             "lava_whale" -> ElderGuardian::class.java
             else -> Cod::class.java
         }
-        val entity = world.spawn(spawn, type) { mob ->
-            // Arena worlds stay peaceful; only this explicitly spawned encounter may persist.
-            mob.setDespawnInPeacefulOverride(TriState.FALSE)
-        }
+        val entity = world.spawn(spawn, type)
         try {
             entity.isPersistent = true
             entity.isSilent = true
@@ -734,11 +734,8 @@ class FishingAdventure(
                 is Fish -> 1.15
                 else -> 0.8
             }
-            val speciesName = localized("fishing.species.${catch.species}")
-            entity.customName(
-                if (catch.rare) Component.empty().append(localized("fishing.rare-prefix")).append(speciesName)
-                else speciesName,
-            )
+            val health = progress.creatureHealth.takeIf { it > 0.0 } ?: catch.maxHealth
+            entity.customName(targetName(catch, health))
             entity.apply { setAI(false); isAware = false }
             entity.setGravity(false)
             tag(entity)
@@ -747,7 +744,7 @@ class FishingAdventure(
             entity.getAttribute(Attribute.MAX_HEALTH)?.baseValue = maximum.coerceIn(1.0, 1_024.0)
             // The native attribute has a server-defined cap; logical encounter health remains authoritative.
             val visibleMaximum = entity.getAttribute(Attribute.MAX_HEALTH)?.value ?: 20.0
-            entity.health = (progress.creatureHealth.takeIf { it > 0.0 } ?: maximum).coerceIn(1.0, visibleMaximum)
+            entity.health = health.coerceIn(1.0, visibleMaximum)
             check(entity.isValid) { "Fishing encounter spawn was rejected" }
             catchBody = CatchBody(entity, spawnHitbox(entity), lungeWidth, lungeHeight)
         } catch (failure: Exception) {
@@ -794,11 +791,43 @@ class FishingAdventure(
         // Restoration is automatic. Repeating a notice every tick hid the combat instructions.
     }
 
+    private fun renderGuidance(tick: Int) {
+        val settings = ui()
+        if (!settings.bossBar || !settings.scoreboard) compass.close()
+        else compass.refresh(progress, when (progress.phase) {
+            FishingPhase.BITE -> hookId?.let(plugin.server::getEntity)?.location
+            FishingPhase.CREATURE, FishingPhase.BOSS -> catchBody?.mob?.location
+            FishingPhase.GROUNDED -> grounded?.floor
+            FishingPhase.TROPHY, FishingPhase.CASTING -> traderNpc?.location
+            else -> null
+        })
+        if (!settings.particles) return
+        if (progress.phase == FishingPhase.CASTING) {
+            when (progress.objective(player)) {
+                "casting", "cast-boss" -> FishingSpotFx.tick(player, stage(), tick)
+            }
+        }
+        if (progress.phase == FishingPhase.CAUGHT && tick % FishingSpotFx.RELEASE_INTERVAL == 0) {
+            val marker = point(FishingArenaGenerator.release(stage()))
+            if (world.isChunkLoaded(marker.blockX shr 4, marker.blockZ shr 4) &&
+                catchLanding(marker.block.getRelative(BlockFace.DOWN)) != null
+            ) FishingSpotFx.release(player, stage(), tick)
+        }
+    }
+
     private fun tickCombat() {
         if (closed || !started || transitioning || !player.isOnline || player.world.uid != world.uid) return
         val now = clock()
         resolveFuses(now)
-        if (progress.phase !in setOf(FishingPhase.CREATURE, FishingPhase.BOSS)) return
+        if (closed || player.isDead || player.gameMode == GameMode.SPECTATOR) return
+        val tick = plugin.server.currentTick
+        if (!guidanceFailed && tick % 2 == 0) runCatching { renderGuidance(tick) }.onFailure { failure ->
+            // A broken visual must never stop the task that owns combat and fuses.
+            guidanceFailed = true
+            runCatching { compass.close() }
+            plugin.logger.log(java.util.logging.Level.WARNING, "Fishing guidance disabled for match $matchIdString", failure)
+        }
+        if (progress.phase != FishingPhase.CREATURE && progress.phase != FishingPhase.BOSS) return
         ensureCreature()
         val body = catchBody ?: return
         val creature = body.mob
@@ -980,6 +1009,7 @@ class FishingAdventure(
             }
             val visibleMax = target.getAttribute(Attribute.MAX_HEALTH)?.value ?: 20.0
             target.health = progress.creatureHealth.coerceIn(1.0, visibleMax)
+            target.customName(targetName(requireNotNull(progress.encounter), progress.creatureHealth))
             sendActionBar("fishing.creature-hit", mapOf("health" to locale.text("%.1f".format(progress.creatureHealth))))
         }
         return true
@@ -1117,7 +1147,7 @@ class FishingAdventure(
     }
 
     private fun syncLoadout() {
-        if (!started && closed) return
+        if (closed) return
         val previous = appliedGear
         if (previous?.firearmId != null) {
             val live = firearms.state(player.inventory.getItem(2))
@@ -1178,13 +1208,6 @@ class FishingAdventure(
 
     private fun ammoDestination(): Int? = (9 until player.inventory.storageContents.size).firstOrNull { slot ->
         player.inventory.storageContents[slot]?.isEmpty != false
-    }
-
-    private fun showFishingSpot() {
-        val zone = FishingArenaGenerator.fishingZone(stage())
-        for (x in listOf(zone.minX + 0.5, zone.maxX + 0.5)) for (z in listOf(zone.minZ + 0.5, zone.maxZ + 0.5)) {
-            world.spawnParticle(Particle.END_ROD, Location(world, x, zone.waterSurfaceY + 1.1, z), 1, 0.0, 0.0, 0.0, 0.0)
-        }
     }
 
     private fun showTravelMarker() {

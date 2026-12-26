@@ -7,11 +7,11 @@ import io.mockk.verify
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.entity.PlayerMock
-import ru.ruscrafting.events.domain.EventMode
+import ru.ruscrafting.events.network.QueueEntry
 
 class PrivatePracticeRecoveryTest : FunSpec({
-    for ((origin, mode) in listOf("parkour" to EventMode.TTT, "survival" to EventMode.GUN_GAME)) {
-        test("a new login restores the $origin practice inventory exactly once without redirecting the player") {
+    for (origin in listOf("parkour", "survival")) {
+        test("a new login restores the legacy $origin practice inventory exactly once without redirecting the player") {
             TttRoundFixture(disposable = true).use { fixture ->
                 val owner = fixture.players.first() as PlayerMock
                 val home = owner.location.clone()
@@ -25,9 +25,12 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 inventory.heldItemSlot = 5
                 val original = inventory.contents.map { it?.clone() }
 
-                val batch = fixture.startPracticeReservation(mode, origin)
-                fixture.arrive(owner) shouldBe true
-                fixture.escrow.pendingPlayers(batch.matchId) shouldBe setOf(owner.uniqueId)
+                // Simulate an interrupted practice created before Parkour stopped taking snapshots.
+                val matchId = QueueEntry.newPracticeMatchId()
+                fixture.escrow.commitThenMutate(matchId, listOf(owner), mapOf(owner.uniqueId to origin), 1_000L) {
+                    inventory.clear()
+                }
+                fixture.escrow.pendingPlayers(matchId) shouldBe setOf(owner.uniqueId)
                 inventory.getItem(12) shouldBe null
                 inventory.setItem(17, ItemStack.of(Material.PAPER)) // Temporary event item.
 
@@ -35,7 +38,7 @@ class PrivatePracticeRecoveryTest : FunSpec({
                 clearMocks(fixture.network, answers = false)
                 fixture.restartAfterCrash()
                 fixture.service.matchIdentity() shouldBe null
-                fixture.escrow.pendingPlayers(batch.matchId) shouldBe setOf(owner.uniqueId)
+                fixture.escrow.pendingPlayers(matchId) shouldBe setOf(owner.uniqueId)
                 if (origin == "survival") owner.reconnect() shouldBe true
                 fixture.paper.performTicks(2)
 

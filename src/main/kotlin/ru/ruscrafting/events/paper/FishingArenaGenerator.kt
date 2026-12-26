@@ -93,7 +93,9 @@ class FishingArenaGenerator : ChunkGenerator() {
         private const val MIN_HARBOUR_Z = -30
         private const val STAGE_SPACING = 384
 
-        fun spawn(stage: FishingArenaStage) = point(stage, 0, 0)
+        // A straight cast from the quay settles at the centre of the marked water.
+        fun spawn(stage: FishingArenaStage) = point(stage, 0, 17).copy(pitch = 16f)
+        fun release(stage: FishingArenaStage) = point(stage, 0, 14)
         fun fightCenter(stage: FishingArenaStage) = point(stage, 0, -4)
         fun catchLanding(stage: FishingArenaStage) = point(stage, 0, 10)
         fun trader(stage: FishingArenaStage) = point(stage, 8, 0)

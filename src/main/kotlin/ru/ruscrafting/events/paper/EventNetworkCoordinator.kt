@@ -509,7 +509,7 @@ class EventNetworkCoordinator(
             return ReservationStartResult.RECOVERY_PENDING
         when (entry.state) {
             QueueState.ARRIVED, QueueState.MATCHED -> {
-                if (disposableHost(current) && !entry.practice) {
+                if (disposableHost(current)) {
                     if (!activeMatchParticipant(entry)) preserveOrphanedRoute(player, entry)
                     return ReservationStartResult.RECOVERY_PENDING
                 }
@@ -546,7 +546,7 @@ class EventNetworkCoordinator(
             ))
             QueueState.RETURN_PENDING -> when {
                 entry.originServer == current.serverId -> finishPendingReturn(player, entry)
-                disposableHost(current) && !entry.practice -> Unit
+                disposableHost(current) -> Unit
                 retryOnHost && current.nodeMode == NodeMode.HOST && current.serverId == entry.destinationServer ->
                     finishPendingReturn(player, entry)
                 current.serverId != entry.destinationServer -> handleJoin(player)

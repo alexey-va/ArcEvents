@@ -65,7 +65,7 @@ import java.util.UUID
 internal fun eventTravelCommand(input: String): String? {
     val command = input.removePrefix("/").trim()
     return when (command.substringBefore(' ').lowercase()) {
-        "spawn", "arc:spawn" -> "spawn".takeIf { ' ' !in command }
+        "spawn", "arc:spawn", "stuck" -> "spawn".takeIf { ' ' !in command }
         "home", "huskhomes:home" -> command
         else -> null
     }
@@ -725,6 +725,7 @@ class ArcEventsListener(
         if (event.player.hasPermission(ADMIN_BYPASS_PERMISSION)) return
         if (!service.isParticipant(event.player.uniqueId) || service.phase() !in CONTROLLED_PHASES) return
         val label = event.message.removePrefix("/").substringBefore(' ')
+        if (label.lowercase() in setOf("homes", "homelist", "huskhomes:homes", "huskhomes:homelist")) return
         if (!isArcEventsCommandLabel(label)) event.isCancelled = true
     }
 

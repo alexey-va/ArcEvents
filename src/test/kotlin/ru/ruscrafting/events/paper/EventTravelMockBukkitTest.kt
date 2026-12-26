@@ -23,6 +23,74 @@ import ru.ruscrafting.events.domain.MatchPhase
 import java.util.concurrent.CompletableFuture
 
 class EventTravelMockBukkitTest : FunSpec({
+    test("Parkour fishing opens the home list in place, then leaves with no inventory journal or forced return") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture(disposable = true).use { f ->
+                val player = f.players.first()
+                val calls = f.recordTravel(player)
+                f.startActiveArcade(EventMode.FISHING)
+                val matchId = requireNotNull(f.service.matchIdentity())
+                player.inventory.itemInMainHand.type shouldBe Material.FISHING_ROD
+                f.escrow.pendingCount() shouldBe 0
+                for (command in listOf("/homes", "/homelist", "/huskhomes:homes 2")) {
+                    f.paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe false
+                }
+                f.service.isParticipant(player.uniqueId) shouldBe true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home BirchHouse")).isCancelled shouldBe true
+                f.paper.performTicks(25)
+                calls.single().command shouldBe "home BirchHouse"
+                calls.single().stillInEvent shouldBe false
+                player.inventory.contents.filterNotNull() shouldBe emptyList()
+                f.escrow.pendingCount() shouldBe 0
+                f.arenaPool.active() shouldBe null
+                verify(exactly = 1) { f.network.finishTravel(player, match { it.matchId == matchId }) }
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
+    test("a completed external transfer is not undone by the host's fallback return") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture(disposable = true).use { f ->
+                val player = f.players.first() as PlayerMock
+                val home = org.bukkit.Location(f.paper.addSimpleWorld("home"), 45.5, 76.0, 89.5)
+                every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                f.startReservation(EventMode.GUN_GAME)
+                f.players.forEach { f.arrive(it) shouldBe true }
+                f.advanceTime(1_000)
+                player.setLocation(home)
+                f.service.handleChangedWorld(player)
+                f.paper.performTicks(25)
+                player.location shouldBe home
+                f.service.isParticipant(player.uniqueId) shouldBe false
+                f.service.isParticipant(f.players[1].uniqueId) shouldBe true
+                verify(exactly = 1) { f.network.finishTravel(player, PlayerRecovery(f.reservationMatchId(), "spawn")) }
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
+    test("a second home request after a failed recovery retries immediately and replaces the first destination") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                val player = f.players.first()
+                val calls = f.recordTravel(player)
+                f.startReservation()
+                f.arrive(player) shouldBe true
+                f.rejectRecovery = true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home Mine")).isCancelled shouldBe true
+                f.escrow.pendingCount() shouldBe 1
+                f.rejectRecovery = false
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home Birch")).isCancelled shouldBe true
+                f.paper.performTicks(2)
+                f.escrow.pendingCount() shouldBe 0
+                calls.single().command shouldBe "home Birch"
+                f.paper.performTicks(20)
+                calls.size shouldBe 1
+            }
+        }
+    }
+
     for (mode in listOf(GameMode.SURVIVAL, GameMode.CREATIVE)) {
         for (command in listOf("/home BirchHouse", "/spawn")) {
             test("$mode $command runs once as the departing player after inventory restoration") {
@@ -65,7 +133,7 @@ class EventTravelMockBukkitTest : FunSpec({
         }
     }
 
-    for (command in listOf("/home", "/arcevents leave")) {
+    for (command in listOf("/home", "/stuck", "/arcevents leave")) {
         test("remote $command returns to the host arrival point even if no subsequent teleport happens") {
             failOnUnsupportedMockBukkitOperation {
                 TttRoundFixture(disposable = true).use { f ->
@@ -79,7 +147,7 @@ class EventTravelMockBukkitTest : FunSpec({
                     f.players.forEach { f.arrive(it) shouldBe true }
                     f.advanceTime(1_000)
                     f.service.withinArena(player.location) shouldBe true
-                    if (command == "/home") {
+                    if (command != "/arcevents leave") {
                         // Bukkit accepts /home even when HuskHomes reports that no home exists.
                         f.paper.callEvent(PlayerCommandPreprocessEvent(player, command)).isCancelled shouldBe true
                     } else f.service.leave(player)
@@ -87,7 +155,11 @@ class EventTravelMockBukkitTest : FunSpec({
                     f.service.isParticipant(player.uniqueId) shouldBe false
                     player.location shouldBe origin
                     player.inventory.contents.filterNotNull() shouldBe emptyList()
-                    calls.map { it.command } shouldBe if (command == "/home") listOf("home") else emptyList()
+                    calls.map { it.command } shouldBe when (command) {
+                        "/home" -> listOf("home")
+                        "/stuck" -> listOf("spawn")
+                        else -> emptyList()
+                    }
                 }
             }
         }

@@ -167,6 +167,8 @@ class EventNetworkCoordinatorMockBukkitTest : FunSpec({
                     val entry = requireNotNull(fixture.queueEntry(player))
                     entry.practice shouldBe true
                     entry.state shouldBe QueueState.RETURN_PENDING
+                    fixture.coordinator.resumeExistingRoute(player, entry, retryOnHost = true)
+                    fixture.tick(8)
                     verify(exactly = 0) { fixture.transfer.connect(player, BackendServerId.of("spawn")) }
                 }
             }

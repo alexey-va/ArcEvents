@@ -151,7 +151,7 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
                         retained[lease.key.x to lease.key.z] = lease
                         owned.remove(lease)
                     }
-                    plugin.logger.info("${if (prepared.existed) "Loaded" else "Provisioned"} ArcEvents arena id=${arena.id} world=${world.name} template=${arena.template}")
+                    plugin.logger.info("${if (prepared.existed) "Loaded" else "Provisioned"} ArcEvents arena id=${arena.id} world=${world.name} template=${arena.template} difficulty=${world.difficulty} spawnMobs=${world.getGameRuleValue(GameRules.SPAWN_MOBS)}")
                     world
                 } }
         }.handle { world, failure -> world to failure }.thenCompose { (world, failure) -> releaseChunkLeases(owned, work).handle { _, releaseFailure ->
@@ -688,7 +688,7 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
         val bounds = requireNotNull(arena.bounds)
         val lobby = requireNotNull(arena.lobby)
         applyRuntimeTuning(world, settings)
-        world.difficulty = if (arena.template == ZombiesArenaGenerator.TEMPLATE) Difficulty.NORMAL else Difficulty.PEACEFUL
+        world.difficulty = arenaDifficulty(arena.template)
         world.setSpawnFlags(false, false)
         world.setGameRule(GameRules.PVP, true)
         world.setGameRule(GameRules.SPAWN_MOBS, false)
@@ -757,6 +757,12 @@ class ArenaWorldProvisioner(private val plugin: Plugin,
         .joinToString("") { byte -> "%02x".format(byte) }
 
     companion object {
+        // The 26.2 client discards hostile spawns in Peaceful, even if Paper prevents despawn.
+        internal fun arenaDifficulty(template: String) = when (template) {
+            FishingArenaGenerator.TEMPLATE, ZombiesArenaGenerator.TEMPLATE -> Difficulty.NORMAL
+            else -> Difficulty.PEACEFUL
+        }
+
         internal fun arenaChunks(arena: ArenaSettings): List<Pair<Int, Int>> {
             if (arena.template == FishingArenaGenerator.TEMPLATE) {
                 // The player starts on the camp quay. Ferry travel prepares each destination asynchronously.

@@ -11,7 +11,6 @@ import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.domain.FishingCatalog
 import ru.ruscrafting.events.domain.FishingPhase
 import ru.ruscrafting.events.domain.FishingProgress
-import ru.ruscrafting.events.domain.FishingRules
 import ru.ruscrafting.events.domain.MatchPhase
 import ru.ruscrafting.events.domain.ParticipantStatus
 import ru.ruscrafting.events.domain.TttMatch
@@ -70,21 +69,14 @@ class TttHud(
         closeSession(playerId)
     }
 
-    internal fun updateFishingSidebar(player: Player, progress: FishingProgress?) {
+    internal fun updateFishingSidebar(player: Player, progress: FishingProgress?, secondsRemaining: Int) {
         if (progress == null || !settings().ui.scoreboard) {
             hideFishingSidebar(player.uniqueId)
             return
         }
-        val objective = when {
-            progress.phase != FishingPhase.CASTING -> progress.phase.name.lowercase()
-            progress.bag.size == FishingRules.MAX_BAG -> "feed"
-            progress.bossBait -> "cast-boss"
-            progress.catchesNeeded == 0 -> "collect-bait"
-            progress.bag.isNotEmpty() -> "feed"
-            else -> "casting"
-        }
         val values = mapOf(
             "stage" to locale.text(progress.stage + 1),
+            "time" to locale.text(formatTime(secondsRemaining)),
             "total" to locale.text(progress.rules.islands),
             "island" to locale.render("fishing.island.${FishingCatalog.island(progress.stage).name.lowercase()}", player),
             "catches" to locale.text(progress.catchesOnStage),
@@ -92,10 +84,10 @@ class TttHud(
             "coins" to locale.text(progress.coins),
             "cargo" to if (progress.phase == FishingPhase.TROPHY) locale.render("fishing.sidebar.trophy", player)
                 else locale.text(progress.bag.size),
-            "objective" to locale.render("fishing.phase.$objective", player),
+            "objective" to locale.render("fishing.phase.${progress.objective(player)}", player),
         )
         sidebar.show(player, ArcSidebarFrame(
-            title = locale.render("arcade.fishing-name", player),
+            title = locale.render("fishing.sidebar.title", player, values),
             rows = locale.lore("fishing.sidebar.rows", player, values).take(ArcSidebarFrame.MAX_ROWS),
             hiddenNameEntries = emptySet(),
         ))
