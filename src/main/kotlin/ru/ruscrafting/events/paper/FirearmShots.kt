@@ -45,6 +45,9 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 data class FirearmHit(val position: Vector, val headshot: Boolean) {
+    // PvP matches cancel native death and respawn the same player entity.
+    internal var matchElimination = false
+
     // The adventure applies its own head multiplier after the pellets have been combined.
     internal var zombieHeadshot = false
         private set
@@ -300,7 +303,7 @@ class FirearmShots(
         if (round.confirmed) return
         round.confirmed = true
         val critical = hit.zombieHeadshot || (hit.headshot && shot.headshotMultiplier > 1.0)
-        val lethal = target.isDead || !target.isValid
+        val lethal = hit.matchElimination || target.isDead || !target.isValid
         // Like the ammo HUD, this private mark stays readable with world particles disabled.
         cosmetic(shot, "hit-marker") { showHitMarker(player, critical, lethal) }
         if (sounds()) cosmetic(shot, "hit-sound") {

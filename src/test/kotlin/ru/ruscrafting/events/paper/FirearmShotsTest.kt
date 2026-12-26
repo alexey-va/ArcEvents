@@ -1083,6 +1083,18 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "a confirmed match elimination is lethal even when the target stays alive for respawn" {
+        for (eliminated in listOf(false, true)) withShotFixture { f ->
+            f.ray = { _, _, _ -> RayTraceResult(Vector(0.0, f.targetEyeY, 1.0), f.target) }
+            f.shots.fire(f.player, f.spec, { false }, { true }, { it === f.target }, headshotMultiplier = 1.5) { _, hit, _ ->
+                hit.matchElimination = eliminated
+                true
+            } shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            f.markers shouldBe listOf(Triple(f.player, true, eliminated))
+        }
+    }
+
     "only an accepted kill gets a lethal mark, evaluated after damage" {
         for (accepted in listOf(false, true)) withShotFixture { f ->
             var dead = false

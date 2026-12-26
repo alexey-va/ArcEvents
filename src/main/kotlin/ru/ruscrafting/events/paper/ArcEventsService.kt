@@ -3428,7 +3428,7 @@ class ArcEventsService(
             return fishingAdventure(shooter)?.hitByFirearm(shooter, entity, baseDamage, matchId, impact.position) == true
         }
         val target = entity as? Player ?: return false
-        return applyMatchHit(shooter, target, baseDamage, firearmId, impact.headshot)
+        return applyMatchHit(shooter, target, baseDamage, firearmId, impact)
     }
 
     private fun hitByCrownGadget(owner: Player, victim: UUID, amount: Double): Boolean {
@@ -3436,14 +3436,16 @@ class ArcEventsService(
             arcade.shouldCancelDamage(victim, owner.uniqueId, false, null)) return false
         val target = plugin.server.getPlayer(victim)
             ?: return damagePracticeFighter(victim, owner.uniqueId, amount, null)
-        return applyMatchHit(owner, target, amount, null, false)
+        return applyMatchHit(owner, target, amount, null, null)
     }
 
-    private fun applyMatchHit(shooter: Player, target: Player, baseDamage: Double, firearmId: FirearmId?, headshot: Boolean): Boolean {
-        val context = PendingHitContext(shooter.uniqueId, target.uniqueId, firearmId, headshot)
+    private fun applyMatchHit(shooter: Player, target: Player, baseDamage: Double, firearmId: FirearmId?, impact: FirearmHit?): Boolean {
+        val context = PendingHitContext(shooter.uniqueId, target.uniqueId, firearmId, impact?.headshot == true)
         pendingHit = context
         return try {
-            target.takeFirearmDamage(baseDamage, shooter) || context.lethalElimination
+            val damaged = target.takeFirearmDamage(baseDamage, shooter)
+            impact?.matchElimination = context.lethalElimination
+            damaged || context.lethalElimination
         } finally {
             pendingHit = null
         }

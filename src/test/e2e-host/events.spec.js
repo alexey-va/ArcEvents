@@ -244,7 +244,10 @@ test('Gun Game confirms only a hit and plays positional shots beyond 30 blocks',
     await shoot(player, rival);
     assert.equal(titles.filter(isMarker).length, 1, `Expected one private hit title: ${JSON.stringify(titles)}`);
     const index = titles.findIndex(isMarker);
-    assert.match(JSON.stringify(titles[index].text), /×/);
+    // shoot() verified the rival's elimination and respawn. The kill glyph outranks a headshot.
+    assert.equal(titles[index].text.font, 'arc:hit_marker');
+    assert.equal(titles[index].text.text, '✖');
+    assert.equal(titles[index].text.shadow_color, 0);
     assert.deepEqual(titles[index - 1], { name: 'set_title_time', fadeIn: 0, stay: 3, fadeOut: 1 });
     assert.deepEqual(titles[index + 1], { name: 'clear_titles', reset: false });
     assert.deepEqual(titles[index + 2], originalTimes);
