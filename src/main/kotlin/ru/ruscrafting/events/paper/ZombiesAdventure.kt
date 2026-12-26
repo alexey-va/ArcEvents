@@ -206,7 +206,7 @@ class ZombiesAdventure(
         val survivors = roster.values.filter(::standing)
         if (builderArea != null) {
             retainCorridor()
-            tunnel?.showSignBases(survivors)
+            tunnel?.showJournalSupport(survivors)
         }
         if (director.phase == ZombiesPhase.TUNNEL) {
             tickTunnel(survivors, now)

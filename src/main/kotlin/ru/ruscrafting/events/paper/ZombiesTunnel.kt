@@ -17,7 +17,7 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.events.domain.ZombiesDirector
 import java.util.UUID
 
-/** Private markers only. The map's containers, including the difficulty samples in the yard, stay intact. */
+/** Private markers only. The match never edits the builder's containers. */
 internal class ZombiesTunnel(
     private val plugin: Plugin,
     private val area: BuilderZombiesArea,
@@ -38,24 +38,19 @@ internal class ZombiesTunnel(
     private val viewers = mutableMapOf<UUID, Player>()
     private val pendingMasks = mutableSetOf<Pair<Player, Cache>>()
     private val posts = area.guardPosts().toMutableList()
-    // These signed chests are the map author's difficulty samples and notes. Give the
-    // signs a plain support during practice so only actual loot looks collectible.
-    private val signBases = listOf(0 to -44, 38 to -38, 40 to -38, 42 to -38, 44 to -38, 56 to -46)
-        .map { (x, z) -> cache(x, 70, z) }
+    // The map author's journal supports a sign and is not a loot cache.
+    private val journal = cache(56, 70, -46)
 
-    fun showSignBases(players: List<Player>) {
+    fun showJournalSupport(players: List<Player>) {
         for (player in players) {
-            val at = player.location
             val id = player.uniqueId
-            for (base in signBases) {
-                if (at.distanceSquared(base.chest) > 32 * 32) {
-                    base.masked.remove(id)
-                } else if (id !in base.masked && base.present()) {
-                    viewers[id] = player
-                    base.masked.add(id)
-                    base.claimed.add(id)
-                    player.sendBlockChange(base.chest, Material.GREEN_TERRACOTTA.createBlockData())
-                }
+            if (player.location.distanceSquared(journal.chest) > 32 * 32) {
+                journal.masked.remove(id)
+            } else if (id !in journal.masked && journal.present()) {
+                viewers[id] = player
+                journal.masked.add(id)
+                journal.claimed.add(id)
+                player.sendBlockChange(journal.chest, Material.GREEN_TERRACOTTA.createBlockData())
             }
         }
     }
@@ -183,7 +178,7 @@ internal class ZombiesTunnel(
     fun hide(player: Player) {
         viewers.remove(player.uniqueId)
         pendingMasks.removeIf { it.first.uniqueId == player.uniqueId }
-        for (cache in caches + signBases) {
+        for (cache in caches + journal) {
             hideMarker(player, cache)
             if (player.uniqueId in cache.claimed && player.isOnline && player.world === cache.chest.world && cache.present()) {
                 player.sendBlockChange(cache.chest, cache.chest.block.blockData)

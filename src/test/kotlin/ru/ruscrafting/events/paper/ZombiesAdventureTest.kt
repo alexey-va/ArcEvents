@@ -198,13 +198,19 @@ class ZombiesAdventureTest : StringSpec({
             val wallet = game.director.players.getValue(f.player.uniqueId)
             listOf(wallet.points, wallet.iron, wallet.copper, wallet.powder) shouldBe listOf(1300, 2, 2, 4)
             (13..15).map { f.inventory[it]?.amount } shouldBe listOf(2, 4, 2)
-            val note = area.point(0, 70, -44)
+            // Builders can reuse the former equipment stands without the match hiding their blocks.
+            val retired = listOf(area.point(0, 70, -44)) + (38..44 step 2).map { area.point(it, 70, -38) }
+            retired.forEach(::seed)
+            val note = area.point(56, 70, -46)
             seed(note)
             f.at = area.point(1, 70, -44)
+            game.tick()
+            f.at = area.point(39, 70, -37)
             game.tick()
             verify { f.player.sendBlockChange(note, match<BlockData> { it.material == Material.GREEN_TERRACOTTA }) }
             game.director.players.getValue(f.player.uniqueId) shouldBe wallet
             game.close()
+            retired.forEach { at -> verify(exactly = 0) { f.player.sendBlockChange(at, any<BlockData>()) } }
             verify { f.player.sendBlockChange(note, match<BlockData> { it.material == Material.CHEST }) }
             verify { f.player.sendBlockChange(chest, match<BlockData> { it.material == Material.CHEST }) }
             verify { f.player.setPlayerTime(18_000L, false); f.player.setPlayerTime(0L, true) }
