@@ -7,6 +7,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
+import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
 import org.bukkit.entity.Player
@@ -23,6 +25,24 @@ import java.util.Locale
 import java.util.UUID
 
 class FishingSidebarTest : StringSpec({
+    "the opening message offers both a plain exit and a home portal in both languages" {
+        val root = Files.createTempDirectory("fishing-exit-")
+        try {
+            Files.writeString(root.resolve("config.yml"), "locale:\n  use-client-locale: true\n")
+            val settings = ArcEventsConfig.load(root)
+            val locale = ArcEventsLocale(root) { settings }
+            val player = mockk<Player>()
+            for (tag in listOf("ru", "en")) {
+                every { player.locale() } returns Locale.forLanguageTag(tag)
+                val message = locale.render("fishing.start", player)
+                val text = PlainTextComponentSerializer.plainText().serialize(message)
+                text.contains(if (tag == "ru") "портал" else "portal", ignoreCase = true) shouldBe true
+                message.iterable(ComponentIteratorType.DEPTH_FIRST).mapNotNull { it.clickEvent() }.toSet() shouldBe
+                    setOf(ClickEvent.runCommand("/arcevents leave"), ClickEvent.runCommand("/home"))
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "the sidebar keeps time with boss bars off and follows pickup, rod selection and payment in both languages" {
         val root = Files.createTempDirectory("fishing-sidebar-")
         try {

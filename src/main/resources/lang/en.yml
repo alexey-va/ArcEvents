@@ -1136,7 +1136,7 @@ practice:
     runner: '<#9fc6ff><name> <#e8dfd2>· Rival'
 
 fishing:
-  start: "<#e1f6f1>On a bite, press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white><#e1f6f1> again.  <#cce5e3>Exit with <#ffda88>/home"
+  start: "<#e1f6f1>Got a bite? Press <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> again.<newline>  <click:run_command:'/arcevents leave'><#83ede0><underlined>Leave</underlined></#83ede0></click><#8c8c8c> · <click:run_command:'/home'><#83ede0><underlined>Home</underlined> (/home)</#83ede0></click><#cce5e3> — enter the portal within 20s."
   first-title: "<#ffda88>Caught!"
   first-subtitle: "<#f2faf9>Turn around"
   target-name: "<#ffb180><species> <#ff7278>♥ <white><health>"

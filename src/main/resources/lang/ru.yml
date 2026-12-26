@@ -1136,7 +1136,7 @@ practice:
     runner: '<#9fc6ff><name> <#e8dfd2>· Соперник'
 
 fishing:
-  start: "<#e1f6f1>Клюнуло? Ещё раз нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white><#e1f6f1>.  <#cce5e3>Выйти — <#ffda88>/home"
+  start: "<#e1f6f1>Клюнуло? Нажмите <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> ещё раз.<newline>  <click:run_command:'/arcevents leave'><#83ede0><underlined>Выйти</underlined></#83ede0></click><#8c8c8c> · <click:run_command:'/home'><#83ede0><underlined>Домой</underlined> (/home)</#83ede0></click><#cce5e3> — шагните в портал за 20 с."
   first-title: "<#ffda88>Улов!"
   first-subtitle: "<#f2faf9>Развернитесь"
   target-name: "<#ffb180><species> <#ff7278>♥ <white><health>"
