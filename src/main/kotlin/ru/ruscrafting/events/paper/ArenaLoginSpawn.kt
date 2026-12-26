@@ -17,9 +17,10 @@ import ru.ruscrafting.events.config.PlayerStateMode
 
 /** A saved logout position must not place the next connection inside a released match. */
 internal class ArenaLoginSpawn(private val server: Server, private val settings: () -> ArcEventsConfig) : Listener {
-    private data class Snapshot(val lobby: Location, val arenas: List<Pair<World, EventBounds>>) {
+    private data class Snapshot(val lobby: Location, val arenas: List<Pair<World, EventBounds>>, val retired: List<World>) {
         fun protected(at: Location): Boolean {
             val source = at.world
+            if (retired.any { it === source }) return true
             return arenas.any { (world, bounds) ->
                 world === source && bounds.contains(EventLocation(bounds.minimum.world, at.x, at.y, at.z))
             }
@@ -37,8 +38,9 @@ internal class ArenaLoginSpawn(private val server: Server, private val settings:
                 val bounds = arena.bounds?.takeIf { arena.enabled } ?: return@mapNotNull null
                 server.getWorld(arena.world)?.takeUnless { it === except }?.let { it to bounds }
             }
+            val retired = config.retiredArenaWorlds.mapNotNull { name -> server.getWorld(name)?.takeUnless { it === except } }
             server.getWorld(lobby)?.takeUnless { it === except }
-                ?.let { Snapshot(it.spawnLocation.clone(), arenas) }
+                ?.let { Snapshot(it.spawnLocation.clone(), arenas, retired) }
                 ?.takeUnless { it.protected(it.lobby) }
         }
     }

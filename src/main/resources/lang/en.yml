@@ -425,6 +425,7 @@ match:
   restored: '<prefix> <#2bba43>Your pre-event state was restored.'
   manual-recovery: <prefix> <#ffb277>You left the match. Some items or settings could not be restored. Contact an admin.
   evacuated: <prefix> <#9bd48d>You left the match. Your previous state is restored.
+  left-disposable: <prefix> <#9bd48d>You left the match.
   spawn-return-requested: '<prefix> <#e8dfd2>Returning to spawn: stay still for <seconds>s.'
   spawn-return-actionbar: <#ffb277>Stay still · Returning in <seconds>s
   spawn-return-cancelled: '<#f4d87a>Return cancelled: movement or damage'

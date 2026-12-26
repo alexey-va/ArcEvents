@@ -23,6 +23,61 @@ import ru.ruscrafting.events.domain.MatchPhase
 import java.util.concurrent.CompletableFuture
 
 class EventTravelMockBukkitTest : FunSpec({
+    test("the recovery tick cannot take a Parkour arrival between isolation and joining the roster") {
+        failOnUnsupportedMockBukkitOperation {
+            val main = ArrayDeque<() -> Unit>()
+            val work = object : EventWork by delayedCommit(CompletableFuture.completedFuture(Unit)) {
+                override fun <T> onMain(action: () -> T): CompletableFuture<T> {
+                    val turn = CompletableFuture<Unit>()
+                    main.addLast { turn.complete(Unit) }
+                    return turn.thenApply { action() }
+                }
+            }
+            TttRoundFixture(disposable = true, serviceWork = work).use { f ->
+                val player = f.players.first()
+                every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                val batch = f.startReservation(EventMode.FISHING)
+                val arrival = f.service.onArrivalAsync(batch.entries.single())
+                arrival.isDone shouldBe false
+                f.paper.performTicks(20)
+                while (main.isNotEmpty()) main.removeFirst().invoke()
+                arrival.join() shouldBe true
+                f.service.isParticipant(player.uniqueId) shouldBe true
+                player.inventory.itemInMainHand.type shouldBe Material.FISHING_ROD
+                f.escrow.pendingCount() shouldBe 0
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
+    test("a missing home leaves the player in the lobby even when the previous fishing world is still loaded") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture(disposable = true).use { f ->
+                val player = f.players.first() as PlayerMock
+                val lobby = f.paper.addSimpleWorld("ordinary_lobby")
+                lobby.setSpawnLocation(105, 70, 5)
+                val oldWorld = f.paper.addSimpleWorld("arcevents_fishing_archipelago")
+                val oldPosition = org.bukkit.Location(oldWorld, .5, 65.0, .5)
+                f.reloadRuntime { it.replace("mode: DISPOSABLE", "mode: DISPOSABLE\n  lobby-world: ordinary_lobby") }
+                val login = AsyncPlayerSpawnLocationEvent(mockk(relaxed = true), oldPosition.clone(), false)
+                f.service.arenaLogin.login(login)
+                login.spawnLocation shouldBe lobby.spawnLocation
+                val calls = f.recordTravel(player)
+                val batch = f.startReservation(EventMode.FISHING)
+                every { f.network.completeReservation(any(), any()) } returns CompletableFuture.completedFuture(Unit)
+                // A world manager can still replace the login position before the arrival callback.
+                player.setLocation(oldPosition)
+                f.service.onArrivalAsync(batch.entries.single()).join() shouldBe true
+                f.paper.callEvent(PlayerCommandPreprocessEvent(player, "/home")).isCancelled shouldBe true
+                f.paper.performTicks(25)
+                calls.single().command shouldBe "home"
+                player.location shouldBe lobby.spawnLocation
+                f.service.isParticipant(player.uniqueId) shouldBe false
+                verify(exactly = 0) { f.network.returnRecoveredPlayer(player, any()) }
+            }
+        }
+    }
+
     test("Parkour fishing opens the home list in place, then leaves with no inventory journal or forced return") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture(disposable = true).use { f ->

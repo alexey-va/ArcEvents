@@ -425,6 +425,7 @@ match:
   restored: '<prefix> <#2bba43>Состояние до события восстановлено.'
   manual-recovery: <prefix> <#ffb277>Вы вышли из матча. Не всё удалось вернуть. Обратитесь к администратору.
   evacuated: <prefix> <#9bd48d>Вы вышли из матча. Прежнее состояние восстановлено.
+  left-disposable: <prefix> <#9bd48d>Вы вышли из матча.
   spawn-return-requested: '<prefix> <#e8dfd2>Возврат на спавн: не двигайтесь <seconds> с.'
   spawn-return-actionbar: <#ffb277>Не двигайтесь · Возврат через <seconds> с
   spawn-return-cancelled: '<#f4d87a>Возврат отменён: движение или урон'

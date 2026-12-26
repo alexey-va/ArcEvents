@@ -28,6 +28,11 @@ enum class NodeMode { RELAY, HOST }
 enum class PlayerStateMode { PRESERVE, DISPOSABLE }
 
 private val WORLD_NAME = Regex("[A-Za-z0-9_./-]{1,64}")
+private val OLD_FISHING_WORLDS = setOf("arcevents_fishing", "arcevents_fishing_v2", "arcevents_fishing_v3",
+    "arcevents_fishing_v4", "arcevents_fishing_archipelago")
+private val OLD_LAB_FISHING_WORLDS = setOf("arcevents_lab_fishing_v3", "arcevents_lab_fishing_v4", "arcevents_lab_archipelago")
+private val OLD_ZOMBIES_WORLDS = setOf("arcevents_zombies_zero", "arcevents_zombies_zero_v2", "arcevents_zombies_zero_v3")
+private const val OLD_DISASTER_WORLD = "arcevents_disasters"
 
 data class EventLocation(
     val world: String,
@@ -579,9 +584,16 @@ class ArcEventsConfig(private val config: Config) {
     internal val retiredZombiesWorld: String?
         get() = if (nodeMode == NodeMode.HOST && !zombiesArenaEnabled) zombiesArena().world else null
 
+    // A world manager can keep obsolete generated maps loaded and restore a player there on login.
+    internal val retiredArenaWorlds: Set<String> by lazy {
+        if (playerStateMode != PlayerStateMode.DISPOSABLE) emptySet()
+        else (OLD_FISHING_WORLDS + OLD_LAB_FISHING_WORLDS + OLD_ZOMBIES_WORLDS + OLD_DISASTER_WORLD) -
+            arenas.map { it.world }.toSet() - listOfNotNull(lobbyWorld, builderZombiesWorld).toSet()
+    }
+
     private fun zombiesArena(): ArenaSettings {
         val world = when (val configured = config.string("arcade.zombies.arena.world", "arcevents_zombies_store")) {
-            "arcevents_zombies_zero", "arcevents_zombies_zero_v2", "arcevents_zombies_zero_v3" -> "arcevents_zombies_store"
+            in OLD_ZOMBIES_WORLDS -> "arcevents_zombies_store"
             else -> configured
         }
         val spawn = EventLocation(world, .5, 65.0, -18.5)
@@ -592,9 +604,8 @@ class ArcEventsConfig(private val config: Config) {
 
     private fun fishingArena(): ArenaSettings {
         val world = when (val configured = config.string("arcade.fishing.arena.world", "arcevents_fishing_archipelago_v2")) {
-            "arcevents_fishing", "arcevents_fishing_v2", "arcevents_fishing_v3", "arcevents_fishing_v4",
-            "arcevents_fishing_archipelago" -> "arcevents_fishing_archipelago_v2"
-            "arcevents_lab_fishing_v3", "arcevents_lab_fishing_v4", "arcevents_lab_archipelago" -> "arcevents_lab_archipelago_v2"
+            in OLD_FISHING_WORLDS -> "arcevents_fishing_archipelago_v2"
+            in OLD_LAB_FISHING_WORLDS -> "arcevents_lab_archipelago_v2"
             else -> configured
         }
         val spawn = FishingArenaGenerator.spawn(FishingArenaStage.CAMP).run { EventLocation(world, x, y, z, yaw, pitch) }
@@ -605,7 +616,7 @@ class ArcEventsConfig(private val config: Config) {
 
     private fun disasterArena(): ArenaSettings {
         val world = when (val configured = config.string("arcade.disasters.arena.world", "arcevents_disasters_coast")) {
-            "arcevents_disasters" -> "arcevents_disasters_coast"
+            OLD_DISASTER_WORLD -> "arcevents_disasters_coast"
             else -> configured
         }
         val spawn = EventLocation(world, 0.5, 65.0, 0.5, DisasterArenaGenerator.SPAWN_YAW, DisasterArenaGenerator.SPAWN_PITCH)

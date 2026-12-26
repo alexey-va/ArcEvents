@@ -653,6 +653,7 @@ internal class TttRoundFixture(
     spawnXs: List<Double> = listOf(0.5),
     private val escrowWork: EventWork? = null,
     private val stateCodec: PaperPlayerStateCodec = PaperPlayerStateCodec(),
+    private val serviceWork: EventWork? = null,
 ) : AutoCloseable {
     var rejectRecovery = false
     var clientProtocolVersion = MIN_DIALOG_PROTOCOL
@@ -775,6 +776,7 @@ internal class TttRoundFixture(
             scopes = scopes,
             scopePreviewItemId = scopePreviewItemId,
             shots = shots ?: FirearmShots(packetDisplays, { false }, { false }),
+            work = serviceWork,
         )
         paper.server.pluginManager.registerEvents(
             ArcEventsListener(service, mockk(relaxed = true), items),
@@ -856,7 +858,8 @@ internal class TttRoundFixture(
         paper.performTicks(20)
     }
 
-    fun startReservation(mode: EventMode = EventMode.TTT) {
+    fun startReservation(mode: EventMode = EventMode.TTT): ReservationBatch {
+        if (mode == EventMode.FISHING) prepareArcadeTerrain(mode)
         if (!started) {
             started = true
             service.start()
@@ -864,7 +867,8 @@ internal class TttRoundFixture(
         }
         check(service.matchState().first == null) { "The fixture must release its prior match before reserving again" }
         val matchId = UUID.randomUUID()
-        reservationBatch = ReservationBatch(matchId, players.mapIndexed { index, player ->
+        val roster = if (mode == EventMode.FISHING) players.take(1) else players
+        reservationBatch = ReservationBatch(matchId, roster.mapIndexed { index, player ->
             QueueEntry(
                 playerId = player.uniqueId.toString(),
                 playerName = player.name,
@@ -878,6 +882,7 @@ internal class TttRoundFixture(
             )
         }, mode = mode)
         service.onReservation(requireNotNull(reservationBatch)) shouldBe true
+        return requireNotNull(reservationBatch)
     }
 
     fun reservationMatchId(): UUID = requireNotNull(reservationBatch).matchId

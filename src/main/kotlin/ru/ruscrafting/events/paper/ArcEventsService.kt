@@ -2238,8 +2238,11 @@ class ArcEventsService(
         return bounds.contains(location)
     }
 
-    override fun withinProtectedArena(location: Location): Boolean = settings().arenas.any { arena ->
-        arena.enabled && arena.bounds?.contains(location) == true
+    override fun withinProtectedArena(location: Location): Boolean {
+        val config = settings()
+        return location.world.name in config.retiredArenaWorlds || config.arenas.any { arena ->
+            arena.enabled && arena.bounds?.contains(location) == true
+        }
     }
 
     private fun EventBounds.contains(location: Location): Boolean =
@@ -2665,8 +2668,12 @@ class ArcEventsService(
         if (builderGuide != null) settings().builderZombiesWorld?.let(plugin.server::getWorld)?.players?.forEach(::updateBuilderGuide)
         scopes?.validate(::isScopeAuthorized)
         if (practiceFighters != null && (phase() != MatchPhase.ACTIVE || practiceFighters?.roster?.matchId != matchIdentity())) closePracticeFighters()
-        // Cancelled/failed arrivals keep their host escrow and retry before any return transfer.
-        arrivalPlayers.toList().filter { it !in arrivals && participant(it)?.status in setOf(null, ParticipantStatus.DISCONNECTED) && !arcade.isParticipant(it) }
+        // Isolation registers the player before the main-thread callback can put them on the roster.
+        // Only retry failed/cancelled arrivals once that operation has finished.
+        arrivalPlayers.toList().filter {
+            it !in arrivalOperations && it !in arrivals &&
+                participant(it)?.status in setOf(null, ParticipantStatus.DISCONNECTED) && !arcade.isParticipant(it)
+        }
             .mapNotNull(plugin.server::getPlayer).forEach { player ->
                 recoverPlayer(player) { recoveryResult -> recoveryResult.onSuccess { recovery ->
                     if (recovery != null) completeRecovery(player, recovery)
@@ -3051,7 +3058,12 @@ class ArcEventsService(
         }
         if (!departing && (!player.isOnline || plugin.server.getPlayer(player.uniqueId) !== player)) return
         if (!departing) runCatching {
-            player.sendEventMessage(locale.render(if (recovery.manualReview) "match.manual-recovery" else messageKey, player))
+            val key = when {
+                recovery.manualReview -> "match.manual-recovery"
+                disposablePlayerState(recovery.matchId) -> "match.left-disposable"
+                else -> messageKey
+            }
+            player.sendEventMessage(locale.render(key, player))
         }
         val localBuilderRecovery = settings().nodeMode == NodeMode.RELAY && recovery.returnServer == settings().serverId && settings().builderZombiesWorld != null &&
             QueueEntry.isPracticeMatch(recovery.matchId)
