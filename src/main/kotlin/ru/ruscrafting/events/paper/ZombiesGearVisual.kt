@@ -1,7 +1,9 @@
 package ru.ruscrafting.events.paper
 
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.entity.Display
 import org.bukkit.entity.Player
 import org.bukkit.util.Transformation
 import org.bukkit.util.Vector
@@ -12,13 +14,21 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.events.domain.ZombiesGear
 import java.util.UUID
 
+internal enum class GearModel { ARENA, FIELD, PREVIEW }
+
 /** Match-private gear anchored at the center of the supporting surface. */
-internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Location, gear: ZombiesGear) : AutoCloseable {
+internal class ZombiesGearVisual(
+    displays: PaperPacketDisplays,
+    location: Location,
+    gear: ZombiesGear,
+    model: GearModel = GearModel.ARENA,
+) : AutoCloseable {
     private val parts = mutableListOf<PacketBlockDisplay>()
     private val turretHead = mutableListOf<PacketBlockDisplay>()
     private val turretBarrel = mutableListOf<PacketBlockDisplay>()
     private val turretAccents = mutableListOf<PacketBlockDisplay>()
     private var audience = emptySet<UUID>()
+    private var highlighted = false
 
     init {
         val anchor = location.clone().also { it.pitch = 0f }
@@ -37,11 +47,52 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
             part.isVisibleByDefault = false
             part.transformation = Transformation(corner, rotation, size, Quaternionf())
             part.viewRange = .7f
+            if (model == GearModel.PREVIEW) {
+                part.isGlowing = true
+                part.glowColorOverride = AVAILABLE
+                part.brightness = Display.Brightness(15, 15)
+            } else if (model == GearModel.FIELD) {
+                part.brightness = Display.Brightness(10, 0)
+            }
             return part
         }
 
         try {
-            when (gear) {
+            if (model == GearModel.PREVIEW) {
+                // A few translucent pieces are enough to identify an empty socket through the gate.
+                val glass = Material.LIGHT_BLUE_STAINED_GLASS
+                when (gear) {
+                    ZombiesGear.TURRET -> {
+                        block(glass, 0, 2, 0, 14, 4, 14)
+                        block(glass, 0, 6, 0, 5, 4, 5)
+                        block(glass, 0, 11, 0, 10, 6, 10)
+                        block(glass, 0, 12, 9, 3, 3, 8)
+                    }
+                    ZombiesGear.WALL -> {
+                        block(glass, 0, 3, 0, 46, 6, 10)
+                        block(glass, 0, 11, 0, 42, 10, 6)
+                    }
+                    ZombiesGear.WIRE -> {
+                        block(glass, -20, 6, 0, 3, 12, 3)
+                        block(glass, 20, 6, 0, 3, 12, 3)
+                        block(glass, 0, 6, 0, 40, 2, 2, 12)
+                        block(glass, 0, 6, 0, 40, 2, 2, -12)
+                    }
+                    else -> error("No placement preview for $gear")
+                }
+            } else if (model == GearModel.FIELD && gear == ZombiesGear.WALL) {
+                block(Material.POLISHED_DEEPSLATE, 0, 2, 0, 48, 4, 12)
+                block(Material.TUFF_BRICKS, -12, 10, 0, 24, 12, 8)
+                block(Material.POLISHED_TUFF, 12, 10, 0, 24, 12, 8)
+                block(Material.POLISHED_ANDESITE, 0, 17, 0, 48, 2, 9)
+                for (x in listOf(-19, 19)) block(Material.YELLOW_TERRACOTTA, x, 10, 0, 3, 12, 9)
+            } else if (model == GearModel.FIELD && gear == ZombiesGear.WIRE) {
+                for (x in listOf(-22, 0, 22)) block(Material.STRIPPED_SPRUCE_LOG, x, 7, 0, 3, 14, 3)
+                for (x in listOf(-11, 11)) {
+                    block(Material.IRON_CHAIN, x, 7, -1, 10, 24, 10, 68)
+                    block(Material.IRON_CHAIN, x, 7, 1, 10, 24, 10, -68)
+                }
+            } else when (gear) {
                 ZombiesGear.WIRE -> {
                     block(Material.STRIPPED_SPRUCE_LOG, -16, 7, 0, 3, 14, 3)
                     block(Material.STRIPPED_SPRUCE_LOG, 16, 7, 0, 3, 14, 3)
@@ -76,6 +127,12 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
             close()
             throw failure
         }
+    }
+
+    fun highlight(aimed: Boolean) {
+        if (highlighted == aimed) return
+        highlighted = aimed
+        parts.forEach { it.glowColorOverride = if (aimed) AIMED else AVAILABLE }
     }
 
     fun setTurretLevel(level: TurretLevel) {
@@ -116,5 +173,7 @@ internal class ZombiesGearVisual(displays: PaperPacketDisplays, location: Locati
 
     companion object {
         const val MUZZLE_HEIGHT = .85
+        private val AVAILABLE = Color.fromRGB(0x64D9F0)
+        private val AIMED = Color.fromRGB(0xA6F568)
     }
 }

@@ -1,6 +1,7 @@
 package ru.ruscrafting.events.paper
 
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextReplacementConfig
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Color
 import org.bukkit.FluidCollisionMode
@@ -34,6 +35,7 @@ internal data class EventActionHudFrame(
     val text: Component,
     val zoom: Float = 1f,
     val alignment: TextDisplay.TextAlignment = TextDisplay.TextAlignment.CENTER,
+    val ammunition: FirearmAmmoHudContent? = null,
 )
 
 /** A player's current action and magazine share one private, camera-facing native passenger. */
@@ -41,7 +43,7 @@ internal class EventActionHud(
     private val displays: PaperPacketDisplays,
     private val suppressQuest: (UUID, Boolean) -> Unit,
     private val nanoTime: () -> Long = System::nanoTime,
-    private val frameProvider: (Player) -> EventActionHudFrame?,
+    private val frameProvider: (Player, EventActionHudFrame?) -> EventActionHudFrame?,
 ) : AutoCloseable {
     private data class Card(
         val display: PacketTextDisplay,
@@ -72,7 +74,7 @@ internal class EventActionHud(
     fun refresh(player: Player, renewSuppression: Boolean = false) {
         if (closed) return
         val frame = if (player.isOnline && player.isValid && !player.isDead &&
-            player.gameMode != GameMode.SPECTATOR) frameProvider(player) else null
+            player.gameMode != GameMode.SPECTATOR) frameProvider(player, cards[player.uniqueId]?.frame) else null
         if (frame == null) {
             clear(player.uniqueId)
             return
@@ -88,7 +90,7 @@ internal class EventActionHud(
             card = null
         }
         val text = frame.text
-        val bounds = if (card?.frame?.text == text) card.bounds else eventActionHudBounds(text)
+        val bounds = if (card?.frame?.text == text) card.bounds else eventActionHudBounds(text, frame.ammunition != null)
         val passengerGap = player.height - player.eyeHeight
         val pose = eventActionHudPose(bounds, frame.zoom, passengerGap)
         val eye = player.eyeLocation
@@ -146,7 +148,7 @@ internal class EventActionHud(
             if (renewSuppression) suppressQuest(player.uniqueId, true)
             if (card.frame.text != text) {
                 card.display.text(text)
-                card.display.lineWidth = bounds.pixelWidth
+                if (card.bounds.pixelWidth != bounds.pixelWidth) card.display.lineWidth = bounds.pixelWidth
                 card.bounds = bounds
             }
             if (card.frame.alignment != frame.alignment) card.display.alignment = frame.alignment
@@ -203,10 +205,16 @@ internal data class EventActionHudBounds(val pixelWidth: Int, val lineCount: Int
     val originUp: Double get() = (lineCount * 10 - 1) * .025 / 2
 }
 
-internal fun eventActionHudBounds(text: Component): EventActionHudBounds {
+// These three bitmap advances are all 10 GUI pixels. Measure with known spacers, never send them.
+// Restrict the replacement to magazine cards: other pack fonts can assign the same private codepoints.
+private val ammoAdvances = TextReplacementConfig.builder().match("[\uE103\uE104\uE5B5]")
+    .replacement(DialogTextLayout.spacing.padding(10)).build()
+
+internal fun eventActionHudBounds(text: Component, ammunition: Boolean = false): EventActionHudBounds {
     val lines = PlainTextComponentSerializer.plainText().serialize(text).lines()
     // Reuse the pinned shared font metrics. Unknown operator glyphs retain a conservative fallback.
-    val width = DialogTextLayout.naturalWidth(text) ?: lines.maxOf { it.codePointCount(0, it.length) * 9 }
+    val measured = if (ammunition) text.replaceText(ammoAdvances) else text
+    val width = DialogTextLayout.naturalWidth(measured) ?: lines.maxOf { it.codePointCount(0, it.length) * 9 }
     return EventActionHudBounds(max(1, width + 2), lines.size)
 }
 

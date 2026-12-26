@@ -402,13 +402,13 @@ open class ArcEventsPlugin : JavaPlugin() {
             val ammoRecipe = lifecycle.own(FirearmAmmoRecipe(this, firearms))
             server.pluginManager.registerEvents(ammoRecipe, this)
             server.onlinePlayers.forEach(firearmItems::refreshLater)
-            val actionHud = lifecycle.own(EventActionHud(packetDisplays, eventActionQuestSuppression(this)) { player ->
+            val actionHud = lifecycle.own(EventActionHud(packetDisplays, eventActionQuestSuppression(this)) { player, previous ->
                 if (preparing || escrow.isLocked(player.uniqueId)) return@EventActionHud null
                 val hint = activeService.fishingAdventure(player)?.actionHint()
                     ?: activeService.zombiesAdventure(player)?.rescueHint(player)
                 if (hint != null) return@EventActionHud EventActionHudFrame(hint, scopeRuntime.projectedZoom(player.uniqueId) ?: 1f)
                 val ammo = activeService.ammoHudState(player) ?: worldFirearms.ammoHudState(player)
-                ammo?.hudFrame { key, values -> locale.render(key, player, values) }
+                ammo?.hudFrame(previous, player.locale(), locale.generation) { key, values -> locale.render(key, player, values) }
             })
             lifecycle.tasks.runTimer(1, 1) { actionHud.tick(server.onlinePlayers) }
             server.pluginManager.registerEvents(

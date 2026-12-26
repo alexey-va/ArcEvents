@@ -190,6 +190,21 @@ class ArcEventsListener(
         else -> service.ownsBuilderZombiesMob(entity)
     }
 
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    fun onBuilderMount(event: org.bukkit.event.entity.EntityMountEvent) {
+        if (service.ownsBuilderZombiesMob(event.entity) || service.ownsBuilderZombiesMob(event.mount)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    fun onBuilderTransform(event: org.bukkit.event.entity.EntityTransformEvent) {
+        if (service.ownsBuilderZombiesMob(event.entity)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    fun onBuilderPortal(event: org.bukkit.event.entity.EntityPortalEvent) {
+        if (service.ownsBuilderZombiesMob(event.entity)) event.isCancelled = true
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     fun onBuilderBlockChange(event: EntityChangeBlockEvent) {
         if (isBuilderPracticeEntity(event.entity)) event.isCancelled = true

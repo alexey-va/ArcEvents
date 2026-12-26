@@ -227,10 +227,7 @@ class WorldFirearms(
         if (player.gameMode == GameMode.CREATIVE) {
             reloads.remove(playerId)?.let { it.task?.cancel(); it.presentation?.close() }
         }
-        if (playerId in reloads) {
-            feedback(player, "reloading-actionbar")
-            return false
-        }
+        if (playerId in reloads) return false
         scopes.cancelReload(playerId)
         val held = player.inventory.itemInMainHand
         val spec = spec(held)
@@ -270,15 +267,9 @@ class WorldFirearms(
                     eligible(player) && player.gameMode == GameMode.CREATIVE && player.world.uid == worldId &&
                         player.inventory.heldItemSlot == slot && player.inventory.itemInMainHand == snapshot
                 })
-            player.sendEventActionBar(locale.render("weapon.creative-ammo-actionbar", player, mapOf(
-                "weapon" to (player.inventory.itemInMainHand.itemMeta.displayName() ?: locale.render("weapon.${state.id.name.lowercase()}-name", player)),
-            )))
             return true
         }
-        if (player.uniqueId in reloads) {
-            feedback(player, "reloading-actionbar")
-            return false
-        }
+        if (player.uniqueId in reloads) return false
         val spec = spec(player.inventory.itemInMainHand)
         if (state.loaded >= spec.magazineSize) {
             feedback(player, "magazine-full-actionbar")
@@ -307,7 +298,6 @@ class WorldFirearms(
                     player.world.uid == pending.worldId && player.inventory.heldItemSlot == pending.slot &&
                     player.inventory.itemInMainHand == pending.snapshot
             })
-        feedback(player, "reloading-actionbar")
         return true
     }
 
@@ -343,11 +333,6 @@ class WorldFirearms(
         contents[pending.slot] = replacement
         // One owning-thread inventory write commits both reserve consumption and the cloned gun.
         player.inventory.storageContents = contents
-        player.sendEventActionBar(locale.render("weapon.reload-complete-actionbar", player, mapOf(
-            "loaded" to locale.text(loaded),
-            "magazine" to locale.text(spec.magazineSize),
-            "reserve" to locale.text(reserve(contents)),
-        )))
     }
 
     private fun withLoaded(item: ItemStack, id: FirearmId, loaded: Int, player: Player): ItemStack = item.clone().also { replacement ->

@@ -1,12 +1,14 @@
 package ru.ruscrafting.events.paper
 
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.title.Title
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.Sound
+import org.bukkit.World
 import org.bukkit.attribute.Attribute
 import org.bukkit.damage.DamageSource
 import org.bukkit.damage.DamageType
@@ -66,6 +68,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 import kotlin.math.ceil
 import kotlin.math.max
@@ -118,6 +121,8 @@ enum class DebugMutationResult {
     BODY_NOT_FOUND,
     GUEST_NOT_READY,
     GUEST_TOO_FAR,
+    GUEST_INVITE_CANCELLED,
+    GUEST_INVITE_EXPIRED,
     PRECONDITION_FAILED,
     INTERNAL_ERROR,
 }
@@ -153,8 +158,23 @@ class ArcEventsService(
     internal var builderGuide: BuilderZombiesSidebar? = null
     private val manualRecoveryKey = NamespacedKey(plugin, "manual_recovery")
     private val builderReady = mutableSetOf<UUID>()
-    private var builderOpening: Set<UUID> = emptySet()
+    private var builderOpening: BuilderOpening? = null
     private val localChat = TttLocalChat(plugin.server, settings, locale)
+    private class BuilderOpening(
+        val admin: Player,
+        val difficulty: ZombiesDifficulty,
+        val guests: List<Player>,
+        val destination: World,
+        val expiresAt: Long,
+        val awaiting: MutableSet<UUID>,
+    ) {
+        val token: String = UUID.randomUUID().toString()
+        val roster = listOf(admin) + guests
+        val players = roster.mapTo(mutableSetOf(), Player::getUniqueId)
+        val invited = awaiting.toSet()
+        val result = CompletableFuture<DebugMutationResult>()
+        var timeout: ScheduledTask? = null
+    }
     private data class MapSpawnReturn(
         val matchId: UUID,
         val origin: Location,
@@ -541,10 +561,21 @@ class ArcEventsService(
         (playerId in arrivalOperations || escrow.isLocked(playerId) || !isParticipant(playerId) && hasPendingRecovery(playerId))
 
     private fun cancelBuilderOpening(id: UUID): Boolean {
-        if (id !in builderOpening) return false
-        builderReady.remove(id)
-        builderOpening = emptySet()
+        val opening = builderOpening?.takeIf { id in it.players } ?: return false
+        cancelBuilderOpening(opening)
         return true
+    }
+
+    private fun cancelBuilderOpening(opening: BuilderOpening, result: DebugMutationResult = if (opening.invited.isEmpty())
+        DebugMutationResult.PRECONDITION_FAILED else DebugMutationResult.GUEST_INVITE_CANCELLED) {
+        releaseBuilderOpening(opening)
+        opening.result.complete(result)
+    }
+
+    private fun releaseBuilderOpening(opening: BuilderOpening) {
+        builderOpening = null
+        builderReady.removeAll(opening.players)
+        opening.timeout?.cancel()
     }
 
     override fun cancelPendingTransfer(player: Player) {
@@ -556,7 +587,7 @@ class ArcEventsService(
     // The Spawn alias delegates to a network warp, which can accept a same-server request without moving.
     override fun useLocalPracticeSpawn(player: Player): Boolean =
         settings().serverId == "spawn" && isBuilderZombiesWorld(player) &&
-            (player.uniqueId in builderOpening || isBuilderZombiesParticipant(player.uniqueId) || pendingExit(player.uniqueId)) &&
+            (builderOpening?.players?.contains(player.uniqueId) == true || isBuilderZombiesParticipant(player.uniqueId) || pendingExit(player.uniqueId)) &&
             plugin.server.getPluginCommand("cmi") != null && player.hasPermission("cmi.command.spawn")
 
     override fun leaveForTravel(player: Player, travel: () -> Boolean) {
@@ -584,6 +615,10 @@ class ArcEventsService(
         if (id in arrivalOperations) {
             leaveOnArrival[id] = player
             return
+        }
+        if (isBuilderZombiesParticipant(id) && arcade.current?.phase == MatchPhase.PREPARING) {
+            // Consent can be withdrawn until the starting roster has landed.
+            arcade.cancel(MatchEndReason.ADMIN)
         }
         escrow.currentOperation(id)?.let { pending ->
             pending.whenComplete { _, _ -> onMain {
@@ -897,7 +932,7 @@ class ArcEventsService(
             }
         }
         cancelBuilderOpening(player.uniqueId)
-        if (!isBuilderZombiesWorld(player)) builderReady.remove(player.uniqueId)
+        builderReady.remove(player.uniqueId)
         updateBuilderGuide(player)
     }
     override fun fishingAdventure(player: Player): FishingAdventure? = arcade.fishingAdventure(player)
@@ -934,6 +969,10 @@ class ArcEventsService(
     }
 
     fun stopByAdmin(): AdminStopResult {
+        builderOpening?.let { opening ->
+            cancelBuilderOpening(opening)
+            return AdminStopResult.RESERVATION
+        }
         if (arcade.current != null) { arcade.cancel(MatchEndReason.ADMIN); return AdminStopResult.MATCH }
         if (reservation?.continuingSessionId != null) cancelRefill()
         reservation?.let { pending ->
@@ -1336,10 +1375,7 @@ class ArcEventsService(
         val matchId = state.matchId
         val held = player.inventory.itemInMainHand
         if (player.gameMode == GameMode.CREATIVE) reloadTasks.remove(player.uniqueId)?.cancel()
-        if (player.uniqueId in reloadTasks) {
-            player.sendEventActionBar(locale.render("weapon.reloading-actionbar", player))
-            return false
-        }
+        if (player.uniqueId in reloadTasks) return false
         scopes?.cancelReload(player.uniqueId)
         val spec = firearms.tunedSpec(held, firearms.spec(state.id))
         val worldId = player.world.uid
@@ -1379,9 +1415,6 @@ class ArcEventsService(
                         player.inventory.heldItemSlot == slot && player.inventory.itemInMainHand == snapshot &&
                         authorizedFirearm(player) == state
                 })
-            player.sendEventActionBar(locale.render("weapon.creative-ammo-actionbar", player, mapOf(
-                "weapon" to locale.render("weapon.${state.id.name.lowercase()}-name", player),
-            )))
             return true
         }
         if (reloadTasks.containsKey(player.uniqueId)) return false
@@ -1396,7 +1429,6 @@ class ArcEventsService(
             return false
         }
         if (!automatic) clearFirearmScope(player.uniqueId)
-        player.sendEventActionBar(locale.render("weapon.reloading-actionbar", player))
         val snapshot = player.inventory.itemInMainHand.clone()
         val slot = player.inventory.heldItemSlot
         val worldId = player.world.uid
@@ -1417,11 +1449,6 @@ class ArcEventsService(
                 val consumed = firearms.consumeReserve(player, latest.matchId, needed)
                 if (consumed <= 0) return@runLater
                 player.inventory.setItemInMainHand(firearms.updateLoaded(held, player, latest.loaded + consumed))
-                player.sendEventActionBar(locale.render("weapon.reload-complete-actionbar", player, mapOf(
-                    "loaded" to locale.text(latest.loaded + consumed),
-                    "magazine" to locale.text(spec.magazineSize),
-                    "reserve" to locale.text(firearms.reserveAmmo(player, latest.matchId)),
-                )))
             } finally {
                 presentation?.close()
             }
@@ -1444,21 +1471,23 @@ class ArcEventsService(
     }
 
     internal fun ammoHudState(player: Player): FirearmAmmoHudState? {
-        if (player.inventory.itemInMainHand.amount != 1) return null
-        val state = firearms.state(player.inventory.itemInMainHand) ?: return null
-        if (!settings().weapons.enabled || phase() != MatchPhase.ACTIVE || !isAlive(player.uniqueId) ||
-            currentMode() == EventMode.DISASTERS || arcade.breachPaused() || state.matchId != activeMatchId() ||
-            !hasSelectedFishingFirearm(player, state.id, state.matchId)
+        if (phase() != MatchPhase.ACTIVE || !isAlive(player.uniqueId) || !settings().weapons.enabled ||
+            currentMode() == EventMode.DISASTERS || arcade.breachPaused()
         ) return null
+        val held = player.inventory.itemInMainHand
+        if (held.amount != 1) return null
+        val state = firearms.state(held) ?: return null
+        if (state.matchId != activeMatchId() || !hasSelectedFishingFirearm(player, state.id, state.matchId)) return null
+        val spec = firearms.spec(state.id)
         val reloading = player.uniqueId in reloadTasks || scopes?.isReloading(player.uniqueId) == true
         return FirearmAmmoHudState(
             loaded = state.loaded,
-            capacity = firearms.spec(state.id).magazineSize,
+            capacity = spec.magazineSize,
             reserve = firearms.reserveAmmo(player, state.matchId),
             creative = player.gameMode == GameMode.CREATIVE,
             reloading = reloading,
             zoom = scopes?.projectedZoom(player.uniqueId) ?: 1f,
-            burstSize = firearms.selectedBurst(player.inventory.itemInMainHand, firearms.spec(state.id)),
+            burstSize = firearms.selectedBurst(held, spec),
             reloadProgress = if (reloading) scopes?.reloadProgress(player.uniqueId) else null,
         )
     }
@@ -2083,12 +2112,23 @@ class ArcEventsService(
 
     internal fun isBuilderZombiesWorld(player: Player): Boolean = player.world.name == settings().builderZombiesWorld
 
+    internal fun canUseBuilderZombies(player: Player): Boolean {
+        val config = settings()
+        val builderWorld = config.builderZombiesWorld ?: return false
+        return config.serverId == "spawn" || player.world.name == builderWorld
+    }
+
     internal fun toggleBuilderZombiesReady(player: Player) {
         val id = player.uniqueId
+        val opening = builderOpening?.takeIf { invitation -> invitation.guests.any { it === player } }
+        if (opening != null && id in opening.awaiting) {
+            answerBuilderInvitation(player, opening.token, accepted = true)
+            return
+        }
         val key = when {
-            !isBuilderZombiesWorld(player) -> "zombies.builder-ready-spawn"
+            !canUseBuilderZombies(player) -> "zombies.builder-ready-spawn"
             isBuilderZombiesParticipant(id) -> "zombies.builder-ready-active"
-            builderReady.remove(id) -> {
+            opening != null || builderReady.remove(id) -> {
                 cancelBuilderOpening(id)
                 "zombies.builder-ready-off"
             }
@@ -2101,16 +2141,42 @@ class ArcEventsService(
         updateBuilderGuide(player)
     }
 
-    internal fun builderZombiesReadyNames(player: Player): List<String> =
-        if (!isBuilderZombiesWorld(player)) emptyList() else builderReady.asSequence()
-            .filter { it != player.uniqueId }.mapNotNull(plugin.server::getPlayer).filter(::isBuilderZombiesWorld)
-            .map(Player::getName).toList()
+    internal fun builderZombiesGuestNames(player: Player): List<String> {
+        if (!player.hasPermission("arcevents.admin") || settings().serverId != "spawn" || !canUseBuilderZombies(player)) return emptyList()
+        return plugin.server.onlinePlayers.asSequence()
+            .filter { it.isOnline && it.uniqueId != player.uniqueId && player.canSee(it) }
+            .map(Player::getName).distinctBy(String::lowercase).toList()
+    }
+
+    internal fun answerBuilderInvitation(player: Player, token: String, accepted: Boolean) {
+        val id = player.uniqueId
+        val opening = builderOpening?.takeIf { it.token == token && id in it.invited && it.guests.any { guest -> guest === player } }
+        if (opening == null || !player.isOnline || plugin.server.getPlayer(id) !== player) {
+            player.sendEventMessage(locale.render("zombies.builder-invite-expired", player))
+            return
+        }
+        if (opening.awaiting.isNotEmpty() && clock() >= opening.expiresAt) {
+            cancelBuilderOpening(opening, DebugMutationResult.GUEST_INVITE_EXPIRED)
+            player.sendEventMessage(locale.render("zombies.builder-invite-expired", player))
+            return
+        }
+        if (!accepted) {
+            cancelBuilderOpening(opening)
+            player.sendEventMessage(locale.render("zombies.builder-invite-declined", player))
+            return
+        }
+        if (opening.awaiting.remove(id)) {
+            player.sendEventMessage(locale.render("zombies.builder-invite-accepted", player))
+            if (opening.awaiting.isEmpty()) prepareBuilderOpening(opening)
+        }
+    }
 
     private fun updateBuilderGuide(player: Player) {
         val guide = builderGuide ?: return
         try {
             if (isBuilderZombiesWorld(player)) {
-                guide.update(player, ready = player.uniqueId in builderReady, playing = isBuilderZombiesParticipant(player.uniqueId))
+                guide.update(player, ready = player.uniqueId in builderReady,
+                    playing = isBuilderZombiesParticipant(player.uniqueId), director = arcade.zombiesDirector())
             } else guide.hide(player.uniqueId)
         } catch (failure: LinkageError) {
             builderGuide = null
@@ -2125,49 +2191,88 @@ class ArcEventsService(
         fun done(result: DebugMutationResult) = CompletableFuture.completedFuture(result)
         if (!player.hasPermission("arcevents.admin")) return done(DebugMutationResult.PRECONDITION_FAILED)
         val config = settings()
-        if (config.nodeMode == NodeMode.HOST && !isBuilderZombiesWorld(player)) {
+        if (config.nodeMode == NodeMode.HOST && !canUseBuilderZombies(player)) {
             if (guests.isNotEmpty()) return done(DebugMutationResult.WRONG_NODE)
             return startLocalArcadeAsync(listOf(player), null, EventMode.ZOMBIES, adminPracticeDifficulty = difficulty)
         }
         val world = config.builderZombiesWorld ?: return done(DebugMutationResult.WRONG_NODE)
-        if (player.world.name != world) return done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
+        val destination = plugin.server.getWorld(world) ?: return done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
         val roster = listOf(player) + guests
         if (roster.size > BuilderZombiesArea.MAX_PLAYERS || roster.distinctBy(Player::getUniqueId).size != roster.size)
             return done(DebugMutationResult.INVALID_ARGUMENT)
-        if (guests.any { it.uniqueId !in builderReady || it.world.name != world }) return done(DebugMutationResult.GUEST_NOT_READY)
-        if (builderOpening.isNotEmpty() || matchState().first != null) return done(DebugMutationResult.BUSY)
-        // No reservation or inventory mutation while the signed entrance and the public queue are checked.
-        val destination = player.world
-        val routes = roster.map { network.queueEntry(it.uniqueId) }
-        val chunks = runCatching { BuilderZombiesArea.prepare(destination) }.getOrElse { CompletableFuture.failedFuture(it) }
-        val opening = roster.mapTo(mutableSetOf(), Player::getUniqueId)
+        if (builderOpening != null || matchState().first != null) return done(DebugMutationResult.BUSY)
+        val awaiting = guests.mapTo(mutableSetOf(), Player::getUniqueId).apply { removeAll(builderReady) }
+        val opening = BuilderOpening(player, difficulty, guests.toList(), destination, clock() + BUILDER_INVITE_SECONDS * 1000L, awaiting)
+        if (!builderRosterCurrent(opening) || roster.any { pendingExit(it.uniqueId) }) return done(DebugMutationResult.PRECONDITION_FAILED)
         builderOpening = opening
-        val ready = CompletableFuture.allOf(chunks, *routes.toTypedArray()).orTimeout(7L, java.util.concurrent.TimeUnit.SECONDS)
-        return ready.handle { _, failure -> failure }.thenCompose { failure -> onMain {
+        if (awaiting.isEmpty()) prepareBuilderOpening(opening) else {
+            opening.timeout = Tasks.scheduler.runLater(BUILDER_INVITE_SECONDS * 20L) {
+                if (builderOpening === opening && opening.awaiting.isNotEmpty()) {
+                    cancelBuilderOpening(opening, DebugMutationResult.GUEST_INVITE_EXPIRED)
+                }
+            }
+            val seconds = locale.text(BUILDER_INVITE_SECONDS)
+            guests.filter { it.uniqueId in opening.invited }.forEach { guest ->
+                val accept = locale.render("zombies.builder-invite-accept", guest)
+                    .clickEvent(ClickEvent.runCommand("/events zombies accept ${opening.token}"))
+                val decline = locale.render("zombies.builder-invite-decline", guest)
+                    .clickEvent(ClickEvent.runCommand("/events zombies decline ${opening.token}"))
+                guest.sendEventMessage(locale.render("zombies.builder-invite", guest, mapOf("seconds" to seconds, "accept" to accept, "decline" to decline)))
+            }
+            player.sendEventMessage(locale.render("zombies.builder-invite-sent", player, mapOf("seconds" to seconds)))
+        }
+        return opening.result
+    }
+
+    private fun builderRosterCurrent(opening: BuilderOpening): Boolean =
+        started && opening.admin.hasPermission("arcevents.admin") && settings().playerStateMode == PlayerStateMode.PRESERVE &&
+            settings().builderZombiesWorld == opening.destination.name && plugin.server.getWorld(opening.destination.name) === opening.destination &&
+            opening.roster.all { it.isOnline && plugin.server.getPlayer(it.uniqueId) === it && !it.isDead &&
+                !it.isInsideVehicle && !independentInventoryOwner(it.uniqueId) && canUseBuilderZombies(it) } &&
+            opening.guests.all(opening.admin::canSee)
+
+    private fun prepareBuilderOpening(opening: BuilderOpening) {
+        fun done(result: DebugMutationResult) = CompletableFuture.completedFuture(result)
+        opening.timeout?.cancel()
+        if (!builderRosterCurrent(opening) || matchState().first != null) {
+            cancelBuilderOpening(opening, DebugMutationResult.PRECONDITION_FAILED)
+            return
+        }
+        // No reservation or inventory mutation while the signed entrance and the public queue are checked.
+        val destination = opening.destination
+        val routes = try {
+            opening.roster.map { network.queueEntry(it.uniqueId) }
+        } catch (failure: Exception) {
+            plugin.logger.log(Level.WARNING, "ArcEvents could not check the practice roster queue", failure)
+            cancelBuilderOpening(opening, DebugMutationResult.PRECONDITION_FAILED)
+            return
+        }
+        val chunks = runCatching { BuilderZombiesArea.prepare(destination) }.getOrElse { CompletableFuture.failedFuture(it) }
+        val ready = CompletableFuture.allOf(chunks, *routes.toTypedArray()).orTimeout(7L, TimeUnit.SECONDS)
+        ready.handle { _, failure -> failure }.thenCompose { failure -> onMain {
             if (builderOpening !== opening) return@onMain done(DebugMutationResult.PRECONDITION_FAILED)
-            builderOpening = emptySet()
+            releaseBuilderOpening(opening)
             if (failure != null) {
-                plugin.logger.log(Level.SEVERE, "ArcEvents could not prepare the tunnel entrance in $world", failure)
+                plugin.logger.log(Level.SEVERE, "ArcEvents could not prepare the tunnel entrance or check the queue in ${destination.name}", failure)
                 return@onMain done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
             }
-            if (!started || !player.hasPermission("arcevents.admin") || roster.any { !it.isOnline || plugin.server.getPlayer(it.uniqueId) !== it ||
-                    it.world !== destination || it.isInsideVehicle || it.isDead } || routes.any { it.join() != null }) {
+            if (!builderRosterCurrent(opening) || routes.any { it.join() != null }) {
                 return@onMain done(DebugMutationResult.PRECONDITION_FAILED)
             }
-            if (guests.any { it.uniqueId !in builderReady }) return@onMain done(DebugMutationResult.GUEST_NOT_READY)
-            val area = BuilderZombiesArea.create(destination, roster.size) ?: run {
-                plugin.logger.severe("ArcEvents tunnel start sign or safe approaches unavailable in $world at -80 70 -33 for ${roster.size} players")
+            val area = BuilderZombiesArea.create(destination, opening.roster.size) ?: run {
+                plugin.logger.severe("ArcEvents tunnel start sign or safe approaches unavailable in ${destination.name} at -80 70 -33 for ${opening.roster.size} players")
                 return@onMain done(DebugMutationResult.BUILDER_AREA_UNAVAILABLE)
             }
-            val preparation = startLocalArcadeAsync(roster, null, EventMode.ZOMBIES, adminPracticeDifficulty = difficulty, builderArea = area)
-            if (arcade.builderZombiesArea === area) roster.forEach { builderReady.remove(it.uniqueId) }
-            preparation
-        }.thenCompose { it } }
+            startLocalArcadeAsync(opening.roster, null, EventMode.ZOMBIES, adminPracticeDifficulty = opening.difficulty,
+                builderArea = area, builderAdmissionCurrent = { builderRosterCurrent(opening) })
+        }.thenCompose { it } }.whenComplete { result, failure ->
+            if (failure == null) opening.result.complete(result) else opening.result.completeExceptionally(failure)
+        }
     }
 
     internal fun stopZombiesPractice(): DebugMutationResult {
-        if (builderOpening.isNotEmpty()) {
-            builderOpening = emptySet()
+        builderOpening?.let { opening ->
+            cancelBuilderOpening(opening)
             return DebugMutationResult.APPLIED
         }
         if (settings().nodeMode != NodeMode.HOST && settings().builderZombiesWorld == null) return DebugMutationResult.WRONG_NODE
@@ -2299,6 +2404,7 @@ class ArcEventsService(
     private fun startLocalArcadeAsync(
         players: List<Player>, arenaId: String?, mode: EventMode, adminPracticeDifficulty: ZombiesDifficulty? = null,
         builderArea: BuilderZombiesArea? = null,
+        builderAdmissionCurrent: () -> Boolean = { true },
     ): CompletableFuture<DebugMutationResult> {
         fun done(result: DebugMutationResult) = CompletableFuture.completedFuture(result)
         val config = settings()
@@ -2338,7 +2444,7 @@ class ArcEventsService(
             joinedAtMs = clock(), expiresAtMs = clock() + 60_000L) }
         online.forEach { rememberDisposableOrigin(it, id) }
         val preparation = runCatching { arcade.start(id, mode, entries, online, rules,
-            zombiesPracticeDifficulty = difficulty, builderArea = builderArea) }
+            zombiesPracticeDifficulty = difficulty, builderArea = builderArea, builderAdmissionCurrent = builderAdmissionCurrent) }
             .getOrElse { CompletableFuture.failedFuture(it) }
         if (difficulty != null && adminPracticeDifficulty == null && arcade.current?.matchId == id) {
             nextDebugZombiesDifficulty = ZombiesDifficulty.CLASSIC
@@ -3456,7 +3562,9 @@ class ArcEventsService(
             pending.returnServer == settings().serverId && settings().nodeMode == NodeMode.RELAY && settings().builderZombiesWorld != null
         val inMatch = arcade.isParticipant(id) || participant(id)?.status?.let { it != ParticipantStatus.RESTORED } == true
         val escaped = inMatch && !withinArena(player.location) && phase() != MatchPhase.PREPARING
-        val stayHere = (escaped && !withinProtectedArena(player.location)) || (localPractice && !isBuilderZombiesWorld(player))
+        // A builder login may be redirected before join recovery. Keep the current position only for an observed live exit.
+        val stayHere = if (localPractice) exitTravel[id]?.let { it.player === player && it.action == null } == true
+            else escaped && !withinProtectedArena(player.location)
         // The last acknowledgement can race a disconnect. Never leave a roster lock with no snapshot to retry.
         if (pending == null && inMatch && (escaped || isBuilderZombiesParticipant(id)) && player.isOnline) {
             val owner = arcade.current?.matchId ?: match?.recoveryId(id)
@@ -3735,7 +3843,7 @@ class ArcEventsService(
     }
 
     override fun close() {
-        builderOpening = emptySet()
+        builderOpening?.let { cancelBuilderOpening(it) }
         builderReady.clear()
         exitTravel.clear()
         leaveOnArrival.clear()
@@ -3788,6 +3896,7 @@ class ArcEventsService(
     private fun Location.eventLocation(): EventLocation = EventLocation(world.name, x, y, z, yaw, pitch)
 
     companion object {
+        private const val BUILDER_INVITE_SECONDS = 30
         private val ARENA_PHASES = setOf(MatchPhase.COUNTDOWN, MatchPhase.ACTIVE, MatchPhase.RESOLVING, MatchPhase.INTERMISSION)
         private val LIVE_PHASES = setOf(MatchPhase.PREPARING, MatchPhase.COUNTDOWN, MatchPhase.ACTIVE)
         private val DEPARTED = setOf(ParticipantStatus.DISCONNECTED, ParticipantStatus.RESTORED)

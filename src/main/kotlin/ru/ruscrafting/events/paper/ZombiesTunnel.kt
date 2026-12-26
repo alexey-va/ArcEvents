@@ -70,12 +70,12 @@ internal class ZombiesTunnel(
         return Cache(chest, slab?.add(0.0, .9, 0.0) ?: chest.clone().add(0.0, .45, 0.0), slab == null)
     }
 
-    fun update(players: List<Player>, spawn: (Location) -> Unit) {
-        posts.removeIf { point ->
-            val closest = players.minOf { it.location.distanceSquared(point) }
+    fun update(players: List<Player>, moving: List<Player>, spawn: (Location) -> Unit) {
+        if (moving.isNotEmpty()) posts.removeIf { point ->
+            val closest = moving.minOf { it.location.distanceSquared(point) }
             when {
-                closest > 32 * 32 -> false
-                closest < 8 * 8 || players.any { it.location.x >= point.x } -> true
+                closest > 14 * 14 -> false
+                closest < 7 * 7 || moving.any { it.location.x >= point.x } -> true
                 !area.usableFloor(point) -> false
                 else -> { spawn(point); true }
             }

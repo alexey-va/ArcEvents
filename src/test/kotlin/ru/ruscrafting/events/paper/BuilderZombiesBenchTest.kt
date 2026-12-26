@@ -6,7 +6,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.entity.Interaction
@@ -27,33 +29,48 @@ import java.util.UUID
 import java.util.function.Consumer
 
 class BuilderZombiesBenchTest : StringSpec({
-    "all eight samples fit the reserved tiles and are reachable from one standing position" {
+    "four samples rest on the worktop and can be picked from the same standing position" {
         val model = BuilderZombiesBenchModel
-        model.samples.keys shouldBe ZombiesGear.entries.toSet()
-        model.samples.keys.map { it.benchMaterial }.distinct().size shouldBe 8
-        for (part in model.parts) {
+        model.samples.keys.toList() shouldBe listOf(ZombiesGear.WIRE, ZombiesGear.WALL, ZombiesGear.FRAG, ZombiesGear.TURRET)
+        model.samples.keys.map { it.benchMaterial }.distinct().size shouldBe 4
+        model.parts.maxOf { it.box.maxZ } shouldBe .75 // The rear edge meets the wall at Z -12.
+        for ((i, part) in model.parts.withIndex()) {
             val b = part.box
-            check(b.minX >= -2.5 && b.maxX <= 2.5 && b.minY >= 0 && b.maxY <= 3 && b.minZ >= -.5 && b.maxZ <= 1.5)
+            check(b.minX >= -2.5 && b.maxX <= 2.5 && b.minY >= 0 && b.maxY <= 1.625 && b.minZ >= -.5 && b.maxZ <= .75)
             part.pose.translation shouldBe b.min.toVector3f()
+            model.parts.drop(i + 1).none { it.box.overlaps(b) } shouldBe true
         }
         for ((gear, center) in model.centers) {
+            val sample = model.samples.getValue(gear)
+            sample.minOf { it.box.minY } shouldBe model.SURFACE / 16.0
+            val x0 = model.columns.getValue(gear) / 16.0
+            for (part in sample) {
+                val b = part.box
+                check(b.minX >= x0 - .5 && b.maxX <= x0 + .5 && b.minZ >= -.5 && b.maxZ <= .5)
+                check(b.maxY <= (model.SURFACE + model.SAMPLE_HEIGHT) / 16.0)
+            }
             for (x in listOf(0.0, center.x)) {
                 val eye = Vector(x, 1.62, -2.4)
                 val look = center.clone().subtract(eye)
                 val hit = requireNotNull(model.pick(eye, look, 3.0))
                 hit.gear shouldBe gear
+                eye.distance(hit.point).isFinite() shouldBe true
                 model.pick(eye, look, eye.distance(hit.point) - .001) shouldBe null
             }
         }
-        val bounds = EventActionHudBounds(245, 3)
-        val outer = model.labelPose(ZombiesGear.SMOKE, bounds)
-        check(outer.translation.x > .7 && bounds.halfWidth * outer.scale.x + outer.translation.x <= 1.801)
-        check(bounds.verticalRadius * outer.scale.y < .25)
-        model.pick(Vector(0.0, 1.62, -2.0), Vector(0, 0, 1), 3.0) shouldBe null
-        model.pick(Vector(0.0, 1.62, 1.0), Vector(0, 0, -1), 3.0) shouldBe null
+        for (bounds in listOf(EventActionHudBounds(100, 2), EventActionHudBounds(245, 3))) {
+            val scale = model.labelPose(bounds).scale
+            check(bounds.halfWidth * scale.x <= .961 && bounds.verticalRadius * scale.y <= .241)
+        }
+        fun front(x: Double, y: Double) = model.pick(Vector(x, y, -2.4), Vector(0, 0, 1), 3.0)
+        front(0.0, 1.2) shouldBe null // Gap between two samples, inside the native carriers.
+        front(.5, .82) shouldBe null // Timber worktop.
+        front(1.7, 1.22) shouldBe null // Air between the wire strands.
+        front(-1.125, 1.38)?.gear shouldBe ZombiesGear.TURRET // Muzzle.
+        model.pick(Vector(.5, 1.22, 1.0), Vector(0, 0, -1), 3.0) shouldBe null
     }
 
-    "private recipes and fresh rays gate a single purchase, retirement invalidates every carrier" {
+    "the bunker keeps its table while recipes, changes and input stay local to each survivor" {
         MockBukkitTestRuntime.open().use { paper ->
             val root = Files.createTempDirectory("builder-zombies-bench-")
             try {
@@ -62,10 +79,10 @@ class BuilderZombiesBenchTest : StringSpec({
                 val locale = ArcEventsLocale(root) { settings }
                 val plugin = paper.createSimplePlugin("ZombiesBenchTest")
                 val world = mockk<World>()
-                val anchor = Location(world, 74.5, 70.0, -14.5)
+                val anchor = Location(world, 74.5, 70.0, -12.75)
                 val area = mockk<BuilderZombiesArea>()
                 var clear = true
-                every { area.point(74, 70, -15) } returns anchor
+                every { area.point(74, 70, -13) } answers { Location(world, 74.5, 70.0, -12.5) }
                 every { area.clearLine(any(), any()) } answers { clear }
                 every { world.isChunkLoaded(4, -1) } returns true
                 val inputs = mutableListOf<Interaction>()
@@ -76,8 +93,8 @@ class BuilderZombiesBenchTest : StringSpec({
                     inputs += input
                     input
                 }
-                var aim = ZombiesGear.SMOKE
-                val eye = anchor.clone().add(0.0, 1.62, -2.4)
+                var aim = ZombiesGear.FRAG
+                val eye = anchor.clone().add(0.0, 1.62, -15.0)
                 fun survivor(language: Locale): Player {
                     val player = mockk<Player>(relaxed = true)
                     every { player.uniqueId } returns UUID.randomUUID()
@@ -96,6 +113,7 @@ class BuilderZombiesBenchTest : StringSpec({
                 val second = survivor(Locale.US)
                 val players = listOf(first, second)
                 val director = ZombiesDirector(players.mapTo(mutableSetOf()) { it.uniqueId }, ZombiesRules(), 0, tunnel = true)
+                director.grantSupplies(first.uniqueId, copper = 1, powder = 3) shouldBe true
                 val displays = mockk<PaperPacketDisplays>()
                 val label1 = mockk<PacketTextDisplay>(relaxed = true)
                 val label2 = mockk<PacketTextDisplay>(relaxed = true)
@@ -103,46 +121,99 @@ class BuilderZombiesBenchTest : StringSpec({
                 every { displays.spawnText(any(), any()) } returnsMany listOf(label1, label2)
                 every { displays.spawnBlock(any(), any()) } returns block
                 val lines = mutableListOf<Component>()
+                val colors = mutableListOf<Color>()
+                val glowing = mutableListOf<Boolean>()
                 val plain = PlainTextComponentSerializer.plainText()
                 every { label1.text(capture(lines)) } returns Unit
+                every { block.glowColorOverride = capture(colors) } returns Unit
+                every { block.isGlowing = capture(glowing) } returns Unit
                 var purchases = 0
-                val bench = BuilderZombiesBench(plugin, area, displays, locale, director, { it in players },
-                    { player, gear -> purchases++; director.buyGear(player.uniqueId, gear) }, { false }, { false })
+                var craftEnabled = false
+                var visible = true
+                val bench = BuilderZombiesBench(plugin, area, displays, locale, director, { craftEnabled },
+                    { player, gear -> purchases++; director.buyGear(player.uniqueId, gear) }, { false }, { false },
+                    { visible && it in players })
                 bench.tick(players, 0L)
                 inputs.size shouldBe 4
                 inputs.all(bench::owns) shouldBe true
+                verify { block.showTo(first); block.showTo(second) }
+                verify(exactly = 0) { displays.spawnText(any(), any()); area.clearLine(any(), any()) }
+                glowing.size shouldBe 0
+                eye.z = anchor.z - 39.0
+                bench.tick(players, 20L)
+                bench.click(first, 22L) shouldBe false
+                eye.z = anchor.z - 2.4
+                bench.tick(players, 30L)
+                bench.click(first, 32L) shouldBe false
+                craftEnabled = true
+                bench.tick(players, 40L)
                 verify { label1.showTo(first); label2.showTo(second) }
                 verify(exactly = 0) { label1.showTo(second); label2.showTo(first) }
-                val locked = plain.serialize(lines.last())
-                locked.contains("Нужен уровень 1") shouldBe true
-                locked.contains("Не хватает 2") shouldBe true
-                verify { label2.text(match { plain.serialize(it).contains("Requires level 1") }) }
-                bench.click(first, 1L) shouldBe true
+                plain.serialize(lines.single()) shouldBe "Осколочная граната\n\uE105 Медь 1 из 2\n\uE106 Порох 3 из 2"
+                fun stockColor(node: Component, number: String): Int? =
+                    if (node is TextComponent && node.content() == number) node.color()?.value()
+                    else node.children().firstNotNullOfOrNull { stockColor(it, number) }
+                stockColor(lines.single(), "1") shouldBe 0xFF8468
+                stockColor(lines.single(), "3") shouldBe 0x8AE68F
+                verify { label2.text(match { plain.serialize(it) == "Frag grenade\n\uE105 Copper 0 of 2\n\uE106 Gunpowder 0 of 2" }) }
+                val initialColors = colors.size
+                val initialToggles = glowing.size
+                check(initialColors > 0 && initialToggles > 0)
+                repeat(6) { bench.tick(players, 50L + it * 100) }
+                colors.size shouldBe initialColors
+                glowing.size shouldBe initialToggles
+                verify(exactly = 1) { label1.lineWidth = any(); label1.transformation = any(); label1.showTo(first) }
+                bench.click(first, 700L) shouldBe true
                 purchases shouldBe 0
                 director.grantSupplies(first.uniqueId, points = 500) shouldBe true
+                bench.tick(players, 800L)
+                lines.size shouldBe 1 // Neither the failed click nor unrelated points change this recipe.
                 aim = ZombiesGear.WIRE
                 clear = false
-                bench.click(first, 401L) shouldBe false
+                bench.click(first, 1101L) shouldBe false
                 clear = true
-                bench.click(first, 402L) shouldBe true
-                bench.click(first, 403L) shouldBe true
-                bench.tick(players, 803L)
-                bench.click(first, 803L) shouldBe true // Past the packet debounce, still showing the receipt.
+                bench.click(first, 1102L) shouldBe true
+                bench.click(first, 1103L) shouldBe true
+                bench.tick(players, 1503L)
+                bench.click(first, 1503L) shouldBe true
                 purchases shouldBe 1
                 director.players.getValue(first.uniqueId).points shouldBe 500
                 director.players.getValue(second.uniqueId).points shouldBe 500
-                plain.serialize(lines.last()).contains("Получено") shouldBe true
-                bench.tick(players, 1104L)
-                plain.serialize(lines.last()).contains("Нужно 500") shouldBe true
-                bench.click(first, 1104L) shouldBe true
+                plain.serialize(lines.last()) shouldBe "Колючая проволока\n\uE101 Очки 500 из 500"
+                bench.click(first, 1703L) shouldBe true
                 purchases shouldBe 2
-                bench.forget(first.uniqueId)
-                bench.click(first, 1500L) shouldBe false
-                bench.click(second, 1500L) shouldBe true
+                plain.serialize(lines.last()) shouldBe "Колючая проволока\n\uE101 Очки 0 из 500"
+                aim = ZombiesGear.TURRET
+                bench.tick(players, 1800L)
+                plain.serialize(lines.last()) shouldBe "Турель\n\uE107 Железо 0 из 4"
+                director.grantSupplies(first.uniqueId, iron = 4) shouldBe true
+                bench.tick(players, 2000L)
+                plain.serialize(lines.last()) shouldBe "Турель\n\uE107 Железо 4 из 4"
+                bench.click(first, 2010L) shouldBe true
+                director.players.getValue(first.uniqueId).iron shouldBe 0
                 purchases shouldBe 3
+                eye.z = anchor.z - 15
+                repeat(3) { bench.tick(players, 2050L + it * 100) }
+                bench.click(first, 2300L) shouldBe false
+                val firstId = first.uniqueId
+                val secondId = second.uniqueId
+                verify(exactly = 1) { label1.hideFrom(firstId); label2.hideFrom(secondId) }
+                verify(exactly = 0) { block.remove(); block.hideFrom(any<UUID>()); label1.remove() }
+                eye.z = anchor.z - 2.4
+                aim = ZombiesGear.WALL
+                bench.tick(players, 2350L)
+                plain.serialize(lines.last()) shouldBe "Баррикада\n\uE101 Очки 0 из 800"
+                visible = false
+                bench.click(second, 2400L) shouldBe false
+                visible = true
+                bench.forget(first.uniqueId)
+                aim = ZombiesGear.WIRE
+                bench.click(first, 2500L) shouldBe false
+                bench.click(second, 2500L) shouldBe true
+                purchases shouldBe 4
                 bench.close()
                 bench.close()
-                bench.click(second, 1900L) shouldBe false
+                bench.click(second, 2900L) shouldBe false
                 inputs.forEach { input ->
                     bench.owns(input) shouldBe false
                     verify(exactly = 1) { input.remove() }

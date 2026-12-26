@@ -472,8 +472,9 @@ class ArcEventsConfig(private val config: Config) {
             bodyDespawnSeconds = config.int("ttt.body-despawn-seconds", 600),
         )
 
-    val ui: UiSettings
-        get() = UiSettings(
+    // Both are validated before publication. A reload swaps the entire ArcEventsConfig.
+    val ui: UiSettings by lazy {
+        UiSettings(
             sounds = config.bool("ui.sounds", true),
             particles = config.bool("ui.particles", true),
             bossBar = config.bool("ui.bossbar", true),
@@ -518,36 +519,38 @@ class ArcEventsConfig(private val config: Config) {
                 material = config.string("ui.back.material", "BLUE_STAINED_GLASS_PANE").uppercase(),
                 customModelData = config.int("ui.back.custom-model-data", 11013),
             ),
-            menuItems = config.keys("ui.menu-items").associateWith { id ->
+            menuItems = java.util.Collections.unmodifiableMap(config.keys("ui.menu-items").associateWith { id ->
                 UiItemSettings(
                     material = config.string("ui.menu-items.$id.material").uppercase(),
                     customModelData = config.int("ui.menu-items.$id.custom-model-data", 0),
                 )
-            },
+            }),
         )
+    }
 
-    val weapons: WeaponSettings
-        get() = WeaponSettings(
+    val weapons: WeaponSettings by lazy {
+        WeaponSettings(
             enabled = config.bool("weapons.enabled", true),
             scopeLaserEnabled = config.bool("weapons.scope-laser.enabled", false),
             soundPreset = FirearmSoundPreset.entries.firstOrNull {
                 it.name.equals(config.string("weapons.sound-preset", "original").trim(), ignoreCase = true)
             } ?: throw IllegalArgumentException("weapons.sound-preset must be original, sharp, heavy, or echo"),
             dnaSeconds = config.int("weapons.dna-seconds", 90),
-            specs = FirearmId.entries.associateWith { id ->
+            specs = java.util.Collections.unmodifiableMap(FirearmId.entries.associateWith { id ->
                 firearmSpec("weapons.catalog.${id.name.lowercase()}", TttFirearmCatalog.specs.getValue(id))
-            },
-            visuals = FirearmId.entries.associateWith(::firearmVisual),
+            }),
+            visuals = java.util.Collections.unmodifiableMap(FirearmId.entries.associateWith(::firearmVisual)),
             lootEffect = LootEffectSettings(
                 enabled = config.bool("weapons.loot-effect.enabled", false),
                 material = config.string("weapons.loot-effect.material", "POTION").trim().uppercase(),
-                customModelData = FirearmRarity.entries.associateWith { rarity ->
+                customModelData = java.util.Collections.unmodifiableMap(FirearmRarity.entries.associateWith { rarity ->
                     config.int("weapons.loot-effect.${rarity.name.lowercase()}-custom-model-data", 0)
-                },
+                }),
                 height = config.double("weapons.loot-effect.height", 0.08),
                 scale = config.double("weapons.loot-effect.scale", 0.9),
             ),
         )
+    }
 
     /** Calculated once per settings snapshot, before a host advertises the mode to remote queues. */
     val canHostBreach: Boolean by lazy {

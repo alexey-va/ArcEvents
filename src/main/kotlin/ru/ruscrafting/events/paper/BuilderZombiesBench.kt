@@ -2,6 +2,7 @@ package ru.ruscrafting.events.paper
 
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.JoinConfiguration
+import net.kyori.adventure.text.format.TextColor
 import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Material
@@ -21,9 +22,10 @@ import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.domain.ZombiesDirector
 import ru.ruscrafting.events.domain.ZombiesGear
 import ru.ruscrafting.events.domain.ZombiesSurvivor
+import java.util.Locale
 import java.util.UUID
 
-/** One match owns the cabinet. Each survivor sees their own outlines, recipe and result. */
+/** The table stays visible across the bunker. Aiming, stock and feedback belong to one survivor. */
 internal class BuilderZombiesBench(
     private val plugin: Plugin,
     private val area: BuilderZombiesArea,
@@ -34,50 +36,78 @@ internal class BuilderZombiesBench(
     private val craft: (Player, ZombiesGear) -> Boolean,
     private val sounds: () -> Boolean,
     private val particles: () -> Boolean,
+    private val canView: (Player) -> Boolean = canCraft,
 ) : AutoCloseable {
-    private val anchor = area.point(74, 70, -15)
-    private val cabinet = mutableListOf<PacketBlockDisplay>()
+    private val anchor = area.point(74, 70, -13).add(0.0, 0.0, -.25)
+    private val centers = BuilderZombiesBenchModel.centers.mapValues { anchor.clone().add(it.value) }
+    private val table = mutableListOf<PacketBlockDisplay>()
     private val inputs = mutableListOf<Interaction>()
     private val viewers = mutableMapOf<UUID, View>()
     private var closed = false
 
+    private class Sample {
+        val parts = mutableListOf<PacketBlockDisplay>()
+        private var glow: Color? = null
+
+        fun highlight(color: Color?) {
+            if (glow == color) return
+            for (part in parts) {
+                if (color != null) part.glowColorOverride = color
+                if (color == null || glow == null) part.isGlowing = color != null
+            }
+            glow = color
+        }
+    }
+
     private class View(val player: Player) {
-        val samples = mutableMapOf<ZombiesGear, MutableList<PacketBlockDisplay>>()
+        val samples = mutableMapOf<ZombiesGear, Sample>()
         var label: PacketTextDisplay? = null
         var reading: Reading? = null
+        var labelVisible = false
+        var bounds: EventActionHudBounds? = null
+        var near = false
         var lastClick: Long? = null
         var feedbackUntil = 0L
         var feedback: ZombiesGear? = null
         var crafted = false
-        var nextSpark = 0L
+
+        fun hideLabel() {
+            if (!labelVisible) return
+            label?.hideFrom(player.uniqueId)
+            labelVisible = false
+        }
     }
 
-    private data class Reading(val gear: ZombiesGear?, val state: ZombiesSurvivor, val success: Boolean)
+    /** Ignore unrelated inventory changes while the player is reading one recipe. */
+    private data class Reading(
+        val gear: ZombiesGear, val language: Locale, val catalog: Any,
+        val points: Int, val copper: Int, val powder: Int, val iron: Int,
+    )
 
     fun tick(viewers: Collection<Player>, now: Long) {
         if (closed) return
         val present = viewers.filter { player ->
-            player.world === anchor.world && player.location.distanceSquared(anchor) <= 14 * 14 && canCraft(player) &&
+            player.world === anchor.world && player.location.distanceSquared(anchor) <= 48 * 48 && canView(player) &&
                 anchor.world.isChunkLoaded(anchor.blockX shr 4, anchor.blockZ shr 4)
         }
         this.viewers.values.filter { view -> present.none { it === view.player } }.forEach { forget(it.player.uniqueId) }
         if (present.isEmpty()) return
-        if (cabinet.isEmpty()) for (part in BuilderZombiesBenchModel.parts) {
-            if (part.gear == null) cabinet += block(part)
+        if (table.isEmpty()) for (part in BuilderZombiesBenchModel.parts) {
+            if (part.gear == null) table += block(part)
         }
         if (inputs.isEmpty() || inputs.any { !it.isValid }) {
             inputs.forEach(Entity::remove)
             inputs.clear()
             // Empty-hand right click against air sends no packet. A carrier only delivers the gesture.
-            for (x in BuilderZombiesBenchModel.columns) {
-                val at = anchor.clone().add(x / 16.0, 11.0 / 16, 0.0)
+            for (x in BuilderZombiesBenchModel.columns.values) {
+                val at = anchor.clone().add(x / 16.0, BuilderZombiesBenchModel.SURFACE / 16.0, 0.0)
                 val input = anchor.world.spawn(at, Interaction::class.java) {
                     it.isVisibleByDefault = false
                     it.isPersistent = false
                     it.isInvulnerable = true
                     it.isResponsive = true
                     it.interactionWidth = 1f
-                    it.interactionHeight = 29f / 16
+                    it.interactionHeight = BuilderZombiesBenchModel.SAMPLE_HEIGHT / 16f
                 }
                 inputs += input
                 this.viewers.values.forEach { it.player.showEntity(plugin, input) }
@@ -95,7 +125,6 @@ internal class BuilderZombiesBench(
     private fun block(part: BuilderZombiesBenchModel.Part) =
         displays.spawnBlock(anchor, part.material.createBlockData()).apply {
             isVisibleByDefault = false
-            viewRange = .5f
             transformation = part.pose
             brightness = Display.Brightness(when {
                 part.material == Material.OCHRE_FROGLIGHT -> 15
@@ -106,24 +135,12 @@ internal class BuilderZombiesBench(
 
     private fun show(view: View) {
         val player = view.player
-        cabinet.forEach { it.showTo(player) }
+        table.forEach { it.showTo(player) }
         inputs.forEach { player.showEntity(plugin, it) }
         for ((gear, parts) in BuilderZombiesBenchModel.samples) {
-            val handles = mutableListOf<PacketBlockDisplay>()
-            view.samples[gear] = handles
-            for (part in parts) {
-                val handle = block(part)
-                handles += handle
-                handle.showTo(player)
-            }
-        }
-        val front = anchor.clone().add(0.0, 26.0 / 16, -.45).apply { yaw = 180f }
-        view.label = displays.spawnText(front, Component.empty()).apply {
-            isVisibleByDefault = false
-            viewRange = .5f
-            backgroundColor = Color.fromARGB(0)
-            brightness = Display.Brightness(15, 15)
-            showTo(player)
+            val sample = Sample()
+            view.samples[gear] = sample
+            for (part in parts) block(part).also(sample.parts::add).showTo(player)
         }
     }
 
@@ -142,116 +159,123 @@ internal class BuilderZombiesBench(
     /** Both buttons, including an air swing, always re-pick the nearest actually visible sample. */
     fun click(player: Player, now: Long): Boolean {
         val view = viewers[player.uniqueId] ?: return false
-        if (closed || view.player !== player || !canCraft(player)) return false
+        if (closed || view.player !== player || player.world !== anchor.world || !canView(player) || !canCraft(player)) return false
         val gear = target(player.eyeLocation, reach(player)) ?: return false
-        val previous = view.lastClick
+        if (view.lastClick?.let { now - it < 300 } == true) return true
+        if (view.feedback == gear && view.crafted && now < view.feedbackUntil) return true
         view.lastClick = now
-        if (previous != null && now - previous < 300) return true
-        // Never sell the next upgrade while its new price is still covered by the previous receipt.
-        if (view.reading?.let { it.gear == gear && it.success } == true) return true
         view.feedback = gear
         view.feedbackUntil = now + 600
         view.crafted = director.canBuyGear(player.uniqueId, gear) && craft(player, gear)
         update(view, now)
         if (sounds()) player.playSound(anchor, if (view.crafted) Sound.BLOCK_SMITHING_TABLE_USE
             else Sound.BLOCK_NOTE_BLOCK_BASS, .55f, if (view.crafted) 1.2f else .8f)
+        if (view.crafted && particles()) player.spawnParticle(Particle.ELECTRIC_SPARK,
+            centers.getValue(gear).clone().add(0.0, .12, -.33), 3, .15, .08, .04, .01)
         return true
     }
 
     private fun update(view: View, now: Long) {
         val player = view.player
-        val state = director.players.getValue(player.uniqueId)
+        if (player.location.distanceSquared(anchor) > 49 || !canCraft(player)) {
+            if (view.near) {
+                view.hideLabel()
+                view.samples.values.forEach { it.highlight(null) }
+                view.near = false
+            }
+            return
+        }
+        view.near = true
         val eye = player.eyeLocation
         val reach = reach(player)
         val gear = target(eye, reach)
-        if (gear != view.feedback || now >= view.feedbackUntil) view.feedback = null
-        val reading = Reading(gear, state, view.feedback != null && view.crafted)
+        if (gear == null) view.hideLabel() else showRecipe(view, gear, director.players.getValue(player.uniqueId))
+        for ((sample, model) in view.samples) {
+            val center = centers.getValue(sample)
+            val color = when {
+                sample == gear && sample == view.feedback && now < view.feedbackUntil -> if (view.crafted) SUCCESS else DENIED
+                sample == gear -> if (director.canBuyGear(player.uniqueId, sample)) Color.WHITE else UNAVAILABLE
+                eye.z < anchor.z - .5 && eye.distanceSquared(center) <= reach * reach &&
+                    director.canBuyGear(player.uniqueId, sample) && area.clearLine(eye, center) -> READY
+                else -> null
+            }
+            model.highlight(color)
+        }
+    }
+
+    private fun showRecipe(view: View, gear: ZombiesGear, state: ZombiesSurvivor) {
+        val player = view.player
+        val reading = Reading(gear, player.locale(), locale.generation,
+            if (gear.pointCost(0) > 0) state.points else 0, if (gear.copper > 0) state.copper else 0,
+            if (gear.powder > 0) state.powder else 0, if (gear.iron > 0) state.iron else 0)
         if (reading != view.reading) {
             val message = label(player, reading)
             val bounds = eventActionHudBounds(message)
-            view.label?.apply {
-                lineWidth = bounds.pixelWidth
-                transformation = BuilderZombiesBenchModel.labelPose(gear, bounds)
-                text(message)
+            val at = anchor.clone().add(BuilderZombiesBenchModel.centers.getValue(gear).x, 1.72, -.32)
+            val label = view.label ?: displays.spawnText(at, Component.empty()).apply {
+                isVisibleByDefault = false
+                billboard = Display.Billboard.VERTICAL
+                viewRange = .2f
+                backgroundColor = Color.fromARGB(195, 13, 18, 20)
+                brightness = Display.Brightness(15, 15)
+                view.label = this
             }
+            if (view.reading != null && view.reading?.gear != gear) label.teleport(at)
+            if (bounds.pixelWidth != view.bounds?.pixelWidth) label.lineWidth = bounds.pixelWidth
+            if (bounds != view.bounds) label.transformation = BuilderZombiesBenchModel.labelPose(bounds)
+            label.text(message)
+            view.bounds = bounds
             view.reading = reading
         }
-        for ((sample, parts) in view.samples) {
-            val center = anchor.clone().add(BuilderZombiesBenchModel.centers.getValue(sample))
-            val available = director.canBuyGear(player.uniqueId, sample)
-            val color = when {
-                sample == view.feedback -> if (view.crafted) SUCCESS else DENIED
-                sample == gear -> if (available) Color.WHITE else DENIED
-                available && eye.z < anchor.z - .5 && eye.distanceSquared(center) <= reach * reach &&
-                    area.clearLine(eye, center) -> READY
-                else -> null
-            }
-            for (part in parts) {
-                part.isGlowing = color != null
-                if (color != null) part.glowColorOverride = color
-            }
-            if (sample == gear && available && view.feedback == null && now >= view.nextSpark && particles()) {
-                view.nextSpark = now + 500
-                for (side in listOf(-1, 1)) {
-                    player.spawnParticle(Particle.ELECTRIC_SPARK, center.clone().add(.39 * side, .08, -.36),
-                        0, -.05 * side, -.01, 0.0, 1.0)
-                }
-            }
+        if (!view.labelVisible) {
+            view.label?.showTo(player)
+            view.labelVisible = true
         }
     }
 
     private fun label(player: Player, reading: Reading): Component {
-        val (gear, state, success) = reading
         fun text(key: String, vararg values: Pair<String, Component>) =
             locale.render("zombies.bench.$key", player, mapOf(*values))
-        val level = "level" to locale.text(state.bench)
-        if (gear == null) return text("idle", level)
-        val name = "gear" to text("name.${gear.name.lowercase()}")
-        if (success) return if (gear == ZombiesGear.BENCH) text("upgraded", level) else text("done", name)
-        if (gear == ZombiesGear.BENCH && state.bench >= 2) return text("max", name, level)
-        val title = when {
-            state.bench < gear.requiredBench -> text("locked", name, level, "required" to locale.text(gear.requiredBench))
-            !director.canBuyGear(player.uniqueId, gear) -> name.second
-            gear == ZombiesGear.BENCH -> text("upgrade", name, level, "next" to locale.text(state.bench + 1))
-            else -> text("craft", name)
-        }
-        val rows = mutableListOf(title)
-        fun resource(key: String, cost: Int, have: Int) {
+        val gear = reading.gear
+        val rows = mutableListOf(text("name.${gear.name.lowercase()}"))
+        fun resource(key: String, icon: Component, cost: Int, have: Int) {
             if (cost == 0) return
-            rows += text(if (have < cost) "short" else "cost", "resource" to text("resource.$key"),
-                "cost" to locale.text(cost), "have" to locale.text(have), "missing" to locale.text(cost - have))
+            val stock = locale.text(have).color(TextColor.color(if (have < cost) DENIED.asRGB() else SUCCESS.asRGB()))
+            rows += text("stock", "icon" to icon, "resource" to text("resource.$key"),
+                "have" to stock, "cost" to locale.text(cost))
         }
-        resource("points", gear.pointCost(state.bench), state.points)
-        resource("copper", gear.copper, state.copper)
-        resource("powder", gear.powder, state.powder)
-        resource("iron", gear.iron, state.iron)
+        resource("points", ZombiesHudIcons.points, gear.pointCost(0), reading.points)
+        resource("copper", ZombiesHudIcons.copper, gear.copper, reading.copper)
+        resource("powder", ZombiesHudIcons.powder, gear.powder, reading.powder)
+        resource("iron", ZombiesHudIcons.iron, gear.iron, reading.iron)
         return Component.join(JoinConfiguration.newlines(), rows)
     }
 
     fun forget(id: UUID) {
         val view = viewers.remove(id) ?: return
         view.label?.remove()
-        view.samples.values.forEach { it.forEach(PacketDisplay::remove) }
-        cabinet.forEach { it.hideFrom(id) }
+        view.samples.values.forEach { it.parts.forEach(PacketDisplay::remove) }
+        table.forEach { it.hideFrom(id) }
         if (view.player.isOnline) inputs.forEach { view.player.hideEntity(plugin, it) }
-        if (viewers.isEmpty()) clearCabinet()
+        if (viewers.isEmpty()) clearTable()
     }
 
-    private fun clearCabinet() {
+    private fun clearTable() {
         inputs.forEach(Entity::remove)
         inputs.clear()
-        cabinet.forEach(PacketDisplay::remove)
-        cabinet.clear()
+        table.forEach(PacketDisplay::remove)
+        table.clear()
     }
 
     override fun close() {
         closed = true
         viewers.keys.toList().forEach(::forget)
-        clearCabinet()
+        clearTable()
     }
 
     private companion object {
         val READY = Color.fromRGB(0xF9B851)
+        val UNAVAILABLE = Color.fromRGB(0xFFBE6B)
         val DENIED = Color.fromRGB(0xFF8468)
         val SUCCESS = Color.fromRGB(0x8AE68F)
     }

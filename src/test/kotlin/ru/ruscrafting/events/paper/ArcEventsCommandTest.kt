@@ -283,7 +283,8 @@ class ArcEventsCommandTest : StringSpec({
         zombiesCommand.onCommand(player, command, "arcevents", start) shouldBe true
         verify(exactly = 1) { locale.render("command.no-permission", player, emptyMap()) }
         every { player.hasPermission("arcevents.admin") } returns true
-        every { zombiesService.isBuilderZombiesWorld(player) } returns false
+        every { zombiesService.canUseBuilderZombies(player) } returns false
+        every { zombiesService.builderZombiesGuestNames(player) } returns emptyList()
         zombiesCommand.onCommand(console, command, "arcevents", start) shouldBe true
         zombiesCommand.onCommand(player, command, "arcevents", start + "OtherPlayer") shouldBe true
         verify(exactly = 0) { zombiesService.startZombiesPractice(any(), any()) }
@@ -332,7 +333,7 @@ class ArcEventsCommandTest : StringSpec({
         verify(exactly = 0) { local.startZombiesPractice(any(), any()) }
     }
 
-    "Zombies ready routes only an exact player command and completes only in the builder world" {
+    "Zombies consent routes exact player commands without exposing invitation tokens in completion" {
         val player = mockk<Player>(relaxed = true) {
             every { isOnline } returns true
             every { hasPermission("arcevents.play") } returns true
@@ -346,65 +347,81 @@ class ArcEventsCommandTest : StringSpec({
             { CompletableFuture.completedFuture(Result.success(Unit)) })
         val ready = arrayOf("zombies", "READY")
 
-        every { service.isBuilderZombiesWorld(player) } returns false
+        every { service.canUseBuilderZombies(player) } returns false
         zombiesCommand.onTabComplete(player, command, "events", arrayOf("zombies", "")) shouldBe emptyList()
-        every { service.isBuilderZombiesWorld(player) } returns true
+        every { service.canUseBuilderZombies(player) } returns true
         zombiesCommand.onTabComplete(player, command, "events", arrayOf("zombies", "Re")) shouldBe listOf("ready")
+        zombiesCommand.onTabComplete(player, command, "events", arrayOf("zombies", "accept", "")) shouldBe emptyList()
         zombiesCommand.onTabComplete(console, command, "events", arrayOf("zombies", "")) shouldBe emptyList()
 
         zombiesCommand.onCommand(player, command, "events", arrayOf("zombies")) shouldBe true
         zombiesCommand.onCommand(player, command, "events", ready) shouldBe true
         zombiesCommand.onCommand(player, command, "events", ready + "extra") shouldBe true
         zombiesCommand.onCommand(console, command, "events", ready) shouldBe true
+        zombiesCommand.onCommand(player, command, "events", arrayOf("zombies", "accept", "id")) shouldBe true
+        zombiesCommand.onCommand(player, command, "events", arrayOf("zombies", "DECLINE", "id")) shouldBe true
+        zombiesCommand.onCommand(player, command, "events", arrayOf("zombies", "accept", "id", "extra")) shouldBe true
         verify(exactly = 1) { menu.openRoot(player, EventsView.Arcade(EventMode.ZOMBIES)) }
         verify(exactly = 1) { service.toggleBuilderZombiesReady(player) }
+        verify(exactly = 1) { service.answerBuilderInvitation(player, "id", true) }
+        verify(exactly = 1) { service.answerBuilderInvitation(player, "id", false) }
         verify(exactly = 1) { locale.render("command.player-only", console, emptyMap()) }
     }
 
-    "Zombies practice resolves up to two distinct exact guests only in the builder world" {
+    "Zombies practice completes visible guests without duplicates and accepts the admin name once" {
         val tester = mockk<Player>(relaxed = true) {
             every { isOnline } returns true
             every { uniqueId } returns java.util.UUID.randomUUID()
+            every { name } returns "Tester"
             every { hasPermission("arcevents.play") } returns true
-            every { hasPermission("arcevents.admin") } returns true
         }
         val guest = mockk<Player> { every { uniqueId } returns java.util.UUID.randomUUID() }
         val second = mockk<Player> { every { uniqueId } returns java.util.UUID.randomUUID() }
+        val hidden = mockk<Player>()
         val console = mockk<ConsoleCommandSender>(relaxed = true) { every { hasPermission("arcevents.admin") } returns true }
         val zombiesService = mockk<ArcEventsService>()
         val locale = mockk<ArcEventsLocale>(relaxed = true)
         val zombiesCommand = ArcEventsCommand(plugin, zombiesService, mockk(), mockk(), locale, { settings },
             { CompletableFuture.completedFuture(Result.success(Unit)) })
         val start = arrayOf("admin", "zombies", "start", "HARD")
-        every { plugin.server.getPlayerExact("Tester") } returns tester
         every { plugin.server.getPlayerExact("Other") } returns null
         every { plugin.server.getPlayerExact("OtherPlayer") } returns guest
         every { plugin.server.getPlayerExact("ReadyGuest") } returns second
-        every { zombiesService.isBuilderZombiesWorld(tester) } returns false
+        every { plugin.server.getPlayerExact("HiddenGuest") } returns hidden
+        every { tester.canSee(guest) } returns true
+        every { tester.canSee(second) } returns true
+        every { tester.canSee(hidden) } returns false
+        zombiesCommand.onTabComplete(tester, command, "events", start + "") shouldBe emptyList()
+        every { tester.hasPermission("arcevents.admin") } returns true
+        every { zombiesService.canUseBuilderZombies(tester) } returns false
+        every { zombiesService.builderZombiesGuestNames(tester) } returns emptyList()
 
         zombiesCommand.onCommand(tester, command, "events", start + "OtherPlayer") shouldBe true
         zombiesCommand.onTabComplete(tester, command, "events", start + "ot") shouldBe emptyList()
         verify(exactly = 1) { locale.render("debug.reason.builder-area-unavailable", tester, emptyMap()) }
-        every { zombiesService.isBuilderZombiesWorld(tester) } returns true
-        every { zombiesService.builderZombiesReadyNames(tester) } returns listOf("OtherPlayer", "ReadyGuest")
+        every { zombiesService.canUseBuilderZombies(tester) } returns true
+        every { zombiesService.builderZombiesGuestNames(tester) } returns listOf("OtherPlayer", "ReadyGuest")
         zombiesCommand.onTabComplete(tester, command, "events", start + "ot") shouldBe listOf("OtherPlayer")
-        zombiesCommand.onTabComplete(tester, command, "events", start + arrayOf("OtherPlayer", "")) shouldBe listOf("ReadyGuest")
+        zombiesCommand.onTabComplete(tester, command, "events", start + arrayOf("otherPLAYER", "")) shouldBe listOf("ReadyGuest")
+        zombiesCommand.onTabComplete(tester, command, "events", start + arrayOf("OtherPlayer", "ReadyGuest", "")) shouldBe emptyList()
+        zombiesCommand.onTabComplete(tester, command, "events", start + arrayOf("tester", "OtherPlayer", "")) shouldBe listOf("ReadyGuest")
         zombiesCommand.onCommand(tester, command, "events", start + "Other") shouldBe true
-        zombiesCommand.onCommand(tester, command, "events", start + "Tester") shouldBe true
-        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "OtherPlayer")) shouldBe true
+        zombiesCommand.onCommand(tester, command, "events", start + "HiddenGuest") shouldBe true
+        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "otherplayer")) shouldBe true
         zombiesCommand.onCommand(console, command, "events", start + "OtherPlayer") shouldBe true
-        verify(exactly = 1) { locale.render("debug.reason.player-not-found", tester, emptyMap()) }
-        verify(exactly = 2) { locale.render("debug.reason.invalid-argument", tester, emptyMap()) }
+        verify(exactly = 2) { locale.render("debug.reason.player-not-found", tester, emptyMap()) }
+        verify(exactly = 1) { locale.render("debug.reason.invalid-argument", tester, emptyMap()) }
         verify(exactly = 1) { locale.render("command.player-only", console, emptyMap()) }
         verify(exactly = 0) { zombiesService.startZombiesPractice(any(), any(), any()) }
 
         every { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest)) } returns
             CompletableFuture.completedFuture(DebugMutationResult.APPLIED)
         zombiesCommand.onCommand(tester, command, "events", start + "OtherPlayer") shouldBe true
-        verify(exactly = 1) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest)) }
+        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "tEsTeR")) shouldBe true
+        verify(exactly = 2) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest)) }
         every { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest, second)) } returns
             CompletableFuture.completedFuture(DebugMutationResult.APPLIED)
-        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "ReadyGuest")) shouldBe true
+        zombiesCommand.onCommand(tester, command, "events", start + arrayOf("OtherPlayer", "ReadyGuest", "Tester")) shouldBe true
         verify(exactly = 1) { zombiesService.startZombiesPractice(tester, ZombiesDifficulty.HARD, listOf(guest, second)) }
         verify(exactly = 0) { zombiesService.startZombiesPractice(any(), any()) }
     }

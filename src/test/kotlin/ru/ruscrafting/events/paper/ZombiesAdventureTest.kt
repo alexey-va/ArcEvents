@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import com.destroystokyo.paper.entity.Pathfinder
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
@@ -7,11 +8,14 @@ import io.mockk.every
 import io.mockk.excludeRecords
 import io.mockk.mockk
 import io.mockk.verify
+import io.papermc.paper.event.entity.EntityMoveEvent
 import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.World
+import org.bukkit.attribute.Attribute
+import org.bukkit.attribute.AttributeInstance
 import org.bukkit.block.BlockFace
 import org.bukkit.block.BlockState
 import org.bukkit.block.data.BlockData
@@ -21,6 +25,8 @@ import org.bukkit.entity.Entity
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.entity.Zombie
+import org.bukkit.event.entity.EntityTargetEvent
+import org.bukkit.event.entity.EntityTargetLivingEntityEvent
 import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerToggleSneakEvent
 import org.bukkit.potion.PotionEffectType
@@ -55,9 +61,22 @@ class ZombiesAdventureTest : StringSpec({
             val area = requireNotNull(f.builderArea)
             val game = f.game
             game.start()
+            f.inventory[0]?.isEmpty shouldBe false
+            f.inventory[1] shouldBe null
+            val guest = requireNotNull(f.teammate)
+            every { guest.location } returns f.at.clone().add(1.0, 0.0, 0.0)
+            repeat(5) {
+                f.now += 1_000
+                f.at.yaw += 36f
+                f.at.y += if (it % 2 == 0) .1 else -.1
+                game.tick()
+                game.tickEffects()
+            }
+            f.mobs.isEmpty() shouldBe true
+            f.at.x += .7
             game.tick()
             val guards = f.mobs.associateWith { it.location }
-            guards.isNotEmpty() shouldBe true
+            guards.size shouldBe 1
             guards.values.all { it.x > f.at.x && it.distanceSquared(f.at) >= 64 } shouldBe true
             f.now = 90_000
             game.tickEffects()
@@ -65,7 +84,11 @@ class ZombiesAdventureTest : StringSpec({
             game.director.phase shouldBe ZombiesPhase.TUNNEL
             game.director.pending shouldBe 0
             val sentry = f.mobs.first()
-            (sentry.location != guards.getValue(sentry)) shouldBe true
+            val idleTarget = EntityTargetLivingEntityEvent(sentry, guest, org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_PLAYER)
+            game.handleTarget(idleTarget) shouldBe true
+            idleTarget.isCancelled shouldBe true
+            verify { sentry.pathfinder.moveTo(any<Pathfinder.PathResult>(), 1.0) }
+            verify(exactly = 0) { sentry.teleport(any<Location>()) }
             every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
             sentry.teleport(f.at.clone().add(1.0, 0.0, 0.0))
             game.tick()
@@ -81,7 +104,6 @@ class ZombiesAdventureTest : StringSpec({
             f.at = area.point(-6, 70, -32)
             game.tick()
             game.director.phase shouldBe ZombiesPhase.TUNNEL
-            val guest = requireNotNull(f.teammate)
             every { guest.location } returns area.point(41, 70, -32)
             f.at = area.point(70, 70, -18)
             game.tick()
@@ -115,7 +137,7 @@ class ZombiesAdventureTest : StringSpec({
             val area = requireNotNull(f.builderArea)
             val game = f.game
             game.start()
-            f.at = area.point(74, 70, -17)
+            f.at = area.point(74, 70, -15)
             every { f.player.getAttribute(org.bukkit.attribute.Attribute.ENTITY_INTERACTION_RANGE) } returns null
             every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
             game.tick()
@@ -123,7 +145,7 @@ class ZombiesAdventureTest : StringSpec({
             game.director.phase shouldBe ZombiesPhase.INTERMISSION
             game.canOpenFieldKit(f.player) shouldBe false
             fun sample(gear: ZombiesGear) {
-                val center = area.point(74, 70, -15).toVector().add(BuilderZombiesBenchModel.centers.getValue(gear))
+                val center = area.point(74, 70, -13).add(0.0, 0.0, -.25).toVector().add(BuilderZombiesBenchModel.centers.getValue(gear))
                 f.at.direction = center.subtract(f.player.eyeLocation.toVector())
                 f.now += 350
                 repeat(2) { game.interact(f.player, null, worldTargetOnly = true) shouldBe true }
@@ -144,9 +166,11 @@ class ZombiesAdventureTest : StringSpec({
             f.at.direction = Vector(0.0, -.5, -1.0)
             game.interact(f.player, null) shouldBe true
             f.inventory[3]?.amount shouldBe 1
-            f.aimAtFloor(0, -2)
+            f.at = area.point(64, 70, -37)
+            f.at.direction = area.point(61, 70, -37).add(0.0, .5, 0.0).toVector().subtract(f.player.eyeLocation.toVector())
             f.now += 350
-            game.interact(f.player, null) shouldBe true
+            game.tickEffects()
+            game.interact(f.player, null, worldTargetOnly = true) shouldBe true
             f.inventory[3] shouldBe null
             game.director.players.getValue(f.player.uniqueId) shouldBe paid
             game.debugStatus().contains("barriers=1") shouldBe true
@@ -252,28 +276,37 @@ class ZombiesAdventureTest : StringSpec({
             f.game.ownsBuilderMob(unknown) shouldBe false
             f.game.isFirearmTarget(outsider, mob, f.match.toString()) shouldBe false
             f.game.isFirearmTarget(f.player, mob, f.match.toString()) shouldBe true
-            verify(exactly = 1) { mob.setAI(false) }
-            verify(exactly = 1) { mob.setNoPhysics(true) }
+            verify(exactly = 0) { mob.setAI(false) }
+            verify(exactly = 0) { mob.setNoPhysics(true) }
+            verify(exactly = 0) { mob.setGravity(false) }
+            verify(exactly = 1) { mob.server.mobGoals.removeAllGoals(mob) }
+            verify(exactly = 1) { mob.despawnInPeacefulOverride = net.kyori.adventure.util.TriState.FALSE }
             verify(exactly = 1) { mob.isVisibleByDefault = false }
             verify(exactly = 1) { f.player.showEntity(any(), mob) }
             verify(exactly = 0) { outsider.showEntity(any(), mob) }
             f.game.tickEffects()
-            (mob.location.distanceSquared(f.at) < initial) shouldBe true
+            verify(exactly = 1) { mob.target = f.player }
+            val pathfinder = mob.pathfinder
+            verify(exactly = 1) { pathfinder.moveTo(any<Pathfinder.PathResult>(), 1.0) }
+            verify(exactly = 0) { mob.teleport(any<Location>()) }
 
             f.game.debugGrant(f.player) shouldBe true
-            f.aimAtFloor(2, 0)
-            val placement = f.block(f.at.blockX + 2, f.at.blockY, f.at.blockZ)
+            f.at = area.point(64, 70, -37)
+            val gate = area.point(61, 70, -37)
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
+            f.at.direction = gate.clone().add(0.0, .5, 0.0).toVector().subtract(f.player.eyeLocation.toVector())
+            val placement = f.block(gate.blockX, gate.blockY, gate.blockZ)
             placement.seed(Material.STONE_PRESSURE_PLATE)
             f.game.debugGear(f.player, ZombiesGear.WALL) shouldBe false
             placement.seed(Material.AIR)
             f.game.debugGear(f.player, ZombiesGear.WALL) shouldBe true
-            f.game.debugGear(f.player, ZombiesGear.BENCH) shouldBe true
-            f.game.debugGear(f.player, ZombiesGear.BENCH) shouldBe true
-            f.aimAtFloor(0, -2)
+            f.game.debugGear(f.player, ZombiesGear.BENCH) shouldBe false
+            f.at = area.point(59, 70, -27)
+            f.at.direction = area.point(57, 70, -27).add(0.0, .5, 0.0).toVector().subtract(f.player.eyeLocation.toVector())
             f.game.debugGear(f.player, ZombiesGear.TURRET) shouldBe true
             every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
             every { f.world.rayTrace(any<Location>(), any(), any<Double>(), FluidCollisionMode.NEVER, true, .1, any()) } returns null
-            f.game.debugGear(f.player, ZombiesGear.HE) shouldBe true
+            f.game.debugGear(f.player, ZombiesGear.HE) shouldBe false
 
             f.game.debugAirdrop() shouldBe true
             f.game.debugAirdrop() shouldBe false
@@ -281,6 +314,7 @@ class ZombiesAdventureTest : StringSpec({
             f.game.tickEffects()
             val before = f.game.director.players.getValue(f.player.uniqueId).copper
             val crate = area.dropLocations().first().add(0.0, .4, 0.0)
+            f.at = crate.clone().add(2.0, -.4, 0.0)
             f.at.direction = crate.toVector().subtract(f.player.eyeLocation.toVector())
             f.game.interact(f.player, null) shouldBe true
             f.game.interact(f.player, null) shouldBe true
@@ -295,8 +329,8 @@ class ZombiesAdventureTest : StringSpec({
         }
     }
 
-    "a placed turret advances once per milestone, reuses its displays and leaves with its owner" {
-        withZombieController(multiplayer = true, builder = true) { f ->
+    "a dedicated arena turret advances once per milestone, reuses its displays and leaves with its owner" {
+        withZombieController(multiplayer = true, practice = true) { f ->
             val owner = f.player
             val guest = requireNotNull(f.teammate)
             val game = f.game
@@ -315,13 +349,14 @@ class ZombiesAdventureTest : StringSpec({
             repeat(2) { game.debugGrant(owner) shouldBe true }
             repeat(2) { game.fieldGear(owner, ZombiesGear.BENCH) shouldBe true }
             f.aimAtFloor(0, -2)
+            val existing = f.boards.toList()
             val initial = director.players.getValue(owner.uniqueId)
             game.fieldGear(owner, ZombiesGear.TURRET) shouldBe true
             game.fieldGear(owner, ZombiesGear.TURRET) shouldBe false
             director.players.getValue(owner.uniqueId) shouldBe initial.copy(iron = initial.iron - 4)
             game.turretProgress(guest) shouldBe null
             game.turretProgress(owner) shouldBe TurretProgress(TurretLevel.I, 0)
-            val parts = f.boards.toList()
+            val parts = f.boards.drop(existing.size)
             parts.size shouldBe 8
             val accents = parts.filter { it.blockData.material == Material.COPPER_BLOCK }
             accents.size shouldBe 2
@@ -358,13 +393,54 @@ class ZombiesAdventureTest : StringSpec({
             clearWave(13)
             verify(exactly = 2) { f.locale.render("zombies.field.turret-upgraded", owner, any()) }
             verify(exactly = 0) { f.locale.render("zombies.field.turret-upgraded", guest, any()) }
-            f.boards shouldBe parts
+            f.boards shouldBe existing + parts
             director.players.getValue(owner.uniqueId).iron shouldBe initial.iron - 4
             game.disconnect(owner)
             game.turretProgress(owner) shouldBe null
+            f.blockWrites shouldBe 0
             game.close()
             parts.forEach { verify(exactly = 1) { it.remove() } }
-            f.blockWrites shouldBe 0
+            // Only the dedicated arena restores the original three boards at each window on close.
+            f.blockWrites shouldBe ZombiesArenaGenerator.WINDOWS.size * 3
+        }
+    }
+
+    "private movement and targeting reject strangers and stop following a guest who leaves" {
+        withZombieController(multiplayer = true, builder = true) { f ->
+            val area = requireNotNull(f.builderArea)
+            f.game.start()
+            f.game.debugWave(1) shouldBe true
+            f.game.debugSpawn(ZombieKind.WALKER) shouldBe true
+            val mob = f.mobs.single()
+            val guest = requireNotNull(f.teammate)
+            val stranger = mockk<Player>(relaxed = true)
+            every { stranger.uniqueId } returns UUID.randomUUID()
+            fun target(player: Player) = EntityTargetLivingEntityEvent(mob, player,
+                EntityTargetEvent.TargetReason.CLOSEST_PLAYER).also { f.game.handleTarget(it) shouldBe true }
+            target(guest).isCancelled shouldBe false
+            target(stranger).isCancelled shouldBe true
+            val car = area.wrecks.vehicles.first().anchor
+            val nearby = car.clone().add(4.0, 0.0, 0.0)
+            EntityMoveEvent(mob, nearby, car).also {
+                f.game.handleBuilderMove(it)
+                it.isCancelled shouldBe true
+            }
+            EntityMoveEvent(mob, f.at, f.at.clone().add(.1, 0.0, .1)).also {
+                f.game.handleBuilderMove(it)
+                it.isCancelled shouldBe false
+            }
+            val recycled = mockk<Zombie>(relaxed = true)
+            every { recycled.uniqueId } returns mob.uniqueId
+            EntityMoveEvent(recycled, nearby, car).also {
+                f.game.handleBuilderMove(it)
+                it.isCancelled shouldBe false
+            }
+            mob.target = guest
+            f.game.disconnect(guest)
+            mob.target shouldBe null
+            verify(exactly = 1) { guest.hideEntity(any(), mob) }
+            target(guest).isCancelled shouldBe true
+            target(f.player).isCancelled shouldBe false
         }
     }
 
@@ -373,13 +449,13 @@ class ZombiesAdventureTest : StringSpec({
             f.startWave()
             repeat(2) { f.game.tick() }
             val (walker, runner, armored, _, bloater) = f.mobs
-            val origins = f.mobs.associateWith { it.location }
-            f.game.tickEffects()
-            fun step(mob: Zombie) = origins.getValue(mob).distance(mob.location)
-            (step(walker) > 0) shouldBe true
-            step(runner) shouldBe (step(walker) * 1.5 plusOrMinus 1e-8)
-            (step(bloater) > 0 && step(bloater) < step(walker)) shouldBe true
-            step(armored) shouldBe (step(walker) plusOrMinus 1e-8)
+            repeat(2) { f.game.tickEffects() }
+            fun speed(mob: Zombie) = requireNotNull(mob.getAttribute(Attribute.MOVEMENT_SPEED)).baseValue
+            (speed(walker) > 0) shouldBe true
+            speed(runner) shouldBe (speed(walker) * 1.5 plusOrMinus 1e-8)
+            (speed(bloater) > 0 && speed(bloater) < speed(walker)) shouldBe true
+            speed(armored) shouldBe (speed(walker) plusOrMinus 1e-8)
+            for (mob in f.mobs) verify { mob.pathfinder.moveTo(any<Pathfinder.PathResult>(), 1.0) }
 
             armored.equipment.helmet?.type shouldBe Material.IRON_HELMET
             armored.equipment.chestplate?.type shouldBe Material.IRON_CHESTPLATE
@@ -686,11 +762,12 @@ class ZombiesAdventureTest : StringSpec({
 private fun withZombieController(
     multiplayer: Boolean = false,
     builder: Boolean = false,
+    practice: Boolean = false,
     test: (ZombieControllerFixture) -> Unit,
 ) {
     MockBukkitTestRuntime.open().use { paper ->
         try {
-            val fixture = ZombieControllerFixture(paper, multiplayer, builder)
+            val fixture = ZombieControllerFixture(paper, multiplayer, builder, practice)
             fixture.game.use { test(fixture) }
         } finally {
             Tasks.reset()
@@ -698,7 +775,8 @@ private fun withZombieController(
     }
 }
 
-private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, multiplayer: Boolean, private val builder: Boolean) {
+private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, multiplayer: Boolean, private val builder: Boolean,
+    practice: Boolean) {
     private val plugin = paper.createSimplePlugin("ZombieControllerTest")
     val world = mockk<World>(relaxed = true)
     val player = mockk<Player>(relaxed = true)
@@ -734,6 +812,7 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         every { world.maxHeight } returns 320
         every { world.entities } returns emptyList()
         every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
+        every { world.getHighestBlockYAt(any<Int>(), any<Int>(), org.bukkit.HeightMap.WORLD_SURFACE) } returns 80
         // A route flood reads thousands of cells. Check every read inside block() without
         // retaining the call and its stack trace for the rest of the test worker's lifetime.
         excludeRecords {
@@ -811,7 +890,7 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
             }
         }
         builderArea = if (builder) BuilderZombiesArea(at.clone()) else null
-        val rules = if (builder) ZombiesRules.forDifficulty(ZombiesDifficulty.HARDCORE) else ZombiesRules()
+        val rules = if (builder || practice) ZombiesRules.forDifficulty(ZombiesDifficulty.HARDCORE) else ZombiesRules()
         game = ZombiesAdventure(plugin, locale, items, firearms, rules, match, world, listOfNotNull(player, teammate),
             active = { true }, isAlive = { true }, revivePlayer = {}, hurt = { target, amount -> hits += target to amount }, killed = { kills++ },
             complete = { completed += it }, clearWeaponState = {}, displays = displays, sounds = { false }, particles = { false },
@@ -825,13 +904,25 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         if (builder) {
             every { mob.equipment } returns requireNotNull(ZombieMock(paper.server, mob.uniqueId).equipment)
             every { mob.getPotionEffect(PotionEffectType.SLOWNESS) } returns null
+            val speed = mockk<AttributeInstance>(relaxed = true)
+            every { mob.getAttribute(Attribute.MOVEMENT_SPEED) } returns speed
+            var movement = 0.0
+            every { speed.baseValue = any() } answers { movement = firstArg() }
+            every { speed.baseValue } answers { movement }
+            every { mob.pathfinder.findPath(any<Location>()) } answers {
+                val destination = firstArg<Location>()
+                mockk<Pathfinder.PathResult> { every { points } returns listOf(point, destination) }
+            }
+            every { mob.pathfinder.moveTo(any<Pathfinder.PathResult>(), 1.0) } returns true
         }
         every { mob.world } returns world
         every { mob.location } answers { point.clone() }
         every { mob.eyeLocation } answers { point.clone().add(0.0, 1.7, 0.0) }
         every { mob.isValid } returns true
         every { mob.isDead } returns false
-        every { mob.target } returns null
+        var target: org.bukkit.entity.LivingEntity? = null
+        every { mob.target } answers { target }
+        every { mob.target = any() } answers { target = firstArg() }
         every { mob.teleport(any<Location>()) } answers { point = firstArg<Location>().clone(); true }
         setup.accept(mob)
         mobs += mob

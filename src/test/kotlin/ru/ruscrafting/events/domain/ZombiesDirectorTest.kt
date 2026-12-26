@@ -180,6 +180,23 @@ class ZombiesDirectorTest : StringSpec({
         classic.players.getValue(first) shouldBe ZombiesSurvivor(points = 1475, selfRevives = 1)
     }
 
+    "the Spawn workshop sells only four useful items and four iron buys an automatic turret without upgrades" {
+        val game = ZombiesDirector(setOf(first), ZombiesRules.forDifficulty(ZombiesDifficulty.EASY), 0, tunnel = true)
+        game.grantSupplies(first, copper = 14, powder = 18, iron = 3, points = 5000) shouldBe true
+        game.buyGear(first, ZombiesGear.TURRET) shouldBe false
+        game.grantSupplies(first, copper = 0, powder = 0, iron = 1) shouldBe true
+        val stocked = game.players.getValue(first)
+        ZombiesGear.entries.filter { game.canBuyGear(first, it) }.toSet() shouldBe
+            setOf(ZombiesGear.WALL, ZombiesGear.WIRE, ZombiesGear.TURRET, ZombiesGear.FRAG)
+        for (old in listOf(ZombiesGear.BENCH, ZombiesGear.HE, ZombiesGear.AP, ZombiesGear.SMOKE)) {
+            game.buyGear(first, old) shouldBe false
+        }
+        game.players.getValue(first) shouldBe stocked
+        game.buyGear(first, ZombiesGear.TURRET) shouldBe true
+        game.buyGear(first, ZombiesGear.TURRET) shouldBe false
+        game.players.getValue(first) shouldBe stocked.copy(iron = 0)
+    }
+
     "gear prices debit exact wallet balances and enforce bench prerequisites atomically" {
         val game = practice(ZombiesDifficulty.EASY, first)
         game.buyGear(first, ZombiesGear.WIRE) shouldBe true

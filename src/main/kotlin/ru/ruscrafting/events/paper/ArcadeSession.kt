@@ -76,7 +76,7 @@ class ArcadeSession(
 
     internal fun start(matchId: UUID, mode: EventMode, entries: List<QueueEntry>, players: List<Player>, rules: ArcadeRules,
         practice: PracticeRoster? = null, zombiesPracticeDifficulty: ZombiesDifficulty? = null,
-        builderArea: BuilderZombiesArea? = null): CompletableFuture<Unit> {
+        builderArea: BuilderZombiesArea? = null, builderAdmissionCurrent: () -> Boolean = { true }): CompletableFuture<Unit> {
         check(current == null)
         require(entries.map { UUID.fromString(it.playerId) }.toSet() == players.map { it.uniqueId }.toSet())
         require(players.distinctBy { it.uniqueId }.size == players.size)
@@ -87,7 +87,7 @@ class ArcadeSession(
         require(practice == null || practice.matchId == matchId && players.singleOrNull()?.uniqueId == practice.ownerId)
         require(zombiesPracticeDifficulty == null || mode == EventMode.ZOMBIES && QueueEntry.isPracticeMatch(matchId))
         require(builderArea == null || zombiesPracticeDifficulty != null && players.size in 1..BuilderZombiesArea.MAX_PLAYERS &&
-            players.all { builderArea.canEnter(it.location) } && arena.spawns.size == players.size)
+            arena.spawns.size == players.size && settings().playerStateMode == PlayerStateMode.PRESERVE)
         val extendedZombiesRound = zombiesPracticeDifficulty != null && zombiesPracticeDifficulty != ZombiesDifficulty.CLASSIC
         val matchRules = if (extendedZombiesRound) rules.copy(roundSeconds = 7_200) else rules
         runtime.start(matchId, mode, entries.map(QueueEntry::queuedPlayer) + practice?.bots.orEmpty(), matchRules,
@@ -97,9 +97,14 @@ class ArcadeSession(
         builderZombiesArea = builderArea
         var mutationAttempted = false
         val preservePlayerState = settings().playerStateMode == PlayerStateMode.PRESERVE
-        fun stillPreparing() = current?.matchId == matchId && current?.phase == MatchPhase.PREPARING && players.all {
-            it.isOnline && (builderArea == null || builderArea.canEnter(it.location))
-        }
+        val originWorlds = builderArea?.let { players.associateWith(Player::getWorld) }
+        fun stillPreparing() = current?.let { live ->
+            live.matchId == matchId && live.phase == MatchPhase.PREPARING && players.all { player ->
+                player.isOnline && (builderArea == null || live.participants[player.uniqueId]?.status == ParticipantStatus.RESERVED)
+            }
+        } == true
+        fun beforeBuilderTransfer() = stillPreparing() && builderAdmissionCurrent() &&
+            originWorlds?.all { (player, world) -> player.world === world } != false
         val applyPlayer: (IndexedValue<Player>) -> Unit = apply@{ (slot, player) ->
             val preparing = current?.takeIf { it.matchId == matchId && it.phase == MatchPhase.PREPARING } ?: return@apply
             if (!player.isOnline || preparing.participants[player.uniqueId]?.status != ParticipantStatus.RESERVED) return@apply
@@ -131,6 +136,7 @@ class ArcadeSession(
         val mutatePlayers: () -> CompletableFuture<Unit> = {
             // At most three local players. Do not leave an early arrival unarmed across capture ticks.
             if (work == null || builderArea != null) {
+                check(builderArea == null || beforeBuilderTransfer()) { "The builder practice roster changed during capture" }
                 players.withIndex().forEach(applyPlayer)
                 CompletableFuture.completedFuture(Unit)
             } else {
@@ -147,7 +153,8 @@ class ArcadeSession(
                 BreachArena.checkLayout(arena, requireNotNull(plugin.server.getWorld(arena.world)))
             }
             if (preservePlayerState) escrow.commitThenMutateStagesAsync(matchId, players,
-                entries.associate { UUID.fromString(it.playerId) to it.originServer }, clock(), ::stillPreparing,
+                entries.associate { UUID.fromString(it.playerId) to it.originServer }, clock(),
+                if (builderArea == null) ::stillPreparing else ::beforeBuilderTransfer,
             ) { mutatePlayers() }.thenApply { Unit } else mutatePlayers()
         }.getOrElse { CompletableFuture.failedFuture(it) }
         return operation.handle { _, failure -> failure }.thenCompose { failure -> onMain {
@@ -161,7 +168,7 @@ class ArcadeSession(
                 }
                 throw failure
             }
-            check(stillPreparing()) { "Arcade preparation superseded" }
+            check(stillPreparing() && players.all { builderArea?.contains(it.location) != false }) { "Arcade preparation superseded" }
             if (mode == EventMode.FISHING) requireNotNull(fishing).prepareAsync()
             else CompletableFuture.completedFuture(Unit)
         } }.thenCompose { it }
@@ -771,6 +778,7 @@ class ArcadeSession(
         val winners = match.winners.mapNotNull { match.participants[it]?.playerName }.sorted().joinToString(", ")
         online().forEach { player ->
             clearWeaponState(player.uniqueId)
+            if (match.mode == EventMode.ZOMBIES) removeHud(player)
             if (finishedBreach != null) {
                 removeHud(player)
                 finishedBreach.result(match, player)
@@ -840,11 +848,28 @@ class ArcadeSession(
     }
 
     private fun updateHud(match: ArcadeMatch) {
+        val ui = settings().ui
+        fun publish(player: Player, text: Component, progress: Float, color: BossBar.Color): BossBar {
+            val bar = bars.getOrPut(player.uniqueId) {
+                BossBar.bossBar(text, progress, color, BossBar.Overlay.PROGRESS).also(player::showBossBar)
+            }
+            if (bar.name() != text) bar.name(text)
+            if (bar.progress() != progress) bar.progress(progress)
+            return bar
+        }
         online().forEach { player ->
+            if (match.mode == EventMode.ZOMBIES && match.phase != MatchPhase.COUNTDOWN) {
+                val adventure = zombies
+                if (ui.bossBar && match.phase == MatchPhase.ACTIVE && adventure != null) {
+                    // In the server pack only white progress bars have a transparent track.
+                    publish(player, adventure.hud(player), adventure.progress(), BossBar.Color.WHITE)
+                } else removeHud(player)
+                return@forEach
+            }
             val state = match.participants.getValue(player.uniqueId)
             if (match.mode == EventMode.FISHING && match.phase == MatchPhase.ACTIVE) {
                 hud.updateFishingSidebar(player, fishingAdventure(player)?.snapshot(), secondsRemaining())
-                if (settings().ui.scoreboard) {
+                if (ui.scoreboard) {
                     removeHud(player)
                     return@forEach
                 }
@@ -855,14 +880,11 @@ class ArcadeSession(
             val text = if (match.mode == EventMode.BREACH) requireNotNull(breach).hud(match, player, secondsRemaining())
                 else if (match.phase == MatchPhase.COUNTDOWN) locale.render("arcade.countdown", player, values)
                 else if (match.mode == EventMode.CROWN) requireNotNull(crown).hud(match, player, clock(), secondsRemaining())
-                else if (match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE) zombies?.hud(player)
-                ?: locale.render("arcade.zombies-hud", player, values)
-                else if (match.mode == EventMode.FISHING && match.phase == MatchPhase.ACTIVE && !settings().ui.scoreboard) fishing?.hud()
+                else if (match.mode == EventMode.FISHING && match.phase == MatchPhase.ACTIVE && !ui.scoreboard) fishing?.hud()
                 ?: locale.render("arcade.fishing-hud", player, values)
                 else if (match.mode == EventMode.DISASTERS) locale.render("arcade.disasters-hud", player, values + ("hazard" to hazardName(player)))
                 else locale.render("arcade.${match.mode.id}-hud", player, values)
-            if (settings().ui.bossBar) {
-                val bar = bars.getOrPut(player.uniqueId) { BossBar.bossBar(text, 1f, if (match.mode == EventMode.FISHING) BossBar.Color.BLUE else BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS).also(player::showBossBar) }
+            if (ui.bossBar) {
                 val duration = when {
                     match.breach?.stage == BreachStage.ARMED -> BreachState.ARMED_SECONDS
                     match.phase == MatchPhase.COUNTDOWN || match.breach?.stage == BreachStage.READY -> match.rules.countdownSeconds
@@ -870,12 +892,17 @@ class ArcadeSession(
                         if (match.disasterActive) match.rules.disasterSeconds else match.rules.intermissionSeconds
                     } else match.rules.roundSeconds
                 }
-                bar.name(text).progress(when {
+                val progress = when {
                     match.mode == EventMode.CROWN && match.phase == MatchPhase.ACTIVE ->
                         (match.crownHolder?.let { match.participants.getValue(it).score } ?: 0).toFloat() / CrownHunt.TARGET
-                    match.mode == EventMode.ZOMBIES && match.phase == MatchPhase.ACTIVE -> zombies?.progress() ?: 0f
                     else -> (secondsRemaining().toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
-                })
+                }
+                val color = when (match.mode) {
+                    EventMode.ZOMBIES -> BossBar.Color.WHITE
+                    EventMode.FISHING -> BossBar.Color.BLUE
+                    else -> BossBar.Color.YELLOW
+                }
+                val bar = publish(player, text, progress, color)
                 if (match.breach != null) bar.color(when {
                     match.breach.stage == BreachStage.ARMED -> BossBar.Color.RED
                     match.breach.team(player.uniqueId) == BreachTeam.AZURE -> BossBar.Color.BLUE
@@ -886,7 +913,6 @@ class ArcadeSession(
                     DisasterHazard.LIGHTNING -> BossBar.Color.BLUE
                     DisasterHazard.FOG -> BossBar.Color.WHITE
                 })
-                if (match.mode == EventMode.ZOMBIES) bar.color(if (zombies?.director?.phase == ZombiesPhase.WAVE) BossBar.Color.RED else BossBar.Color.YELLOW)
             } else {
                 removeHud(player)
                 if (match.mode == EventMode.BREACH) {

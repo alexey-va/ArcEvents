@@ -15,27 +15,48 @@ import io.mockk.mockk
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.format.ShadowColor
+import net.kyori.adventure.text.format.TextDecoration
 
 class FirearmHitMarkersTest : StringSpec({
     "four ticks in screen space, refreshed by the latest hit only, with no subtitle or shadow" {
         withTitles {
             val first = hit()
             val second = hit(critical = true)
+            val third = hit(critical = true, lethal = true)
             slot.expire(first)
-            packets.size shouldBe 3
+            slot.expire(second)
+            packets.size shouldBe 4
             times(0) shouldBe listOf(0, 3, 1)
-            for ((index, color) in listOf(1 to 0xFFF3DF, 2 to 0xFF8950)) {
+            for ((index, glyph) in listOf(1 to "×", 2 to "✦", 3 to "✖")) {
                 val text = (packets[index] as WrapperPlayServerSetTitleText).title as TextComponent
-                text.content() shouldBe "×"
+                text.content() shouldBe glyph
                 text.font()?.asString() shouldBe "arc:hit_marker"
                 text.shadowColor() shouldBe ShadowColor.none()
-                text.color()?.value() shouldBe color
+                text.color()?.value() shouldBe 0xFFFFFF
+                text.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
+                text.decoration(TextDecoration.BOLD) shouldBe TextDecoration.State.FALSE
             }
-            slot.expire(second)
+            slot.expire(third)
             slot.release()
-            packets.size shouldBe 5
-            (packets[3] as WrapperPlayServerClearTitles).reset shouldBe false
-            times(4) shouldBe listOf(10, 70, 20)
+            packets.size shouldBe 6
+            (packets[4] as WrapperPlayServerClearTitles).reset shouldBe false
+            times(5) shouldBe listOf(10, 70, 20)
+        }
+    }
+
+    "a high ping extends only the grace after a foreign title and never delays a fresh connection" {
+        withTitles {
+            slot.expire(hit(pingMillis = 1_000))
+            times(0) shouldBe listOf(0, 3, 1)
+            slot.times(0, 20, 0)
+            slot.title()
+            advance(26)
+            hit(pingMillis = 1_000)
+            packets.size shouldBe 4
+            advance(1)
+            slot.expire(hit(pingMillis = 1_000))
+            times(4) shouldBe listOf(0, 3, 1)
+            times(7) shouldBe listOf(0, 20, 0)
         }
     }
 
@@ -123,7 +144,8 @@ private class Titles {
     private var now = -1_000_000_000L
     val slot = HitTitleSlot(packets::add) { now }
 
-    fun hit(critical: Boolean = false) = Any().also { slot.flash(it, critical) }
+    fun hit(critical: Boolean = false, lethal: Boolean = false, pingMillis: Int = 0) =
+        Any().also { slot.flash(it, critical, lethal, pingMillis) }
     fun advance(ticks: Int) { now += ticks * 50_000_000L }
     fun times(index: Int) = (packets[index] as WrapperPlayServerSetTitleTimes).run {
         listOf(fadeInTicks, stayTicks, fadeOutTicks)

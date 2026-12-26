@@ -13,10 +13,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleSubtitle
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleText
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetTitleTimes
-import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.ShadowColor
-import net.kyori.adventure.text.format.TextColor
 import org.bukkit.entity.Player
 import ru.arc.core.LifecycleTaskScope
 import java.util.concurrent.CompletableFuture
@@ -36,12 +33,14 @@ internal class FirearmHitMarkers(private val tasks: LifecycleTaskScope, private 
 
     private fun slot(user: User) = slots.computeIfAbsent(user) { HitTitleSlot(it::sendPacketSilently) }
 
-    fun show(player: Player, critical: Boolean) {
-        if (closed) return
+    fun show(player: Player, critical: Boolean, lethal: Boolean = false) {
+        if (closed || !player.isOnline) return
         val user = PacketEvents.getAPI().playerManager.getUser(player) ?: return
+        val current = slot(user)
+        val ping = player.ping
         val token = Any()
         if (tasks.runLater(HitTitleSlot.TICKS) { onChannel(user) { slots[user]?.expire(token) } } == null) return
-        onChannel(user) { if (!closed) slot(user).flash(token, critical) }
+        onChannel(user) { if (!closed && slots[user] === current) current.flash(token, critical, lethal, ping) }
     }
 
     override fun onPacketSend(event: PacketSendEvent) {
@@ -103,15 +102,22 @@ internal class HitTitleSlot(
     }
 
     private var saved = Times()
-    private var titleEnd = now() - GRACE_NS
+    private var titleEnd: Long? = null
     private var stagedSubtitle = false
     private var owner: Any? = null
 
-    fun flash(token: Any, critical: Boolean) {
-        if (stagedSubtitle || now() - titleEnd < GRACE_NS) return
+    fun flash(token: Any, critical: Boolean, lethal: Boolean = false, pingMillis: Int = 0) {
+        // Leave an extra one-way delay after a foreign title, capped for exceptional RTTs.
+        // Our own duration is in client ticks and does not grow with latency.
+        val grace = GRACE_NS + pingMillis.coerceIn(0, 500) * 500_000L
+        if (stagedSubtitle || titleEnd?.let { now() - it < grace } == true) return
         if (owner == null) send(WrapperPlayServerSetTitleTimes(0, TICKS.toInt() - 1, 1))
         owner = token
-        send(WrapperPlayServerSetTitleText(if (critical) CRITICAL_CROSS else CROSS))
+        send(WrapperPlayServerSetTitleText(when {
+            lethal -> ZombiesHudIcons.lethalHit
+            critical -> ZombiesHudIcons.headHit
+            else -> ZombiesHudIcons.bodyHit
+        }))
     }
 
     fun expire(token: Any) {
@@ -135,7 +141,7 @@ internal class HitTitleSlot(
     fun subtitle(text: Component) {
         release()
         // A subtitle may arrive before its title. A hit must never reveal or discard it.
-        stagedSubtitle = text != Component.empty() && now() - titleEnd >= 0
+        stagedSubtitle = text != Component.empty() && titleEnd?.let { now() - it < 0 } != true
     }
 
     fun times(fadeIn: Int, stay: Int, fadeOut: Int) {
@@ -143,7 +149,7 @@ internal class HitTitleSlot(
         saved = Times(if (fadeIn < 0) saved.fadeIn else fadeIn, if (stay < 0) saved.stay else stay,
             if (fadeOut < 0) saved.fadeOut else fadeOut)
         val time = now()
-        if (time - titleEnd < 0) titleEnd = time + saved.duration
+        if (titleEnd?.let { time - it < 0 } == true) titleEnd = time + saved.duration
     }
 
     fun clear(reset: Boolean) {
@@ -151,7 +157,7 @@ internal class HitTitleSlot(
             owner = null
             saved = Times()
         } else release()
-        titleEnd = now() - GRACE_NS
+        titleEnd = null
         stagedSubtitle = false
     }
 
@@ -160,9 +166,5 @@ internal class HitTitleSlot(
         private const val TICK_NS = 50_000_000L
         // Allow two extra client ticks for network and render jitter.
         private const val GRACE_NS = 2 * TICK_NS
-        // The title renderer scales the 2x2 bitmap by four around its own screen-space centre.
-        private val CROSS = Component.text("×", TextColor.color(0xFFF3DF))
-            .font(Key.key("arc:hit_marker")).shadowColor(ShadowColor.none())
-        private val CRITICAL_CROSS = CROSS.color(TextColor.color(0xFF8950))
     }
 }

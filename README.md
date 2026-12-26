@@ -725,35 +725,46 @@ available, with no Vault, premium-token or item reward.
 With the network arena enabled on the ArcEvents host, run `/events admin zombies start <difficulty>`
 with `arcevents.admin`. The existing dedicated Store arena hosts the practice
 and ArcEvents restores the original inventory and position on exit.
-Inside `builder_flat` on Spawn, the command starts a private practice in that world.
-Start alone or invite up to two players anywhere in that world. Each guest runs
-`/events zombies ready`. The administrator can then use
-`/events admin zombies start hardcore Alex Sam`. The sidebar lists the commands.
-The party faces east beside the “старт” sign at (-80, 70, -33), even when
-starting from Creative flight. An absent sign, unsafe landing or blocked
-entrance aborts the start. The seven-second entrance check loads existing chunks
-before player capture. On arrival each player gets a loaded FN, a knife, reserve
-ammunition and a personal night sky. Nine walkers pursue the party in the tunnel.
-Click any of the three highlighted chests or five crates on wrecks. Each disappears
-for its claimant and grants 400 points, one copper, two powder and one iron.
-The stacks appear in the inventory. The map containers stay closed.
+On Spawn, run `/events admin zombies start easy` from any local world.
+Add up to two online guests, as in `/events admin zombies start easy Alex Sam`.
+Tab suggests visible local players. The sender is included once, even if also
+listed. Ready guests can start immediately. Otherwise the invitation lasts
+30 seconds and starts the party when the last guest accepts it. Guests can
+also opt in beforehand with `/events zombies ready`. Leave public queues first.
 
-Cross the yard between burning wrecks and gather inside the building under the H.
-The last survivor through the entrance starts 25 seconds of preparation. Aim at
-a sample on the workbench to see costs and available supplies. Click to craft
-into the hotbar, then right-click to use the item. Failed placements keep the
-item. The bench upgrade applies immediately. Defend the building against waves
-coming from the tunnel. The practice temporarily retains the road chunks and
-restores each participant's previous time on exit.
-Each participant can claim the same landed crate once. The practice uses temporary actors, drops and
-deployable defenses. It leaves the blocks in place and restores each original
-inventory and position. Leave the public queue before starting. An administrator
-can stop practice with `/events admin zombies stop`, and each player can leave
-with `/events leave`, `/home` or `/spawn`. The Spawn practice uses the player's
-local `/cmi spawn` when available.
+Each participant enters `builder_flat` facing east beside the “старт” sign
+at (-80, 70, -33). ArcEvents checks the entrance and loads existing chunks
+before taking player snapshots. An absent sign, unsafe landing or blocked
+entrance aborts the start. Each player gets a loaded FN, reserve ammunition
+and a personal night sky. A half-block horizontal step ends that player's
+grace period. Looking around does not trigger a pursuit. Walkers use native
+pathfinding and collisions in this world, including on Peaceful.
+
+Three highlighted chests and five caches on wrecks each grant 400 points,
+one copper, two powder and one iron once per player. Taking one removes it
+for that player. The underlying map inventory stays closed. Cross the yard
+between the burning wrecks and gather in the building under the H.
+The last survivor through the entrance starts 25 seconds of preparation.
+
+Aim at a workbench sample to see the cost and current stock. Click to craft
+wire, a barricade, a frag grenade or a turret. Take a defence to the matching
+highlighted position and use it. Invalid placements keep the item. The
+automatic turret costs four iron and has 24 shots. The staircase leads to
+the roof emplacement. The weapon case costs 650 points. The anvil adds
+35% of base damage per level for 1,000 / 2,000 / 3,000 points.
+Each player may claim a landed crate once in the open yard. The sidebar
+shows personal stock. The wave title lasts five seconds after a clear.
+See the [practice balance review](docs/economy/zombies-defense-20261226.md).
+
+The practice retains the approach chunks while active. It clears temporary
+actors, drops and defences and restores each player's time, inventory and
+original location on regular exit. The administrator can stop practice with
+`/events admin zombies stop`. Players can use `/events leave`, `/home` or
+`/spawn`. The latter uses local `/cmi spawn` when available.
+
 The available profiles are `classic` (configured rules), `easy` (15 waves),
 `hard` (25), `hardcore` (35) and `insane` (one boss).
-Field turrets start at level I. After two distinct waves cleared since placement
+Dedicated arena field turrets start at level I. After two distinct waves cleared since placement
 they reach level II, and after five they reach III. The dedicated arena field kit shows progress.
 The public queue uses Classic rules. On a configured lab, the existing
 `debug bootstrap zombies <players...>` route also supports these profiles.
@@ -765,12 +776,12 @@ The public queue uses Classic rules. On a configured lab, the existing
 | `spawn <walker\|runner\|brute\|strong\|bloater\|armored\|boss>` | Add a test actor within the active limit |
 | `airdrop` | Start a test flyover and cargo drop |
 | `grant <player>` | Give an active participant a test wallet and supplies |
-| `gear <player> <wire\|wall\|bench\|turret\|he\|ap\|frag\|smoke>` | Run the same action as the in-match workbench |
+| `gear <player> <wire\|wall\|bench\|turret\|he\|ap\|frag\|smoke>` | Use a recipe supported by that practice. Spawn offers wire, wall, turret and frag |
 | `stop` | End practice through normal recovery |
 
 Easy uses only walkers. Hard adds runners at 1.5 times walking speed and slow
 bloaters. Hardcore adds armored zombies that take 25% less regular damage.
-Bloaters burst in a two-block radius on defeat. The field workbench in
+Bloaters burst in a two-block radius on defeat. The dedicated arena field workbench in
 hotbar slot five opens the local equipment menu. Aim at a clear floor tile to
 deploy a barrier or turret. Aim to throw a grenade or fire a shell from
 within four blocks of your turret. Wire slows zombies and a stone barrier

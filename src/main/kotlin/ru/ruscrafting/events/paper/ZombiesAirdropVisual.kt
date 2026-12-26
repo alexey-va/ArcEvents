@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Display
@@ -9,19 +10,23 @@ import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
+import ru.ruscrafting.events.config.ArcEventsLocale
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** A packet-only cargo flyby through the store. The caller owns the landed barrel and its contents. */
+/** In the yard, show only a canopy and its cargo inside the verified clear column. */
 internal class ZombiesAirdropVisual(
     private val displays: PaperPacketDisplays,
     matchId: UUID,
     landing: Location,
     private val startMillis: Long,
+    private val outdoors: Boolean = false,
 ) : AutoCloseable {
     private val landing = landing.clone().apply { yaw = 0f; pitch = 0f }
-    private val frontEntrance = landing.blockZ > 0
+    private val frontEntrance = !outdoors && landing.blockZ > 0
     private val windSign = if (matchId.leastSignificantBits and 1L == 0L) 1f else -1f
     private var recipients = emptySet<UUID>()
     private val audience = displays.createAudienceGroup { it.uniqueId in recipients }
@@ -30,6 +35,7 @@ internal class ZombiesAirdropVisual(
     private val chute = Model(AirdropFlight.canopy, if (frontEntrance) (PI / 2).toFloat() else 0f)
     private var landed = false
     private var closed = false
+    private var nextFrame = 0L
 
     fun tick(now: Long, viewers: Collection<Player>): Boolean {
         if (closed) return landed
@@ -40,13 +46,16 @@ internal class ZombiesAirdropVisual(
             return true
         }
         recipients = viewers.mapTo(mutableSetOf(), Player::getUniqueId)
-        val frame = AirdropFlight.frame(age, frontEntrance, windSign)
+        if (outdoors && now < nextFrame) return false
+        nextFrame = now + 200
+        val frame = if (outdoors) AirdropFlight.outdoorFrame(age, windSign)
+            else AirdropFlight.frame(age, frontEntrance, windSign)
         if (frame.planeScale > 0f) {
             aircraft.move(at(frame.planeX, frame.planeY, frame.planeZ), frame.planeScale, age * .008f)
         } else {
             aircraft.clear()
         }
-        if (age >= AirdropFlight.RELEASE_MS) {
+        if (outdoors || age >= AirdropFlight.RELEASE_MS) {
             val at = at(frame.barrelX, frame.barrelY, frame.barrelZ)
             cargo.move(at)
             if (frame.canopyScale > 0f) chute.move(at.add(0.0, 1.0, 0.0), frame.canopyScale)
@@ -78,10 +87,11 @@ internal class ZombiesAirdropVisual(
                     displays.spawnBlock(anchor, part.material.createBlockData()).also {
                         handles += it
                         it.audienceGroup = audience
-                        it.teleportDuration = 2
-                        it.interpolationDuration = 2
+                        it.teleportDuration = if (outdoors) 4 else 2
+                        it.interpolationDuration = it.teleportDuration
                         it.brightness = Display.Brightness(12, 12)
                         it.pauseWhenNotObserved = false
+                        if (outdoors) it.viewRange = 1.4f
                     }
                 } else handles[index]
                 if (!fresh) handle.teleport(anchor)
@@ -97,6 +107,35 @@ internal class ZombiesAirdropVisual(
             handles.clear()
         }
     }
+}
+
+/** Only the nearest unclaimed crate gets a label. Its viewer and all of its contents are match-private. */
+internal class ZombiesDropGuide(
+    displays: PaperPacketDisplays,
+    private val locale: ArcEventsLocale,
+    val landing: Location,
+    player: Player,
+) : AutoCloseable {
+    private val label = displays.spawnText(landing.clone().add(0.0, 1.9, 0.0), Component.empty()).apply {
+        isVisibleByDefault = false
+        billboard = Display.Billboard.CENTER
+        brightness = Display.Brightness(15, 15)
+        isSeeThrough = true
+        isShadowed = true
+        viewRange = 1.4f
+        showTo(player)
+    }
+
+    fun update(player: Player, remaining: Long) {
+        val distance = player.location.distance(landing).roundToInt()
+        val scale = (distance / 15f).coerceIn(1f, 4f)
+        label.transformation = Transformation(Vector3f(), Quaternionf(), Vector3f(scale), Quaternionf())
+        label.text(locale.render("zombies.field.drop-marker", player, mapOf(
+            "distance" to locale.text(distance), "seconds" to locale.text(ceil(remaining / 1000.0).toInt()),
+        )))
+    }
+
+    override fun close() { label.remove() }
 }
 
 internal object AirdropFlight {
@@ -154,6 +193,13 @@ internal object AirdropFlight {
                     .055f, 1.23f, .055f, roll = side * .52f))
             }
         }
+    }
+
+    fun outdoorFrame(age: Long, windSign: Float): Frame {
+        val u = (age.toFloat() / TOUCHDOWN_MS).coerceIn(0f, 1f)
+        val sway = if (u == 1f) 0f else (.18 * sin(3 * PI * u)).toFloat() * windSign
+        val fold = ((FINISH_MS - age) / (FINISH_MS - TOUCHDOWN_MS).toFloat()).coerceIn(0f, 1f)
+        return Frame(0f, 0f, 0f, 0f, 0f, 12f * (1f - u), sway, fold)
     }
 
     fun frame(age: Long, frontEntrance: Boolean, windSign: Float): Frame {

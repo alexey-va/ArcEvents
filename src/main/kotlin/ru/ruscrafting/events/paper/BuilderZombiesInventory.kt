@@ -17,9 +17,8 @@ internal class BuilderZombiesInventory(
     private val director: ZombiesDirector,
     private val field: ZombiesField,
 ) {
-    // Slots 0–1 hold the weapon and knife, 9–12 are reserved for magazine refills.
-    private val hotbar = listOf(ZombiesGear.WIRE, ZombiesGear.WALL, ZombiesGear.TURRET, ZombiesGear.FRAG,
-        ZombiesGear.SMOKE, ZombiesGear.HE, ZombiesGear.AP)
+    // Slot 0 holds the weapon. Keep 1 free for an empty hand and 9–12 for magazine refills.
+    private val hotbar = ZombiesDirector.BUILDER_GEAR
     private val shown = mutableMapOf<UUID, ZombiesSurvivor>()
     private val usedAt = mutableMapOf<UUID, Long>()
 
@@ -51,8 +50,7 @@ internal class BuilderZombiesInventory(
     fun craft(player: Player, gear: ZombiesGear): Boolean {
         val id = player.uniqueId
         if (!director.canBuyGear(id, gear)) return false
-        if (gear == ZombiesGear.BENCH) return director.buyGear(id, gear)
-        val slot = hotbar.indexOf(gear) + 2
+        val slot = hotbar.indexOf(gear).takeIf { it >= 0 }?.plus(2) ?: return false
         val inventory = player.inventory
         val held = inventory.getItem(slot)?.takeUnless(ItemStack::isEmpty)
         val placing = gear == ZombiesGear.WALL || gear == ZombiesGear.WIRE || gear == ZombiesGear.TURRET
@@ -69,11 +67,7 @@ internal class BuilderZombiesInventory(
             player.sendEventActionBar(locale.render("zombies.pack.full", player))
             return false
         }
-        val hint = when (gear) {
-            ZombiesGear.HE, ZombiesGear.AP -> "fire"
-            ZombiesGear.FRAG, ZombiesGear.SMOKE -> "throw"
-            else -> "place"
-        }
+        val hint = if (gear == ZombiesGear.FRAG) "throw" else "place"
         val crafted = items.zombiesItem(player, match, gear.benchMaterial, (held?.amount ?: 0) + 1,
             "zombies.bench.name.${gear.name.lowercase()}", "zombies.pack.$hint")
         // The inventory is locked and all mutations run synchronously. A failed slot write costs nothing.
@@ -84,6 +78,12 @@ internal class BuilderZombiesInventory(
         }
         refresh(player)
         return true
+    }
+
+    fun heldGear(player: Player): ZombiesGear? {
+        val inventory = player.inventory
+        val slot = inventory.heldItemSlot
+        return hotbar.getOrNull(slot - 2)?.takeIf { matches(inventory.getItem(slot), it) }
     }
 
     fun use(player: Player, now: Long): Boolean {
@@ -101,11 +101,7 @@ internal class BuilderZombiesInventory(
             }
         }
         if (!applied) {
-            val reason = when (gear) {
-                ZombiesGear.HE, ZombiesGear.AP -> "near-turret"
-                ZombiesGear.FRAG, ZombiesGear.SMOKE -> "busy"
-                else -> "floor"
-            }
+            val reason = if (gear == ZombiesGear.FRAG) "busy" else "floor"
             player.sendEventActionBar(locale.render("zombies.pack.$reason", player))
         }
         return true

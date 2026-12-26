@@ -2,9 +2,13 @@ package ru.ruscrafting.events.paper
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import org.bukkit.HeightMap
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.block.BlockFace
+import org.bukkit.block.data.Bisected
 import org.bukkit.block.data.type.Slab
+import org.bukkit.block.data.type.Stairs
 import org.mockbukkit.mockbukkit.block.BlockMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -42,7 +46,9 @@ class BuilderZombiesRouteTest : FunSpec({
             area.atDefensePoint(area.point(74, 78, -17)) shouldBe false
             area.contains(area.point(80, 70, -32)) shouldBe false
             area.contains(area.point(72, 70, -12)) shouldBe false
-            area.usableFloor(area.point(72, 70, -15)) shouldBe false
+            area.usableFloor(area.point(72, 70, -15)) shouldBe true
+            area.usableFloor(area.point(72, 70, -13)) shouldBe false
+            area.usableFloor(area.point(74, 70, -51)) shouldBe false
             area.usableFloor(area.point(76, 70, -14)) shouldBe false
             area.usableFloor(area.point(74, 70, -16)) shouldBe true
 
@@ -68,6 +74,83 @@ class BuilderZombiesRouteTest : FunSpec({
             val fallback = area.spawnLocations(listOf(returning), defense = true)
             fallback.isNotEmpty() shouldBe true
             fallback.all { !area.outsideTunnel(it) && it.distanceSquared(returning) >= 4 } shouldBe true
+        }
+    }
+
+    test("the upper H, the lower room and the gun overlook use distinct levels and a continuous staircase") {
+        withSurvey { area, _ ->
+            val start = area.point(-7, 70, -34)
+            val roof = area.point(74, 79, -17)
+            val overlook = area.point(62, 79, -32)
+            val room = area.point(74, 70, -17)
+            for (at in listOf(roof, overlook, area.point(54, 79, -53), area.point(79, 79, -13))) {
+                area.contains(at.clone().add(0.0, 3.8, 0.0)) shouldBe true
+                area.atDefensePoint(at) shouldBe true
+            }
+            area.contains(area.point(58, 79, -36)) shouldBe false
+            area.contains(area.point(80, 79, -17)) shouldBe false
+            area.contains(area.point(74, 84, -17)) shouldBe false
+            for (target in listOf(roof, overlook, room)) {
+                val party = listOf(target)
+                area.beginDefense(party)
+                repeat(3) { area.refreshRoutes(party); area.hasRoute(start) }
+                check(area.spawnLocations(party, defense = true).isNotEmpty()) { "No wave route to $target" }
+                val route = area.follow(start, target)
+                if (target === room) route.all { it.y == 70.0 } shouldBe true
+                else {
+                    for (n in 1..9) route.any {
+                        it.blockX in 66..68 && it.blockZ == n - 25 && it.blockY == 70 + n
+                    } shouldBe true
+                    route.none { it.blockX in 56..57 && it.blockZ in -21..-13 } shouldBe true
+                }
+            }
+            area.follow(roof, room).any { it.blockY == 74 } shouldBe true
+        }
+    }
+
+    test("a broken stair flight never validates a wave underneath survivors on the roof") {
+        withSurvey { area, world ->
+            val party = listOf(area.point(74, 79, -17))
+            area.beginDefense(party)
+            area.spawnLocations(party, defense = true).isNotEmpty() shouldBe true
+            world.missingStair = -20
+            repeat(3) {
+                area.refreshRoutes(party)
+                area.spawnLocations(party, defense = true) shouldBe emptyList()
+            }
+            world.missingStair = 0
+            area.refreshRoutes(party)
+            area.spawnLocations(party, defense = true).isNotEmpty() shouldBe true
+        }
+    }
+
+    test("approaches spread out in the yard, use the raised landing and avoid private obstacles") {
+        withSurvey { area, _ ->
+            val roof = area.point(74, 79, -17)
+            val room = area.point(74, 70, -17)
+            val at = area.point(12, 70, -32)
+            val lanes = (0..8).map { area.chasePoint(at, roof, it) }
+            lanes.map { it.blockZ }.distinct().size shouldBe 9
+            lanes.all { it.blockX == 30 && it.blockZ in -36..-28 && area.safePathNode(it) } shouldBe true
+            val gates = (0..8).map { area.chasePoint(area.point(51, 70, -32), area.point(62, 79, -32), it) }
+            gates.all { it.blockX == 66 } shouldBe true
+            gates.map { it.blockZ }.toSet() shouldBe (-36..-28).toSet()
+            area.chasePoint(area.point(67, 70, -30), roof, 1) shouldBe area.point(67, 70, -25)
+            area.chasePoint(area.point(67, 70, -25), roof, 1) shouldBe area.point(67, 79, -15)
+            area.chasePoint(area.point(67, 75, -20), room, 1) shouldBe area.point(67, 70, -25)
+            area.chasePoint(roof, room, 1) shouldBe area.point(67, 79, -15)
+            area.safePathNode(area.point(67, 79, -20)) shouldBe false
+            area.safePathNode(area.point(67, 75, -20)) shouldBe true
+            area.safePathNode(area.point(56, 79, -17)) shouldBe false
+            area.allowsMove(area.point(61, 79, -32), .3) shouldBe false
+            area.allowsMove(area.point(74, 70, -14), .3) shouldBe false
+            area.allowsMove(area.point(74, 79, -14), .42) shouldBe true
+            area.allowsMove(area.point(81, 70, -32), .42) shouldBe false
+            for (car in area.wrecks.vehicles) {
+                area.allowsMove(car.anchor.clone().add(-4.0, 0.0, 0.0), car.anchor.clone().add(4.0, 0.0, 0.0), .3) shouldBe false
+                area.safePathNode(car.anchor) shouldBe false
+                area.allowsMove(car.anchor, .3) shouldBe false
+            }
         }
     }
 
@@ -100,7 +183,7 @@ class BuilderZombiesRouteTest : FunSpec({
 private fun BuilderZombiesArea.follow(from: Location, target: Location): List<Location> {
     val steps = mutableListOf(from)
     while (steps.size <= 650) {
-        val next = pursuitStep(steps.last(), target, .25) ?: break
+        val next = routePoint(steps.last(), 1) ?: break
         steps += next
     }
     check(steps.last().distance(target) <= 1.45) { "Stuck at ${steps.last()} from $from towards $target" }
@@ -118,9 +201,15 @@ private class RouteWorld : WorldMock() {
     var reads = 0
     var missingX: Int? = null
     var blocked = emptySet<Pair<Int, Int>>()
+    var missingStair = 0
     private val blocks = mutableMapOf<Material, BlockMock>()
 
     override fun isChunkLoaded(x: Int, z: Int) = x != missingX
+
+    override fun getHighestBlockYAt(x: Int, z: Int, heightMap: HeightMap): Int {
+        check(isChunkLoaded(x shr 4, z shr 4))
+        return 69
+    }
 
     override fun getBlockAt(x: Int, y: Int, z: Int): BlockMock {
         check(isChunkLoaded(x shr 4, z shr 4)) { "Read in a missing chunk at $x $y $z" }
@@ -128,21 +217,26 @@ private class RouteWorld : WorldMock() {
         val cell = when {
             x to z in blocked -> '#'
             x <= -7 -> tunnel.getOrNull(z + 37)?.getOrNull(x + 83) ?: '#'
+            x to z in setOf(16 to -39, 15 to -25, 41 to -44, 48 to -30) -> '.'
             x <= 65 && z !in -37..-27 -> '#'
             x == 63 || x == 65 -> 's'
             x == 64 -> '^'
             else -> '.'
         }
-        val type = when (y) {
-            69 -> if (cell == 's') Material.STONE_BRICK_STAIRS else Material.BLACK_CONCRETE
-            70 -> when (cell) {
+        val incline = x in 66..68 && z in -24..-16
+        val type = when {
+            incline && z != missingStair && y == 70 + z + 24 -> Material.POLISHED_ANDESITE_STAIRS
+            incline && y < 70 + z + 24 -> Material.POLISHED_DEEPSLATE
+            y == 78 && x in 54..79 && !(incline && z >= -22) && x to z !in blocked -> Material.GRASS_BLOCK
+            y == 69 -> if (cell == 's') Material.STONE_BRICK_STAIRS else Material.BLACK_CONCRETE
+            y == 70 -> when (cell) {
                 '#' -> Material.STONE
                 'b' -> Material.COBBLESTONE_SLAB
                 'S' -> Material.OAK_SIGN
                 'r' -> Material.REDSTONE_WIRE
                 else -> Material.AIR
             }
-            73 -> when {
+            y == 73 -> when {
                 x in 63..65 -> Material.IRON_TRAPDOOR
                 cell == '^' -> Material.GLASS_PANE
                 else -> Material.AIR
@@ -151,6 +245,12 @@ private class RouteWorld : WorldMock() {
         }
         return blocks.getOrPut(type) {
             BlockMock(type).apply {
+                if (type == Material.POLISHED_ANDESITE_STAIRS) blockData = (type.createBlockData() as Stairs).apply {
+                    facing = BlockFace.SOUTH
+                    half = Bisected.Half.BOTTOM
+                    shape = Stairs.Shape.STRAIGHT
+                    isWaterlogged = false
+                }
                 if (type == Material.COBBLESTONE_SLAB) blockData = (type.createBlockData() as Slab).apply {
                     this.type = Slab.Type.BOTTOM
                 }

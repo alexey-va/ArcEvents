@@ -42,53 +42,34 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 class FirearmAmmoHudTest : StringSpec({
-    "every magazine state has one lit bar per loaded round without burst-like groups" {
+    "all magazines show two compact localized rows with exact counters and no per-round text" {
         for (language in listOf("ru", "en")) {
             val localized = ammoHudLocale(language)
             val capacities = TttFirearmCatalog.specs.values.map { it.magazineSize }.toSet() + 64
             for (capacity in capacities) for (loaded in 0..capacity) {
-                val state = FirearmAmmoHudState(loaded, capacity, 2304)
-                val text = firearmAmmoHudText(state, localized)
+                val text = firearmAmmoHudText(FirearmAmmoHudState(loaded, capacity, 2304), localized)
                 val lines = plainAmmoHud(text).lines()
-                lines.size shouldBe 4
-                lines[0].contains("$loaded / $capacity") shouldBe true
-                lines[0].contains(if (language == "ru") "патр." else "rounds") shouldBe true
-                lines[1] shouldBe "|".repeat(capacity)
-                val bars = text.children().filter { plainAmmoHud(it) == "|" }
-                bars.count { it.color() != TextColor.color(0x526170) } shouldBe loaded
-                bars.count { it.color() == TextColor.color(0x526170) } shouldBe capacity - loaded
-                lines.last().contains("F") shouldBe true
+                lines.size shouldBe 2
+                lines.first().startsWith("\uE103 $loaded/$capacity  \uE104 2304") shouldBe true
+                lines.first().contains("\uE5B5") shouldBe (loaded < capacity)
+                lines.last() shouldBe if (language == "ru") "🂠 Огонь  🂡 Прицел" else "🂠 Fire  🂡 Aim"
+                listOf("|", "·", "ЛКМ", "ПКМ", "LMB", "RMB", "Shift").none(plainAmmoHud(text)::contains) shouldBe true
                 text.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
-                val bounds = eventActionHudBounds(text)
-                bounds.lineCount shouldBe 4
-                (bounds.pixelWidth <= 200) shouldBe true
+                val bounds = eventActionHudBounds(text, ammunition = true)
+                bounds.lineCount shouldBe 2
+                (bounds.pixelWidth <= 164) shouldBe true
             }
         }
     }
 
-    "low empty reload and Creative preserve truthful counts and discoverable controls" {
+    "depleted ammunition, an absent reserve and unlimited creative ammunition stay distinct" {
         val local = ammoHudLocale("ru")
-        val low = firearmAmmoHudText(FirearmAmmoHudState(2, 48), local)
-        val lit = low.children().filter { plainAmmoHud(it) == "|" }
-        lit.count { it.color() == TextColor.color(0xFFBE6B) } shouldBe 2
-        lit.count { it.color() == TextColor.color(0x526170) } shouldBe 46
-        val empty = plainAmmoHud(firearmAmmoHudText(FirearmAmmoHudState(0, 48), local))
-        empty.startsWith("0 / 48") shouldBe true
-        empty.contains("Пусто") shouldBe true
-        val reload = plainAmmoHud(firearmAmmoHudText(FirearmAmmoHudState(7, 48, reloading = true), local))
-        reload.startsWith("7 / 48") shouldBe true
-        reload.contains("ЛКМ") shouldBe true
-        reload.contains("ПКМ") shouldBe true
-        reload.lines().last().contains("F") shouldBe true
-        reload.lines().last().contains("…") shouldBe true
+        val low = firearmAmmoHudText(FirearmAmmoHudState(2, 48, burstSize = 3), local)
+        plainAmmoHud(low) shouldBe "\uE103 2/48  \uE5B5 Зарядить\n🂠 Огонь  ×3  🂡 Прицел"
+        val empty = plainAmmoHud(firearmAmmoHudText(FirearmAmmoHudState(0, 48, 0), local))
+        empty shouldBe "\uE103 0/48  \uE104 0\nНет патронов"
         val creative = plainAmmoHud(firearmAmmoHudText(FirearmAmmoHudState(0, 48, 0, creative = true), local))
-        creative.lines().size shouldBe 3
-        creative.contains("∞") shouldBe true
-        creative.contains("Без расхода") shouldBe true
-        creative.contains("|") shouldBe false
-        creative.contains("0 / 48") shouldBe false
-        creative.contains("Пусто") shouldBe false
-        creative.contains("F") shouldBe true
+        creative shouldBe "\uE103 ∞ Без расхода\n🂠 Огонь  🂡 Прицел"
         shouldThrow<IllegalArgumentException> { FirearmAmmoHudState(65, 64) }
         shouldThrow<IllegalArgumentException> { FirearmAmmoHudState(0, 0) }
         shouldThrow<IllegalArgumentException> { FirearmAmmoHudState(0, 65) }
@@ -96,22 +77,54 @@ class FirearmAmmoHudTest : StringSpec({
         shouldThrow<IllegalArgumentException> { FirearmAmmoHudState(0, 48, zoom = Float.NaN) }
     }
 
-    "reload progress stays on the control row without changing the displayed ammunition or card width" {
+    "a reload replaces the controls with a single quiet fixed-width progress strip" {
         for (language in listOf("ru", "en")) for (creative in listOf(false, true)) {
             val local = ammoHudLocale(language)
             val state = FirearmAmmoHudState(7, 64, 2304, creative, reloading = true, burstSize = 64)
-            val widths = (0..10).map { step ->
-                val text = firearmAmmoHudText(state.copy(reloadProgress = step / 10.0), local)
+            val widths = (0..8).map { step ->
+                val text = firearmAmmoHudText(state.copy(reloadProgress = step / 8.0), local)
                 val lines = plainAmmoHud(text).lines()
-                lines.size shouldBe if (creative) 3 else 4
-                lines.last().endsWith("■".repeat(10) + "  ×64") shouldBe true
-                if (!creative) lines[1] shouldBe "|".repeat(64)
+                lines.size shouldBe 2
+                lines.last() shouldBe "■".repeat(8)
+                if (!creative) lines.first() shouldBe "\uE103 7/64  \uE104 2304"
                 text.children().filter { it.color() == TextColor.color(0xFFD080) }
-                    .sumOf { plainAmmoHud(it).count { glyph -> glyph == '■' } } shouldBe step
-                eventActionHudBounds(text).pixelWidth
+                    .sumOf { plainAmmoHud(it).length } shouldBe step
+                eventActionHudBounds(text, ammunition = true).pixelWidth
             }
-            (widths.distinct().single() <= 200) shouldBe true
-            plainAmmoHud(firearmAmmoHudText(state, local)).contains("■") shouldBe false
+            (widths.distinct().single() <= 155) shouldBe true
+            plainAmmoHud(firearmAmmoHudText(state, local)).lines().last() shouldBe "■".repeat(8)
+        }
+    }
+
+    "steady counters, scope motion and sub-step reload motion do not parse locale templates" {
+        val f = AmmoHudFixture()
+        f.hud.use { hud ->
+            hud.refresh(f.player)
+            val initial = f.rendered
+            (initial > 0) shouldBe true
+            f.state = f.state!!.copy(zoom = 3f)
+            repeat(5) { hud.refresh(f.player) }
+            f.rendered shouldBe initial
+            verify(exactly = 0) { f.parts.single().text(any()) }
+            f.state = f.state!!.copy(reloading = true, reloadProgress = .25)
+            hud.refresh(f.player)
+            val reload = f.rendered
+            f.state = f.state!!.copy(reloadProgress = .36)
+            hud.refresh(f.player)
+            f.rendered shouldBe reload
+            f.state = f.state!!.copy(reloadProgress = .375)
+            hud.refresh(f.player)
+            (f.rendered > reload) shouldBe true
+            verify(exactly = 2) { f.parts.single().text(any()) }
+            val changed = f.rendered
+            f.generation = Any()
+            hud.refresh(f.player)
+            (f.rendered > changed) shouldBe true
+            val reloaded = f.rendered
+            f.language = java.util.Locale.US
+            hud.refresh(f.player)
+            (f.rendered > reloaded) shouldBe true
+            verify(exactly = 2) { f.parts.single().text(any()) }
         }
     }
 
@@ -275,7 +288,7 @@ class FirearmAmmoHudTest : StringSpec({
         val projection = 672.0 / (2 * tan(Math.toRadians(35.0)))
         for (language in listOf("ru", "en")) for (creative in listOf(false, true)) {
             val text = firearmAmmoHudText(FirearmAmmoHudState(64, 64, 2304, creative), ammoHudLocale(language))
-            val bounds = eventActionHudBounds(text)
+            val bounds = eventActionHudBounds(text, ammunition = true)
             val pose = eventActionHudPose(bounds)
             val pixelsPerFontPixel = .025 * pose.scale * projection / pose.forward
             (7 * pixelsPerFontPixel in 14.0..17.0) shouldBe true
@@ -299,8 +312,8 @@ class FirearmAmmoHudTest : StringSpec({
             val nearer = f.transforms.last()
             (nearer.scale.x < original.scale.x) shouldBe true
             val gap = f.player.height - f.player.eyeHeight
-            val beforeDown = original.translation.y + gap + eventActionHudBounds(f.texts.first()).originUp * original.scale.y
-            val afterDown = nearer.translation.y + gap + eventActionHudBounds(f.texts.first()).originUp * nearer.scale.y
+            val beforeDown = original.translation.y + gap + eventActionHudBounds(f.texts.first(), ammunition = true).originUp * original.scale.y
+            val afterDown = nearer.translation.y + gap + eventActionHudBounds(f.texts.first(), ammunition = true).originUp * nearer.scale.y
             (afterDown / nearer.translation.z) shouldBe (beforeDown / original.translation.z plusOrMinus 1e-6)
             verify { f.parts.single().interpolationDuration = 0 }
             every { f.world.isChunkLoaded(any<Int>(), any<Int>()) } returns false
@@ -326,7 +339,7 @@ class FirearmAmmoHudTest : StringSpec({
             val local = ammoHudLocale(language)
             cases.map { (name, state) ->
                 val text = firearmAmmoHudText(state, local)
-                val bounds = eventActionHudBounds(text)
+                val bounds = eventActionHudBounds(text, ammunition = true)
                 val pose = eventActionHudPose(bounds, state.zoom)
                 val transform = eventActionHudTransformation(pose, bounds, Location(null, 0.0, 1.62, 0.0), .18)
                 mapOf("name" to name, "language" to language, "state" to state, "legacy" to legacy.serialize(text),
@@ -431,7 +444,13 @@ private class AmmoHudFixture {
         every { server.servicesManager.load(QuestGuidanceHudService::class.java) } answers { guidance }
     }
     var nanos = 0L
-    val hud = EventActionHud(displays, eventActionQuestSuppression(plugin), { nanos }) {
-        action?.let { EventActionHudFrame(it) } ?: state?.hudFrame(local)
+    var language: java.util.Locale = java.util.Locale.forLanguageTag("ru")
+    var generation = Any()
+    var rendered = 0
+    val hud = EventActionHud(displays, eventActionQuestSuppression(plugin), { nanos }) { _, previous ->
+        action?.let { EventActionHudFrame(it) } ?: state?.hudFrame(previous, language, generation) { key, values ->
+            rendered++
+            local(key, values)
+        }
     }
 }

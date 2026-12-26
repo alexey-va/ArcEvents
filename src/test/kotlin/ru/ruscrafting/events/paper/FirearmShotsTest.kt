@@ -31,6 +31,7 @@ import org.bukkit.block.BlockFace
 import org.bukkit.block.data.BlockData
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Zombie
 import org.bukkit.inventory.MainHand
 import org.bukkit.util.BoundingBox
 import org.bukkit.util.RayTraceResult
@@ -1050,11 +1051,49 @@ class FirearmShotsTest : StringSpec({
                 target === other || bodyAccepted
             } shouldBe true
             f.until { f.scheduler.timerCount() == 0 }
-            f.markers shouldBe listOf(f.player to critical)
+            f.markers shouldBe listOf(Triple(f.player, critical, false))
             verify(exactly = 1) {
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
                     .64f, if (critical) 1.95f else 1.65f)
             }
+        }
+    }
+
+    "infected headshots use the adventure threshold once, even with a different PvP multiplier" {
+        for ((offset, critical, removed) in listOf(Triple(.351, false, false), Triple(.35, true, false),
+            Triple(.1, true, true))) withShotFixture { f ->
+            var present = true
+            val mob = mockk<Zombie>(relaxed = true) {
+                every { uniqueId } returns UUID.randomUUID()
+                every { isValid } answers { present }
+                every { isDead } returns false
+                every { scoreboardTags } returns emptySet()
+                every { eyeLocation } returns Location(f.world, 0.0, f.targetEyeY, 1.0)
+            }
+            f.ray = { _, _, _ -> RayTraceResult(Vector(0.0, f.targetEyeY - offset, 1.0), mob) }
+            val damage = mutableListOf<Double>()
+            f.shots.fire(f.player, f.spec, { false }, { true }, { it === mob }, headshotMultiplier = 2.5) { _, hit, base ->
+                damage += base * if (hit.checkZombieHeadshot(mob)) 1.75 else 1.0
+                present = !removed
+                true
+            } shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            damage shouldBe listOf(f.spec.damagePerPellet * if (critical) 1.75 else 1.0)
+            f.markers shouldBe listOf(Triple(f.player, critical, removed))
+        }
+    }
+
+    "only an accepted kill gets a lethal mark, evaluated after damage" {
+        for (accepted in listOf(false, true)) withShotFixture { f ->
+            var dead = false
+            every { f.target.isDead } answers { dead }
+            f.ray = { _, _, _ -> RayTraceResult(Vector(0.0, f.targetEyeY, 1.0), f.target) }
+            f.shots.fire(f.player, f.spec, { false }, { true }, { it === f.target }, headshotMultiplier = 1.5) { _, _, _ ->
+                dead = true
+                accepted
+            } shouldBe true
+            f.until { f.scheduler.timerCount() == 0 }
+            f.markers shouldBe if (accepted) listOf(Triple(f.player, true, true)) else emptyList()
         }
     }
 
@@ -1069,7 +1108,7 @@ class FirearmShotsTest : StringSpec({
             }
             f.fire() shouldBe true
             f.until { f.hits.isNotEmpty() }
-            f.markers shouldBe if (accepted) listOf(f.player to false) else emptyList()
+            f.markers shouldBe if (accepted) listOf(Triple(f.player, false, false)) else emptyList()
             verify(exactly = if (accepted && sounds) 1 else 0) {
                 f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS, .64f, 1.65f)
             }
@@ -1466,9 +1505,9 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     var acceptsDamage = true
     private var mockedBukkit = false
     val animations = mutableListOf<Pair<Int, FirearmId>>()
-    val markers = mutableListOf<Pair<Player, Boolean>>()
+    val markers = mutableListOf<Triple<Player, Boolean, Boolean>>()
     val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback },
-        showHitMarker = { player, critical -> markers += player to critical },
+        showHitMarker = { player, critical, lethal -> markers += Triple(player, critical, lethal) },
         animateShot = { _, id -> animations += tick to id })
     val spec: FirearmSpec = TttFirearmCatalog.specs.getValue(FirearmId.VSS_VINTOREZ).copy(spreadDegrees = 0.0)
     var eye = Location(world, 0.0, 64.0, 0.0)

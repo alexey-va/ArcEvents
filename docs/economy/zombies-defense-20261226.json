@@ -1,0 +1,687 @@
+{
+  "version": 1,
+  "title": "Spawn Zombies drill / bunker defence, 2026-12-26",
+  "participants": [
+    1,
+    2,
+    3
+  ],
+  "assumptions": [
+    "One isolated run per active player and day. 10/25/50 minutes, 1/4/8 tunnel caches (out of eight), 2/5/10 cleared waves, 14/44/110 credited kills, 2/5/10 personal claims. Illustrative scenarios with every crate reached; not measured player engagement. Weekly scenarios include seven such days.",
+    "The same cache pays 400 temporary points, 1 copper, 2 powder and 1 iron once per survivor. A kill in a wave pays 1 copper and 1 powder plus 100 to 1500 temporary points by type. The shooter and the survivors keep existing scoring. Base starting balance 500. Completion pays 150 plus 25 times wave number. No persistent transfer.",
+    "One claim each per wave. Unchanged personal grants: 3 copper, 4 powder, 2 iron, independent 70% roll for 250 points and 20% roll for a replacement weapon. New outdoor pickup window 30 s vs 15 s, still single use. Real change in claim rate is unknown. A case replacement is one uniform draw from the eight allowed weapons, excluding the current weapon (1/8 initially, then 1/7). Assume 1/2/5 purchases, not forecasts.",
+    "First functional turret before: bench levels 1000 and 2000, 4 iron and first shot 7 copper + 9 powder. After: 4 iron, no level or shells, automatic fire capped at 24 shots. One active turret and one active barrier per player, four distinct caches can fund a turret. Wire 500, wall 800, grenade 2 copper and 2 powder as before. Smoke and manual shells removed in this practice only.",
+    "Case costs 650, upgrades 1000/2000/3000 for 35% additional base damage each, capped at three, like the dedicated arena. Claims equip only event gear. Purchases, expiry and cancellation do not mint external rewards. Disposable amounts across days are zero; days to save do not apply. XP, vault, tokens, world items, SELL and the planned transition to contracts are untouched."
+  ],
+  "currencies": {
+    "vault": {
+      "minor_per_unit": 100,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "tokens": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "xp": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "points": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "tunnel",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "400",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "400",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "airdrop",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "250",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "0.7"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "250",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "0.7"
+          }
+        }
+      ]
+    },
+    "copper": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "tunnel",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "airdrop",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "3",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "3",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              14,
+              44,
+              110
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              14,
+              44,
+              110
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "powder": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "tunnel",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "airdrop",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "4",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "4",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              14,
+              44,
+              110
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              14,
+              44,
+              110
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "iron": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "tunnel",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              4,
+              8
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "airdrop",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "match_weapon": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "airdrop",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "0.2"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              2,
+              5,
+              10
+            ],
+            "chance": "0.2"
+          }
+        },
+        {
+          "id": "case",
+          "source": "ZombiesDirector on Spawn",
+          "basis": "Per player, match-only counters, use or expire before recovery",
+          "kind": "item",
+          "before": {
+            "enabled": false,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              2,
+              5
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              2,
+              5
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    }
+  },
+  "prices": [
+    {
+      "id": "wire",
+      "currency": "points",
+      "before": {
+        "value": "500",
+        "unit": "major"
+      },
+      "after": {
+        "value": "500",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "wall",
+      "currency": "points",
+      "before": {
+        "value": "800",
+        "unit": "major"
+      },
+      "after": {
+        "value": "800",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "bench_1",
+      "currency": "points",
+      "before": {
+        "value": "1000",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "bench_2",
+      "currency": "points",
+      "before": {
+        "value": "2000",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "frag_copper",
+      "currency": "copper",
+      "before": {
+        "value": "2",
+        "unit": "major"
+      },
+      "after": {
+        "value": "2",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "frag_powder",
+      "currency": "powder",
+      "before": {
+        "value": "2",
+        "unit": "major"
+      },
+      "after": {
+        "value": "2",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "smoke_copper",
+      "currency": "copper",
+      "before": {
+        "value": "1",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "smoke_powder",
+      "currency": "powder",
+      "before": {
+        "value": "2",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "turret",
+      "currency": "iron",
+      "before": {
+        "value": "4",
+        "unit": "major"
+      },
+      "after": {
+        "value": "4",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "shell_copper",
+      "currency": "copper",
+      "before": {
+        "value": "7",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "shell_powder",
+      "currency": "powder",
+      "before": {
+        "value": "9",
+        "unit": "major"
+      },
+      "after": null
+    },
+    {
+      "id": "case",
+      "currency": "points",
+      "before": null,
+      "after": {
+        "value": "650",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_1",
+      "currency": "points",
+      "before": null,
+      "after": {
+        "value": "1000",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_2",
+      "currency": "points",
+      "before": null,
+      "after": {
+        "value": "2000",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_3",
+      "currency": "points",
+      "before": null,
+      "after": {
+        "value": "3000",
+        "unit": "major"
+      }
+    }
+  ]
+}

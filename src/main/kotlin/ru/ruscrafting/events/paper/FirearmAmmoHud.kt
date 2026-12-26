@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.entity.TextDisplay
+import java.util.Locale
 import kotlin.math.max
 
 /** A read-only presentation snapshot; ammunition and reloads stay with their gameplay owner. */
@@ -26,44 +27,69 @@ internal data class FirearmAmmoHudState(
     }
 }
 
+private const val RELOAD_STEPS = 8
+
 internal fun firearmAmmoHudText(
     state: FirearmAmmoHudState,
     localized: (String, Map<String, Component>) -> Component,
 ): Component {
-    val accent = when {
-        state.loaded == 0 -> 0xFF8B82
-        state.loaded <= max(1, state.capacity / 4) -> 0xFFBE6B
-        else -> 0xF4D7A1
-    }
     val output = Component.text().decoration(TextDecoration.ITALIC, false)
     if (state.creative) {
-        output.append(localized("weapon.ammo-hud-creative", emptyMap()))
+        output.append(localized("weapon.ammo-hud-creative", mapOf("magazine" to ZombiesHudIcons.magazine)))
     } else {
+        val accent = when {
+            state.loaded == 0 -> 0xFF9187
+            state.loaded <= max(1, state.capacity / 4) -> 0xFFBE6B
+            else -> 0xFFE2A0
+        }
         output.append(localized("weapon.ammo-hud-count", mapOf(
+            "magazine" to ZombiesHudIcons.magazine,
             "loaded" to Component.text(state.loaded, TextColor.color(accent)),
             "capacity" to Component.text(state.capacity),
         )))
-        state.reserve?.let { output.append(localized("weapon.ammo-hud-reserve", mapOf("reserve" to Component.text(it)))) }
-        output.append(Component.newline())
-        for (round in 0 until state.capacity) {
-            output.append(Component.text("|", TextColor.color(if (round < state.loaded) accent else 0x526170)))
+        state.reserve?.let { reserve ->
+            output.append(localized("weapon.ammo-hud-reserve", mapOf(
+                "reserve_icon" to ZombiesHudIcons.reserve, "reserve" to Component.text(reserve))))
+        }
+        if (!state.reloading && state.loaded < state.capacity && state.reserve != 0) {
+            output.append(localized("weapon.ammo-hud-reload", mapOf("reload" to ZombiesHudIcons.reload)))
         }
     }
-    output.append(Component.newline()).append(localized("weapon.ammo-hud-controls", emptyMap()))
-    val reloadKey = when {
-        state.reloading -> "weapon.ammo-hud-reloading"
-        !state.creative && state.loaded == 0 -> "weapon.ammo-hud-empty"
-        else -> "weapon.ammo-hud-reload"
+    output.append(Component.newline())
+    when {
+        state.reloading -> {
+            val filled = ((state.reloadProgress ?: 0.0) * RELOAD_STEPS).toInt()
+            output.append(Component.text("■".repeat(filled), TextColor.color(0xFFD080)))
+            output.append(Component.text("■".repeat(RELOAD_STEPS - filled), TextColor.color(0x61778B)))
+        }
+        !state.creative && state.loaded == 0 && state.reserve == 0 ->
+            output.append(localized("weapon.ammo-hud-empty", emptyMap()))
+        else -> {
+            val burst = state.burstSize?.let {
+                localized("weapon.settings.hud-count", mapOf("rounds" to Component.text(it)))
+            } ?: Component.empty()
+            output.append(localized("weapon.ammo-hud-controls", mapOf(
+                "left" to ZombiesHudIcons.left, "right" to ZombiesHudIcons.right, "burst" to burst)))
+        }
     }
-    output.append(Component.newline()).append(localized(reloadKey, emptyMap()))
-    if (state.reloading && state.reloadProgress != null) {
-        val filled = (state.reloadProgress * 10).toInt()
-        output.append(Component.text("  " + "■".repeat(filled), TextColor.color(0xFFD080)))
-        output.append(Component.text("■".repeat(10 - filled), TextColor.color(0x526170)))
-    }
-    state.burstSize?.let { output.append(localized("weapon.settings.hud-count", mapOf("rounds" to Component.text(it)))) }
     return output.build()
 }
 
-internal fun FirearmAmmoHudState.hudFrame(localized: (String, Map<String, Component>) -> Component) =
-    EventActionHudFrame(firearmAmmoHudText(this, localized), zoom, TextDisplay.TextAlignment.LEFT)
+/** Cache on this private passenger only. Losing the card also retires its localized text. */
+internal data class FirearmAmmoHudContent(val ammo: FirearmAmmoHudState, val language: Locale, val generation: Any)
+
+internal fun FirearmAmmoHudState.hudFrame(
+    previous: EventActionHudFrame?,
+    language: Locale,
+    generation: Any,
+    localized: (String, Map<String, Component>) -> Component,
+): EventActionHudFrame {
+    // Movement and scope changes update the transform independently of the visible counters.
+    val progress = reloadProgress?.let { (it * RELOAD_STEPS).toInt().toDouble() / RELOAD_STEPS }
+    val visible = if (zoom == 1f && reloadProgress == progress) this else copy(zoom = 1f, reloadProgress = progress)
+    val content = FirearmAmmoHudContent(visible, language, generation)
+    if (previous != null && previous.ammunition == content) {
+        return if (previous.zoom == zoom) previous else previous.copy(zoom = zoom)
+    }
+    return EventActionHudFrame(firearmAmmoHudText(visible, localized), zoom, TextDisplay.TextAlignment.LEFT, content)
+}

@@ -16,6 +16,7 @@ import org.bukkit.entity.Display
 import org.bukkit.entity.Entity
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Zombie
 import org.bukkit.inventory.MainHand
 import org.bukkit.util.RayTraceResult
 import org.bukkit.util.Transformation
@@ -43,7 +44,16 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-data class FirearmHit(val position: Vector, val headshot: Boolean)
+data class FirearmHit(val position: Vector, val headshot: Boolean) {
+    // The adventure applies its own head multiplier after the pellets have been combined.
+    internal var zombieHeadshot = false
+        private set
+
+    internal fun checkZombieHeadshot(mob: Zombie): Boolean {
+        zombieHeadshot = position.y >= mob.eyeLocation.y - .35
+        return zombieHeadshot
+    }
+}
 
 internal fun LivingEntity.takeFirearmDamage(amount: Double, shooter: Player): Boolean {
     val before = health + absorptionAmount
@@ -61,7 +71,7 @@ class FirearmShots(
     private val soundPreset: () -> FirearmSoundPreset = { FirearmSoundPreset.ORIGINAL },
     private val eventFeedback: (Player) -> Boolean = { true },
     private val coverRange: (Player, Location, Vector, Double) -> Double = { _, _, _, distance -> distance },
-    private val showHitMarker: (Player, Boolean) -> Unit = { _, _ -> },
+    private val showHitMarker: (Player, Boolean, Boolean) -> Unit = { _, _, _ -> },
     private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private class Shot(
@@ -262,9 +272,8 @@ class FirearmShots(
             try {
                 if (authorized(impact.shot) && impact.entity.isValid && !impact.entity.isDead && impact.shot.target(impact.entity)) {
                     // One volley/target produces one native damage call even when the work budget split its pellets.
-                    if (impact.shot.hit(impact.entity, FirearmHit(impact.position.clone(), impact.headshot), impact.damage)) {
-                        confirmImpact(round, impact)
-                    }
+                    val hit = FirearmHit(impact.position.clone(), impact.headshot)
+                    if (impact.shot.hit(impact.entity, hit, impact.damage)) confirmImpact(round, impact.entity, hit)
                 }
             } catch (failure: Exception) { fail(impact.shot, "impact", failure) }
         }
@@ -284,15 +293,16 @@ class FirearmShots(
         }
     }
 
-    private fun confirmImpact(round: Round, impact: Impact) {
+    private fun confirmImpact(round: Round, target: Entity, hit: FirearmHit) {
         val shot = round.shot
         val player = shot.shooter
         if (!player.isOnline || player.entityId != shot.entityId || player.world.uid != shot.world.uid) return
         if (round.confirmed) return
         round.confirmed = true
-        val critical = impact.headshot && shot.headshotMultiplier > 1.0
+        val critical = hit.zombieHeadshot || (hit.headshot && shot.headshotMultiplier > 1.0)
+        val lethal = target.isDead || !target.isValid
         // Like the ammo HUD, this private mark stays readable with world particles disabled.
-        cosmetic(shot, "hit-marker") { showHitMarker(player, critical) }
+        cosmetic(shot, "hit-marker") { showHitMarker(player, critical, lethal) }
         if (sounds()) cosmetic(shot, "hit-sound") {
             player.playSound(player.eyeLocation, Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS,
                 .64f, if (critical) 1.95f else 1.65f)

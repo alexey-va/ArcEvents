@@ -69,7 +69,9 @@ data class ZombiesSurvivor(
     val powder: Int = 0,
     val iron: Int = 0,
     val bench: Int = 0,
-)
+) {
+    val firearmBonusPercent: Int get() = power * 35
+}
 
 /** Match-local wave and purchase authority. No persistent currency, drops or external reward callbacks. */
 class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, private val tunnel: Boolean = false) {
@@ -247,7 +249,8 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
 
     fun canBuyGear(id: UUID, gear: ZombiesGear): Boolean {
         val player = fieldSurvivor(id) ?: return false
-        return active && player.bench >= gear.requiredBench && (gear != ZombiesGear.BENCH || player.bench < 2) &&
+        if (tunnel && gear !in BUILDER_GEAR) return false
+        return active && (tunnel || player.bench >= gear.requiredBench) && (gear != ZombiesGear.BENCH || player.bench < 2) &&
             player.points >= gear.pointCost(player.bench) && player.copper >= gear.copper &&
             player.powder >= gear.powder && player.iron >= gear.iron
     }
@@ -300,6 +303,8 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
         return true
     }
 
+    fun reservedMystery(id: UUID): FirearmId? = mystery[id]?.weapon
+
     fun claimMystery(id: UUID): FirearmId? {
         val player = players[id] ?: return null
         if (player.status != ZombiesStatus.ALIVE || phase !in setOf(ZombiesPhase.WAVE, ZombiesPhase.INTERMISSION)) return null
@@ -343,6 +348,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
 
     companion object {
         const val PREPARATION_MS = 25_000L
+        val BUILDER_GEAR = listOf(ZombiesGear.WIRE, ZombiesGear.WALL, ZombiesGear.TURRET, ZombiesGear.FRAG)
         val MYSTERY_WEAPONS = listOf(FirearmId.G36, FirearmId.AEK_971, FirearmId.RPL_20, FirearmId.VEPR_12,
             FirearmId.M1_GARAND, FirearmId.VSS_VINTOREZ, FirearmId.MCMILLAN, FirearmId.DOUBLE_BARREL)
     }

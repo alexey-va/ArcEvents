@@ -588,27 +588,24 @@ weapon:
     - '<#8c8c8c>Rounds: <#f2f0e6><rounds>'
     - '<#f2f0e6>Compatible with every round firearm.'
   ammo-actionbar: '<weapon>  <#ffffff><loaded>/<#ffffff><magazine>  <#32d6ff>reserve <#ffffff><reserve>'
-  ammo-hud-count: '<loaded><#9eabb8> / <capacity> rounds</#9eabb8>'
-  ammo-hud-reserve: '<#9eabb8>  reserve <reserve></#9eabb8>'
-  ammo-hud-creative: '<#9de1e8>∞  Unlimited</#9de1e8>'
-  ammo-hud-controls: '<#d9e0e6><white>LMB</white> Fire  <white>RMB</white> Aim</#d9e0e6>'
-  ammo-hud-reload: '<#d9e0e6><white>F</white> Reload · <white>Shift+F</white> Menu</#d9e0e6>'
-  ammo-hud-reloading: '<#ffd080><white>F</white> Reloading…</#ffd080>'
-  ammo-hud-empty: '<#ff8b82>Empty  <white>F</white> Reload</#ff8b82>'
+  ammo-hud-count: '<magazine> <loaded><#BBCADB>/<capacity>'
+  ammo-hud-reserve: '  <reserve_icon> <#D6E8EE><reserve>'
+  ammo-hud-creative: '<magazine> <#93F0DE>∞ <#D6E8EE>Unlimited'
+  ammo-hud-controls: '<left> <#F2F5EF>Fire<burst>  <right> <#F2F5EF>Aim'
+  ammo-hud-reload: '  <reload> <#FFE2A0>Reload'
+  ammo-hud-empty: '<#FF9187>Out of ammo'
   creative-ammo-actionbar: '<weapon>  <#ffffff>∞  <#aaaaaa>Ammo is unlimited'
   world-ammo-actionbar: '<weapon>  <#ffffff><loaded>/<magazine>  <#aaaaaa>reserve <reserve>  F to reload'
-  world-empty-actionbar: '<#ffcc33>Empty magazine. F to load cartridges'
+  world-empty-actionbar: '<#FFCD88>Cartridges needed'
   world-no-ammo-actionbar: '<#ffcc33>Cartridges required: craft one from one iron nugget'
   world-stacked-actionbar: '<#ffcc33>Hold one gun: split the stack'
   world-invalid-actionbar: '<#ff5b6e>Invalid weapon magazine data'
   world-unavailable-actionbar: '<#ffcc33>Weapons are unavailable here'
   world-busy-actionbar: '<#ffcc33>Too many shots. Try again in a moment'
   pickup-ammo-actionbar: '<#55ff88><bold>Weapon collected  <#ffffff>ammunition <#55ff88>+<rounds>'
-  empty-actionbar: '<#ff5b6e><bold>Magazine empty  <#ffffff>press <#ffcc33>F'
-  reloading-actionbar: '<#ffcc33><bold>Reloading…'
+  empty-actionbar: '<#FF9187>Out of ammo'
   magazine-full-actionbar: '<#32d6ff>Magazine already full'
   no-ammo-actionbar: '<#ff5b6e><bold>No reserve ammunition'
-  reload-complete-actionbar: '<#55ff88><bold>Ready  <#ffffff><loaded>/<#ffffff><magazine>'
   kind:
     firearm-flintlock: '<#f2f0e6>G3A3'
     firearm-revolver: '<#f2f0e6>Beretta ARX200'
@@ -687,22 +684,11 @@ admin:
   arena-unavailable: '<prefix> <#c42323>Arena not ready: check its world and points.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>mode<newline>  <#e8dfd2><modes>'
   zombies-practice-usage: |-
-    <prefix> <#e6fff3>Zombies practice <#c8c3b8>· Spawn
-      <#e8dfd2>Start anywhere in <#f4d87a>builder_flat<#e8dfd2>.
-      <#e8dfd2>Your team teleports to the tunnel entrance sign.
-      <#92bed8>/events admin zombies start easy [name] [name]
-      <#e8dfd2>Omit names to play solo or invite up to two players.
-      <#e8dfd2>Each teammate runs <#92bed8>/events zombies ready
-      <#f4d87a>easy <#e8dfd2>· 15 waves of regular zombies
-      <#f4d87a>hard <#e8dfd2>· 25 waves. Adds fast zombies
-        <#e8dfd2>and slow ones that explode.
-      <#f4d87a>hardcore <#e8dfd2>· 35 waves. Adds armored zombies too.
-      <#f4d87a>insane <#e8dfd2>· one boss     <#f4d87a>classic <#e8dfd2>· standard rules
-      <#92bed8>status <#c8c3b8>· summary      <#92bed8>stop <#c8c3b8>· end practice
-      <#92bed8>wave N <#c8c3b8>· set wave     <#92bed8>airdrop <#c8c3b8>· drop supplies
-      <#92bed8>spawn kind <#c8c3b8>· for example, <#92bed8>spawn armored
-      <#92bed8>grant [player] <#c8c3b8>· give supplies
-      <#92bed8>gear [player] [item] <#c8c3b8>· use an item
+    <prefix> <#FFE2A0>/events admin zombies start easy [name] [name]
+      <#E8EFF1>Start in any Spawn world. Teammates get an invitation.
+      <#E8EFF1>Difficulty  <white>classic  easy  hard  hardcore  insane
+      <#E8EFF1>Commands  <white>status  stop  wave N  airdrop  spawn type  grant name  gear name item
+      <#E8EFF1>Leave  <white>/events leave
   arena-selected: '<prefix> <#2bba43>Next map: <arena><#e6fff3>.'
   arena-selection-failed: '<prefix> <#c42323>Map <arena> cannot be selected: it is not ready or a match is active.'
   started: '<prefix> <#2bba43>Roster reservation started.'
@@ -875,11 +861,12 @@ debug:
     role-invariant: 'both teams must remain represented'
     inventory-full: 'the inventory has no free slot'
     body-not-found: 'no body was found for that player'
-    guest-not-ready: '<newline>  Everyone must be in builder_flat.<newline>  Each teammate must run <#92bed8>/events zombies ready'
+    guest-not-ready: each teammate needs to opt in
     guest-too-far: '<newline>  Teammates must be in builder_flat.<newline>  They can start anywhere in that world'
     precondition-failed: 'the scenario preconditions were not met'
     internal-error: 'an internal error occurred; details were logged'
-
+    guest-invite-cancelled: the practice invitation was cancelled
+    guest-invite-expired: the practice invitation timed out
 arcade:
   zombies-title: '<#ffb277>Zombies: Sector Zero'
   zombies-practice-name: '<#ff9c82>Zombies · Practice at Spawn'
@@ -1346,91 +1333,70 @@ fishing:
 
 zombies:
   outpost:
-    title: '<#ffb277>Break through the tunnel'
-    objective: '<#e8dfd2>Grab supplies and reach the building marked H'
-    route: '<#ffb277>Through the tunnel to H <#e8dfd2>· <white>🂠</white> LMB or <white>🂡</white> RMB on crates · <points> pts'
-    cross: '<#ffb277>Head to H <#e8dfd2>· Go through the gate and enter the bunker'
-    wait: '<#9bd48d>Wait for your squad <#e8dfd2>· Workbench to the right of the entrance'
+    title: '<#FFE2A0>Tunnel'
+    objective: '<#E8EFF1>Collect supplies on the way to bunker H'
+    route: '<#FFE2A0>To bunker H  <left> <right> <white>Supplies'
+    cross: '<#FFE2A0>Enter bunker <white>H'
+    wait: '<#B5EFA8>Wait for your squad'
     defense: '<#9bd48d>Hold the bunker'
-    build: '<#e8dfd2>Workbench on the right · Zombies come from the tunnel'
-    prepare: '<#9bd48d>Wave in <seconds>s <#e8dfd2>· Workbench under H · <points> pts'
-    wave: '<#ff9c82>Wave <wave>/<total> <#e8dfd2>· Zombies left <remaining> · <points> pts'
-    loot: '<#9bd48d>+400 pts <#e8dfd2>· Copper +1 · Gunpowder +2 · Iron +1'
+    build: '<#E8EFF1>Workbench on the right, weapons on the left'
+    prepare: '<wave_icon> <#FFE2A0>First wave in <white><seconds>s'
+    wave: '<wave_icon> <#FFE2A0>Wave <white><wave><#CAD6DD>/<total>  <enemy_icon> <white><remaining>'
+    loot: '<#B5EFA8>+400 points  <#E8EFF1>Copper +1  Powder +2  Iron +1'
+    clear: '<#B5EFA8>Wave <wave> cleared'
   pack:
-    copper: '<#ffa872>Copper · <total>'
-    powder: '<#e9dfba>Gunpowder · <total>'
-    iron: '<#c2dcec>Iron · <total>'
+    copper: '<#ffa872>Copper  <total>'
+    powder: '<#e9dfba>Gunpowder  <total>'
+    iron: '<#c2dcec>Iron  <total>'
     material: '<#c8c3b8>For the workbench in the building marked H'
-    place: '<white>🂡</white> <#e8dfd2>RMB on clear ground to place'
-    fire: '<white>🂡</white> <#e8dfd2>RMB near your turret to fire'
-    throw: '<white>🂡</white> <#e8dfd2>RMB to throw where you aim'
-    floor: '<#ffbe6b>Aim at clear ground a couple of steps away.'
-    near-turret: '<#ffbe6b>Stand near your turret and wait for it to reload.'
+    place: '<#E8EFF1>Place on a highlighted spot'
+    throw: '<white>🂡</white> <#E8EFF1>Throw'
+    floor: '<#FFE2A0>Aim at a highlighted spot'
     busy: '<#ffbe6b>Wait for your last grenade to detonate.'
     full: '<#ffbe6b>Stack full. Use an item first.'
     has-turret: '<#ffbe6b>You already have a turret.'
-    has-barrier: '<#ffbe6b>Use your current barrier and wait until it breaks.'
+    has-barrier: '<#FFE2A0>You already have a barrier'
   bench:
     name:
       wire: '<#f4d87a>Barbed wire'
-      wall: '<#f4d87a>Barrier'
-      bench: '<#f4d87a>Workbench upgrade'
+      wall: '<#f4d87a>Barricade'
       turret: '<#f4d87a>Turret'
-      he: '<#f4d87a>High-explosive shell'
-      ap: '<#f4d87a>Armor-piercing shell'
       frag: '<#f4d87a>Frag grenade'
-      smoke: '<#f4d87a>Smoke grenade'
-    idle: '<#f4d87a>Field workbench · Level <level>/2<newline><#f2f0e6>Aim at a sample'
-    craft: '<gear> <#c8c3b8>· <white>🂠</white> <#f2f0e6>LMB or <white>🂡</white> <#f2f0e6>RMB to craft'
-    upgrade: '<gear> <#f2f0e6><level> → <next> <#c8c3b8>· <white>🂠</white> <#f2f0e6>LMB or <white>🂡</white> <#f2f0e6>RMB'
-    locked: '<gear> <#c8c3b8>· <#ffbe6b>Requires level <required> <#f2f0e6>· Yours <level>'
-    max: '<gear><newline><#9bd48d>Maximum level <level> reached'
-    cost: '<#f2f0e6><resource> <#c8c3b8>· Need <white><cost></white> · Have <#9bd48d><have>'
-    short: '<#f2f0e6><resource> <#c8c3b8>· Need <white><cost></white> · Have <white><have></white> <#ffbe6b>· Missing <missing>'
     resource:
       points: 'Points'
       copper: 'Copper'
       powder: 'Gunpowder'
       iron: 'Iron'
-    done: '<#9bd48d>Received <#c8c3b8>· <gear>'
-    upgraded: '<#9bd48d>Workbench upgraded to level <level>'
+    stock: '<icon> <#f2f0e6><resource> <have> <#c8c3b8>of <white><cost>'
   builder-guide:
-    title: '<#ff9c82>Zombies practice'
-    admin-prefix: '<#f4d87a>/events admin zombies'
-    admin-start:
-      - '  <white>start easy <#c8c3b8>· solo'
-      - '  <white>start easy name <#c8c3b8>· duo'
-      - '  <white>start easy name name <#c8c3b8>· trio'
-      - '  <white>status <#c8c3b8>· summary'
-      - ''
-      - '<white>Difficulty'
-      - '  <white>easy <#c8c3b8>· 15 waves, walkers'
-      - '  <white>hard <#c8c3b8>· 25 waves + runners, bloaters'
-      - '  <white>hardcore <#c8c3b8>· 35 waves, armored foes'
-      - '  <white>insane <#c8c3b8>· one boss'
-    admin-playing:
-      - '  <white>status <#c8c3b8>· summary'
-      - '  <white>wave 1 <#c8c3b8>· go to wave 1'
-      - '  <white>spawn boss <#c8c3b8>· boss'
-      - '  <white>spawn armored <#c8c3b8>· armored zombie'
-      - '  <white>airdrop <#c8c3b8>· drop supplies'
-      - '  <white>grant name <#c8c3b8>· give supplies'
-      - '  <white>gear name frag <#c8c3b8>· throw a grenade'
-      - '  <white>stop <#c8c3b8>· end for everyone'
+    title: '<#FFE2A0>Zombies'
     join:
-      - '<white>Ready for tunnel practice?'
-      - '<#f4d87a>/events zombies ready'
-      - '<#c8c3b8>An admin starts the match.'
+      - '<#E8EFF1>Join a squad'
+      - '<#FFE2A0>/events zombies ready'
     ready:
-      - '<#9bd48d>Ready to start in the tunnel'
-      - '<white>To cancel readiness'
-      - '<#f4d87a>/events zombies ready'
-    leave:
-      - '<white>To leave practice'
-      - '<#f4d87a>/events leave'
+      - '<#B5EFA8>Ready. <#E8EFF1>Cancel'
+      - '<#FFE2A0>/events zombies ready'
+    admin:
+      - '<#E8EFF1>Start solo'
+      - '<#FFE2A0>/events admin zombies start easy'
+    match: '<#FFE2A0>Zombies  <#EDF2F3><difficulty>'
+    classic: Classic
+    easy: Easy
+    hard: Hard
+    hardcore: Hardcore
+    insane: Insane
+    resources:
+      - '<points_icon> <#E8EFF1>Points <#FFE2A0><points>'
+      - '<copper_icon> <#E8EFF1>Copper <white><copper>'
+      - '<powder_icon> <#E8EFF1>Gunpowder <white><powder>'
+      - '<iron_icon> <#E8EFF1>Iron <white><iron>'
+      - ''
+    power: '<#CCDCE6>Damage <#FFE2A0>+<bonus>%'
+    solo: '<#CCDCE6>Self-revives <white><revives>'
+    squad: '<#CCDCE6>Standing <white><alive><#B8CBD9>/<squad>'
   builder-ready-on: '<#9bd48d>You are ready. Tell the admin your name.<newline>  <#e8dfd2>You will teleport to the tunnel at the start.'
   builder-ready-off: '<#e8dfd2>You are no longer ready.'
-  builder-ready-spawn: '<#e8dfd2>Use this command in builder_flat on Spawn.'
+  builder-ready-spawn: '<#e8dfd2>You can opt in on Spawn.'
   builder-ready-active: '<#e8dfd2>Already in practice. To leave, use <#92bed8>/events leave'
   builder-started: '<#9bd48d>Tunnel practice started! <#e8dfd2>Difficulty <#f4d87a><difficulty>'
   builder-stopped: '<#e8dfd2>Tunnel practice has ended.'
@@ -1464,28 +1430,31 @@ zombies:
     drop-ready: '<#86dcf1>Cargo has landed. Aim at the crate and right click.'
     drop-claimed: '<#9bd48d>Received copper, powder and iron.'
     drop-points: '<#9bd48d>The crate contained bonus points.'
-  ready: <#e8dfd2>LMB — fire · RMB — aim · F — reload
-  wave-title: '<#ff9c82>Wave <wave> / <total>'
-  wave-subtitle: <#e8dfd2>Stay together
+    turret-empty: '<#FFCC7A>Turret spent after <shots> shots. Build a new one.'
+    drop-yard: '<#86DCF1>Supplies in the yard'
+    drop-marker: '<#86DCF1>↓ Supplies  <white><distance> m  <#FFE2A0><seconds> s'
+  ready: '<white>🂠</white> Fire  <white>🂡</white> Aim'
+  wave-title: '<#FFE2A0>Wave <wave>'
+  wave-subtitle: '<#E8EFF1>Stay together'
   brute-warning: '<#ff8b82>Brute incoming | watch the fire circle'
   brute-name: '<#ff8b82>Brute'
   wave-cleared: <#9bd48d>Wave cleared. <#e8dfd2>Ammo refilled.
   self-revive: '<#ffbe6b>Self-revive in 3 seconds. <#e8dfd2>Your single second chance has been used.'
   downed: <#ff6b61>You are down. <#e8dfd2>A teammate has 25 seconds to revive you.
   teammate-downed: <#ff6b61><player> is down. <#e8dfd2>Hold Shift nearby to revive.
-  card-revive: '<#ff9c82><player></#ff9c82> <#fff0da>· <seconds>s</#fff0da><newline><white>Hold Shift</white> <#f2e7dd>to revive</#f2e7dd>'
+  card-revive: '<#ff9c82><player></#ff9c82> <#fff0da>  <seconds>s</#fff0da><newline><white>Hold Shift</white> <#f2e7dd>to revive</#f2e7dd>'
   reviving: '<#9bd48d>Reviving <player> | <seconds>s'
   revived: <#9bd48d>Back in action. <#e8dfd2>Protected for 4 seconds.
   waiting: '<#e8dfd2>You will return with ammunition when this wave ends.'
   weapon-received: '<#9bd48d>Received: <weapon>'
-  hud-wave: '<#ff9c82>Wave <wave>/<total> <#e8dfd2>| Zombies: <remaining> | <points> pts | Power <power>/3'
-  hud-intermission: '<#9bd48d>Resupply <seconds>s <#e8dfd2>| Next wave <wave>/<total> | <points> pts'
-  hud-self-revive: '<#ffbe6b>Self-revive in <seconds>s <#e8dfd2>| Last spare chance'
-  hud-downed: '<#ff8b82>Down | <seconds>s <#e8dfd2>| Teammate: hold Shift nearby'
-  hud-waiting: '<#e8dfd2>Returning after wave <wave> | Zombies left: <remaining>'
-  result-success: <#9bd48d>Sector cleared · <wave> waves · <kills> kills
-  result-defeat: <#ff6b61>Sector lost · <wave> waves · <kills> kills
-  result-timeout: <#f4d87a>Time is up · <wave> waves · <kills> kills
+  hud-wave: '<wave_icon> <#FFE2A0>Wave <white><wave><#CAD6DD>/<total>  <enemy_icon> <white><remaining>'
+  hud-intermission: '<wave_icon> <#FFE2A0>Wave <wave> in <white><seconds>s'
+  hud-self-revive: '<#FFE2A0>Reviving in <white><seconds>s'
+  hud-downed: '<#FF9187>Down <white><seconds>s  <shift> <#E8EFF1>Revive nearby'
+  hud-waiting: '<#E8EFF1>Back after wave <white><wave>  <enemy_icon> <white><remaining>'
+  result-success: '<#9bd48d>Sector cleared  <wave> waves  <kills> kills'
+  result-defeat: '<#ff6b61>Sector lost  <wave> waves  <kills> kills'
+  result-timeout: '<#f4d87a>Time is up  <wave> waves  <kills> kills'
   supply-nearby: '<#e8dfd2>Stand beside the supply station while alive.'
   supply-balance: '<#e8dfd2>Match points: <#ffffff><points>'
   supply-price: '<#e8dfd2>Price: <#ffb277><price> pts'
@@ -1532,6 +1501,19 @@ zombies:
   supply-balance-label: <#e8dfd2>Your points
   supply-price-label: <#e8dfd2>Price
   supply-price-value: <#ffb277><price> pts
+  builder-invite: '<#e8dfd2>You have been invited to Zombies practice. Reply within <#f4d87a><seconds>s<#e8dfd2>.<newline>  <accept>  <decline>'
+  builder-invite-accept: '<#83ede0><underlined>Accept</underlined>'
+  builder-invite-decline: '<#f4d87a><underlined>Decline</underlined>'
+  builder-invite-accepted: '<#9bd48d>You are ready. Practice begins when everyone accepts.'
+  builder-invite-declined: '<#e8dfd2>You declined the invitation.'
+  builder-invite-expired: '<#e8dfd2>This invitation is no longer active.'
+  builder-invite-sent: '<#e8dfd2>Invitations sent. Teammates have <#f4d87a><seconds>s <#e8dfd2>to reply.'
+  arsenal:
+    case: '<#f6dab0>Weapon case'
+    power: '<#f6dab0>Damage +35%'
+    top: '<#92e8a9>Damage +105%'
+    cost: '<icon> <#ffdf84><price>'
+    short: '<icon> <#ff9383><price>'
 dialog:
   root-status: '<#e8dfd2>Queued: <#ffffff><queue>   <#e8dfd2><availability>'
   ready: <#e8dfd2>No active match

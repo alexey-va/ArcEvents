@@ -13,6 +13,31 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ArcEventsConfigTest : StringSpec({
+    "combat and UI reads share one immutable snapshot until a validated reload" {
+        val root = Files.createTempDirectory("arcevents-combat-snapshot-")
+        try {
+            val current = ArcEventsConfig.load(root)
+            val first = current.weapons
+            val ui = current.ui
+            (current.weapons === first) shouldBe true
+            (current.ui === ui) shouldBe true
+            shouldThrow<UnsupportedOperationException> { (first.specs as MutableMap).clear() }
+            shouldThrow<UnsupportedOperationException> { (first.visuals as MutableMap).clear() }
+            shouldThrow<UnsupportedOperationException> { (first.lootEffect.customModelData as MutableMap).clear() }
+            shouldThrow<UnsupportedOperationException> { (ui.menuItems as MutableMap).clear() }
+            val file = root.resolve("config.yml")
+            Files.writeString(file, Files.readString(file)
+                .replace("  particles: true", "  particles: false")
+                .replace("sound-preset: original", "sound-preset: sharp"))
+            val next = ArcEventsConfig.inspect(root)
+            ArcEventsReloadPolicy.validate(current, next, true, "default")
+            next.ui.particles shouldBe false
+            next.weapons.soundPreset shouldBe FirearmSoundPreset.SHARP
+            current.ui.particles shouldBe true
+            current.weapons.soundPreset shouldBe FirearmSoundPreset.ORIGINAL
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     "arena lookups reuse the validated snapshot and cannot change another reader's protection" {
         val root = Files.createTempDirectory("arcevents-arena-snapshot-")
         try {

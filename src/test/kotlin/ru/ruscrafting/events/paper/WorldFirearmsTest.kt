@@ -335,6 +335,33 @@ class WorldFirearmsTest : FunSpec({
         }
     }
 
+    test("reload progress and completion stay on the private HUD while real refusals still reach the player") {
+        WorldFirearmFixture().use { f ->
+            val bars = mutableListOf<Component>()
+            ArcEventsMessageDelivery.activate { player, text, overlay ->
+                if (player === f.player && overlay) bars += text
+            }
+            try {
+                f.player.inventory.setItemInMainHand(f.gun(loaded = 1))
+                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 5))
+                f.reload() shouldBe true
+                f.reload() shouldBe true
+                f.click() shouldBe true
+                f.runtime.ammoHudState(f.player)?.reloading shouldBe true
+                f.advance(f.reloadTicks)
+                f.runtime.ammoHudState(f.player)?.loaded shouldBe 6
+                bars.size shouldBe 0
+                f.reload() shouldBe true
+                bars.size shouldBe 1
+                f.player.gameMode = GameMode.CREATIVE
+                f.reload() shouldBe true
+                bars.size shouldBe 1
+            } finally {
+                ArcEventsMessageDelivery.deactivate()
+            }
+        }
+    }
+
     test("an empty trigger starts one ordinary reload when vanilla reserve exists") {
         WorldFirearmFixture().use { f ->
             f.player.inventory.setItemInMainHand(f.gun(loaded = 0))

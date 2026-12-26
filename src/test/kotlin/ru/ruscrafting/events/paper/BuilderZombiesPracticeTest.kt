@@ -4,7 +4,11 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
@@ -15,10 +19,13 @@ import org.bukkit.block.sign.Side
 import org.bukkit.command.PluginCommandUtils
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Zombie
+import org.bukkit.event.EventHandler
+import org.bukkit.event.Listener
 import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
 import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.entity.PlayerMock
 import org.mockbukkit.mockbukkit.world.WorldMock
@@ -57,12 +64,13 @@ class BuilderZombiesPracticeTest : FunSpec({
                 val world = f.builderSite()
                 val area = requireNotNull(BuilderZombiesArea.create(world, 1))
                 val target = area.anchor
-                area.dropLocations().first() shouldBe Location(world, -80.5, 70.0, -28.5)
+                // Joining at the sign only requires the entrance. No yard chunks, no supply flight.
+                area.dropLocations() shouldBe emptyList()
                 for (entry in area.spawnLocations(listOf(target))) {
                     var position = entry
                     var crossed = false
                     repeat(130) {
-                        position = area.pursuitStep(position, target, .25) ?: return@repeat
+                        position = area.routePoint(position, 1) ?: return@repeat
                         if (position.blockX == -80 && position.blockZ == -29 && position.y == 70.5) crossed = true
                     }
                     crossed shouldBe true
@@ -114,7 +122,7 @@ class BuilderZombiesPracticeTest : FunSpec({
         }
     }
 
-    test("Spawn starts all three only after both guests opt in and restores each guest independently") {
+    test("Spawn starts three players across worlds after the last click and restores each origin independently") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->
                 f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn")
@@ -122,35 +130,46 @@ class BuilderZombiesPracticeTest : FunSpec({
                     .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]")
                 }
                 val world = f.builderSite()
-                val roster = f.players.take(3)
+                val roster = f.players.take(3).map { it as PlayerMock }
                 val admin = roster.first()
                 val guests = roster.drop(1)
                 admin.isOp = true
+                val originWorlds = listOf(f.paper.addSimpleWorld("rc_lobby"), world, f.paper.addSimpleWorld("rc_other"))
                 roster.forEachIndexed { index, player ->
-                    player.teleport(Location(world, 58.15 - index * 47, 70.0, -35.35)) shouldBe true
+                    player.teleport(Location(originWorlds[index], 58.15 - index * 47, 70.0, -35.35)) shouldBe true
                 }
                 val original = roster.associateWith { it.location to it.inventory.contents.map { item -> item?.clone() } }
                 every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
                 f.service.start()
                 try {
                     f.paper.performTicks(2)
-                    fun start() = f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, guests).join()
-                    f.service.toggleBuilderZombiesReady(guests.first())
-                    start() shouldBe DebugMutationResult.GUEST_NOT_READY
-                    f.service.isParticipant(admin.uniqueId) shouldBe false
-                    f.service.toggleBuilderZombiesReady(guests.last())
-                    start() shouldBe DebugMutationResult.APPLIED
+                    val hidden = f.players.last()
+                    admin.hidePlayer(f.paper.createSimplePlugin("HiddenPlayers"), hidden)
+                    f.service.builderZombiesGuestNames(admin).toSet() shouldBe guests.map { it.name }.toSet()
+                    f.service.builderZombiesGuestNames(guests.first()) shouldBe emptyList()
+                    val start = f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, guests)
+                    val token = guests.first().invitationToken("accept")
+                    guests.last().invitationToken("accept") shouldBe token
+                    f.service.answerBuilderInvitation(hidden, token, accepted = true)
+                    f.service.answerBuilderInvitation(guests.first(), token, accepted = true)
+                    start.isDone shouldBe false
+                    roster.forEach {
+                        it.location shouldBe original.getValue(it).first
+                        f.service.escrowPending(it.uniqueId) shouldBe false
+                    }
+                    f.service.answerBuilderInvitation(guests.last(), token, accepted = true)
+                    start.getNow(null) shouldBe DebugMutationResult.APPLIED
                     roster.map { it.location }.toSet() shouldBe (0..2).map { Location(world, -80.5, 70.0, -32.5 + it, -90f, 0f) }.toSet()
                     f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
                     roster.forEach {
                         it.gameMode shouldBe GameMode.ADVENTURE
                         it.inventory.heldItemSlot shouldBe 0
                         it.inventory.getItem(0)?.isEmpty shouldBe false
-                        it.inventory.getItem(1)?.type shouldBe Material.IRON_SWORD
+                        it.inventory.getItem(1) shouldBe null
                         it.inventory.getItem(4) shouldBe null
                         (requireNotNull(it.inventory.getItem(9)).amount > 0) shouldBe true
                     }
-                    f.service.builderZombiesReadyNames(admin) shouldBe emptyList()
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, guests).getNow(null) shouldBe DebugMutationResult.BUSY
                     val advanced = Location(world, -79.5, 70.0, -32.5, -90f, 0f)
                     admin.teleport(advanced) shouldBe true
                     f.advanceTime(16_000)
@@ -168,6 +187,137 @@ class BuilderZombiesPracticeTest : FunSpec({
                         player.inventory.contents.toList() shouldBe original.getValue(player).second
                         f.service.escrowPending(player.uniqueId) shouldBe false
                     }
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("expired and declined invitations cannot open a newer practice; ready remains available outside builder_flat") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn").replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]") }
+                f.builderSite()
+                val admin = f.players.first().apply { isOp = true }
+                val guest = f.players[1] as PlayerMock
+                val home = f.paper.addSimpleWorld("rc_guest_home").spawnLocation
+                guest.teleport(home) shouldBe true
+                val items = guest.inventory.contents.map { it?.clone() }
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                f.paper.performTicks(2)
+                try {
+                    fun start() = f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, listOf(guest))
+                    val expired = start()
+                    val oldToken = guest.invitationToken("accept")
+                    f.advanceTime(31_000)
+                    f.service.answerBuilderInvitation(guest, oldToken, accepted = true)
+                    expired.getNow(null) shouldBe DebugMutationResult.GUEST_INVITE_EXPIRED
+
+                    val declined = start()
+                    val newToken = guest.invitationToken("decline")
+                    f.service.answerBuilderInvitation(guest, oldToken, accepted = true)
+                    declined.isDone shouldBe false
+                    f.service.answerBuilderInvitation(guest, newToken, accepted = false)
+                    declined.getNow(null) shouldBe DebugMutationResult.GUEST_INVITE_CANCELLED
+
+                    val stopped = start()
+                    guest.invitationToken("accept")
+                    f.service.stopByAdmin() shouldBe AdminStopResult.RESERVATION
+                    stopped.getNow(null) shouldBe DebugMutationResult.GUEST_INVITE_CANCELLED
+
+                    val left = start()
+                    val leftToken = guest.invitationToken("accept")
+                    guest.disconnect() shouldBe true
+                    left.getNow(null) shouldBe DebugMutationResult.GUEST_INVITE_CANCELLED
+                    guest.reconnect() shouldBe true
+                    f.paper.performTicks(2)
+                    f.service.answerBuilderInvitation(guest, leftToken, accepted = true)
+                    f.service.matchState().first shouldBe null
+                    f.service.escrowPending(guest.uniqueId) shouldBe false
+                    guest.location shouldBe home
+                    guest.inventory.contents.toList() shouldBe items
+
+                    f.service.toggleBuilderZombiesReady(guest)
+                    start().getNow(null) shouldBe DebugMutationResult.APPLIED
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("a rejected cross-world teleport rolls back the whole committed starting roster") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn").replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]") }
+                val arena = f.builderSite()
+                val admin = f.players.first().apply { isOp = true }
+                val guest = f.players[1]
+                val roster = listOf(admin, guest)
+                val originals = roster.associateWith { it.location to it.inventory.contents.map { item -> item?.clone() } }
+                f.paper.server.pluginManager.registerEvents(object : Listener {
+                    @EventHandler
+                    fun rejectGuest(event: PlayerTeleportEvent) {
+                        if (event.player === guest && event.to.world === arena) {
+                            roster.all { f.service.escrowPending(it.uniqueId) } shouldBe true
+                            admin.world shouldBe arena
+                            event.isCancelled = true
+                        }
+                    }
+                }, f.paper.createSimplePlugin("RejectedArrival"))
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                f.paper.performTicks(2)
+                try {
+                    f.service.toggleBuilderZombiesReady(guest)
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, listOf(guest)).getNow(null) shouldBe DebugMutationResult.INTERNAL_ERROR
+                    f.paper.performTicks(4)
+                    roster.forEach {
+                        it.location shouldBe originals.getValue(it).first
+                        it.inventory.contents.toList() shouldBe originals.getValue(it).second
+                        f.service.isParticipant(it.uniqueId) shouldBe false
+                        f.service.escrowPending(it.uniqueId) shouldBe false
+                    }
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
+    test("a guest whose login was redirected still recovers their original world from the practice journal") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("server-id: parkour", "server-id: spawn").replace("node-mode: HOST", "node-mode: RELAY")
+                    .replace(Regex("""allowed-origins:\s+- parkour"""), "allowed-origins: [parkour, spawn]") }
+                val arena = f.builderSite()
+                val admin = f.players.first().apply { isOp = true }
+                val guest = f.players[1] as PlayerMock
+                val home = Location(f.paper.addSimpleWorld("rc_guest_home"), 17.5, 70.0, -33.5, 31f, -23f)
+                guest.teleport(home) shouldBe true
+                val original = guest.inventory.contents.map { it?.clone() }
+                val redirected = f.paper.addSimpleWorld("rc_login_lobby").spawnLocation
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                f.paper.performTicks(2)
+                try {
+                    f.service.toggleBuilderZombiesReady(guest)
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY, listOf(guest)).getNow(null) shouldBe DebugMutationResult.APPLIED
+                    guest.world shouldBe arena
+                    guest.disconnect() shouldBe true
+                    f.service.escrowPending(guest.uniqueId) shouldBe true
+                    guest.reconnect() shouldBe true
+                    guest.setLocation(redirected)
+                    f.paper.performTicks(4)
+                    guest.location shouldBe home
+                    guest.inventory.contents.toList() shouldBe original
+                    f.service.escrowPending(guest.uniqueId) shouldBe false
+                    f.service.isParticipant(guest.uniqueId) shouldBe false
+                    f.service.isParticipant(admin.uniqueId) shouldBe true
                 } finally {
                     f.service.close()
                 }
@@ -389,6 +539,39 @@ class BuilderZombiesPracticeTest : FunSpec({
         }
     }
 
+    test("one white progress strip respects other owners and retires when leaving builder practice") {
+        failOnUnsupportedMockBukkitOperation {
+            TttRoundFixture().use { f ->
+                f.reloadRuntime { it.replace("bossbar: false", "bossbar: true") }
+                val admin = f.players.first()
+                admin.isOp = true
+                admin.teleport(Location(f.builderSite(), 58.5, 70.0, -35.5)) shouldBe true
+                val other = BossBar.bossBar(Component.text("Other"), 1f, BossBar.Color.BLUE, BossBar.Overlay.PROGRESS)
+                admin.showBossBar(other)
+                every { f.network.queueEntry(any()) } returns CompletableFuture.completedFuture(null)
+                f.service.start()
+                try {
+                    f.paper.performTicks(2)
+                    f.service.startZombiesPractice(admin, ZombiesDifficulty.EASY).join() shouldBe DebugMutationResult.APPLIED
+                    val strip = admin.activeBossBars().single { it !== other }
+                    strip.color() shouldBe BossBar.Color.WHITE
+                    strip.overlay() shouldBe BossBar.Overlay.PROGRESS
+                    val text = PlainTextComponentSerializer.plainText().serialize(strip.name())
+                    text.contains("🂠") shouldBe true
+                    text.contains("🂡") shouldBe true
+                    text.contains("·") shouldBe false
+                    f.advanceTime(1_000)
+                    (admin.activeBossBars().single { it !== other } === strip) shouldBe true
+                    f.service.leave(admin)
+                    f.paper.performTicks(3)
+                    admin.activeBossBars().single() shouldBe other
+                } finally {
+                    f.service.close()
+                }
+            }
+        }
+    }
+
     test("starting easy in flight commits and restores the original creative position and inventory") {
         failOnUnsupportedMockBukkitOperation {
             TttRoundFixture().use { f ->
@@ -422,6 +605,15 @@ class BuilderZombiesPracticeTest : FunSpec({
         }
     }
 })
+
+private fun PlayerMock.invitationToken(action: String): String {
+    val prefix = "/events zombies $action "
+    val command = generateSequence(::nextComponentMessage)
+        .flatMap { it.iterable(ComponentIteratorType.DEPTH_FIRST).asSequence() }
+        .mapNotNull { (it.clickEvent()?.payload() as? ClickEvent.Payload.Text)?.value() }
+        .first { it.startsWith(prefix) }
+    return command.removePrefix(prefix)
+}
 
 private fun TttRoundFixture.builderSite(): World = object : WorldMock() {
     init { name = "builder_flat" }

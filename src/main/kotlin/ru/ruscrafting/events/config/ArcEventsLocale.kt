@@ -21,6 +21,7 @@ class ArcEventsLocale(
 
     @Volatile
     private var renderer = prepare().renderer
+    internal val generation: Any get() = renderer
 
     fun render(
         path: String,
@@ -131,11 +132,11 @@ class ArcEventsLocale(
             "guide.item-name",
             "loadout.blade", "loadout.crossbow", "loadout.rations", "loadout.ammunition",
             "body.unidentified", "body.identified", "body.discovered", "body.dna", "body.unavailable",
-            "weapon.ammunition-name", "weapon.ammo-actionbar", "weapon.creative-ammo-actionbar", "weapon.pickup-ammo-actionbar", "weapon.reload-complete-actionbar",
+            "weapon.ammunition-name", "weapon.ammo-actionbar", "weapon.creative-ammo-actionbar", "weapon.pickup-ammo-actionbar",
             "weapon.sound-preset-original", "weapon.sound-preset-sharp", "weapon.sound-preset-heavy", "weapon.sound-preset-echo",
             "weapon.sound-selection", "weapon.sound-usage",
             "weapon.ammo-hud-count", "weapon.ammo-hud-reserve", "weapon.ammo-hud-creative",
-            "weapon.ammo-hud-controls", "weapon.ammo-hud-reload", "weapon.ammo-hud-reloading", "weapon.ammo-hud-empty",
+            "weapon.ammo-hud-controls", "weapon.ammo-hud-reload", "weapon.ammo-hud-empty",
             "roster.status.alive", "roster.status.missing", "roster.status.confirmed_dead", "roster.role-hidden",
             "report.item-name", "report.ready", "report.unavailable", "report.winner-innocents",
             "shop.bought", "shop.insufficient", "shop.unavailable", "team.message",
@@ -183,6 +184,8 @@ class ArcEventsLocale(
             "zombies.field.done", "zombies.field.unavailable", "zombies.field.strong", "zombies.field.bloater", "zombies.field.armored",
             "zombies.field.boss", "zombies.field.boss-warning", "zombies.field.drop-incoming", "zombies.field.drop-ready",
             "zombies.field.drop-claimed", "zombies.field.drop-points",
+            "zombies.field.turret-empty", "zombies.field.drop-yard", "zombies.field.drop-marker",
+            "zombies.arsenal.case", "zombies.arsenal.power", "zombies.arsenal.top", "zombies.arsenal.cost", "zombies.arsenal.short",
             "arcade.preparing", "arcade.countdown", "arcade.started", "arcade.hud", "arcade.gungame-hud", "arcade.disasters-hud", "arcade.fishing-hud", "arcade.result",
             "arcade.eliminated", "arcade.respawn", "arcade.disaster-warning", "arcade.hazard-meteors",
             "arcade.hazard-lightning", "arcade.hazard-fog", "arcade.hazard-meteors-guide",
@@ -196,8 +199,16 @@ class ArcEventsLocale(
             "debug.reason.guest-not-ready", "debug.reason.guest-too-far",
             "zombies.outpost.title", "zombies.outpost.objective", "zombies.outpost.route", "zombies.outpost.wait",
             "zombies.outpost.defense", "zombies.outpost.build", "zombies.outpost.prepare", "zombies.outpost.loot",
-            "zombies.outpost.cross", "zombies.outpost.wave",
+            "zombies.outpost.cross", "zombies.outpost.wave", "zombies.outpost.clear",
+            "zombies.builder-guide.title", "zombies.builder-guide.match", "zombies.builder-guide.solo",
+            "zombies.builder-guide.power",
+            "zombies.builder-guide.squad", "zombies.builder-guide.classic", "zombies.builder-guide.easy",
+            "zombies.builder-guide.hard", "zombies.builder-guide.hardcore", "zombies.builder-guide.insane",
             "zombies.builder-started", "zombies.builder-stopped",
+            "debug.reason.guest-invite-cancelled", "debug.reason.guest-invite-expired",
+            "zombies.builder-invite", "zombies.builder-invite-accept", "zombies.builder-invite-decline",
+            "zombies.builder-invite-accepted", "zombies.builder-invite-declined", "zombies.builder-invite-expired",
+            "zombies.builder-invite-sent",
             "zombies.field.turret-progress", "zombies.field.turret-max", "zombies.field.turret-upgraded",
             "zombies.builder-ready-on", "zombies.builder-ready-off", "zombies.builder-ready-spawn", "zombies.builder-ready-active",
             "fishing.result-success", "fishing.result-timeout", "fishing.result-defeat",
@@ -218,13 +229,11 @@ class ArcEventsLocale(
             "downed", "teammate-downed", "reviving", "revived", "waiting", "weapon-received", "hud-wave", "hud-intermission",
             "hud-self-revive", "hud-downed", "hud-waiting", "result-success", "result-defeat", "result-timeout", "supply-nearby", "supply-balance",
             "supply-price", "supply-maxed", "supply-poor", "supply-session-only", "supply-buy", "supply-done", "supply-changed").map { "zombies.$it" } +
-            listOf("copper", "powder", "iron", "material", "place", "fire", "throw", "floor", "near-turret", "busy",
+            listOf("copper", "powder", "iron", "material", "place", "throw", "floor", "busy",
                 "full", "has-turret", "has-barrier").map { "zombies.pack.$it" } +
-            listOf("idle", "craft", "upgrade", "locked", "max", "cost", "short", "resource.points", "resource.copper",
-                "resource.powder", "resource.iron", "done", "upgraded").map { "zombies.bench.$it" } +
-            ru.ruscrafting.events.domain.ZombiesGear.entries.flatMap {
-                listOf("zombies.field.${it.name.lowercase()}-action", "zombies.bench.name.${it.name.lowercase()}")
-            } +
+            listOf("stock", "resource.points", "resource.copper", "resource.powder", "resource.iron").map { "zombies.bench.$it" } +
+            ru.ruscrafting.events.domain.ZombiesGear.entries.map { "zombies.field.${it.name.lowercase()}-action" } +
+            ru.ruscrafting.events.domain.ZombiesDirector.BUILDER_GEAR.map { "zombies.bench.name.${it.name.lowercase()}" } +
             ru.ruscrafting.events.domain.ZombiesOffer.entries.flatMap { offer -> listOf(
                 "zombies.station.${offer.name.lowercase()}", "zombies.offer.${offer.name.lowercase()}", "zombies.offer.${offer.name.lowercase()}-help",
             ) } + FirearmId.entries.flatMap { id ->
@@ -232,6 +241,8 @@ class ArcEventsLocale(
         } + FirearmRarity.entries.map { rarity -> "weapon.rarity.${rarity.name.lowercase()}" }
 
         val REQUIRED_LISTS = setOf(
+            "zombies.builder-guide.admin", "zombies.builder-guide.join", "zombies.builder-guide.ready",
+            "zombies.builder-guide.resources",
             "zombies.field.kit-lore",
             "menu.admin.solo-test-lore", "apocalypse.enter-lore", "apocalypse.test-lore", "dialog.rules-apocalypse-0",
             "menu.main.ttt-lore", "menu.main.stats-lore", "menu.main.help-lore", "menu.event.admin-panel-lore", "menu.event.admin-inventory-lore",

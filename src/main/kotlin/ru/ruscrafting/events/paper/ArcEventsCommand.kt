@@ -86,6 +86,8 @@ class ArcEventsCommand internal constructor(
                 when {
                     args.size == 1 -> menu.openRoot(player, EventsView.Arcade(EventMode.ZOMBIES))
                     args.size == 2 && args[1].equals("ready", true) -> service.toggleBuilderZombiesReady(player)
+                    args.size == 3 && args[1].equals("accept", true) -> service.answerBuilderInvitation(player, args[2], accepted = true)
+                    args.size == 3 && args[1].equals("decline", true) -> service.answerBuilderInvitation(player, args[2], accepted = false)
                     else -> player.sendEventMessage(locale.render("command.unknown", player,
                         mapOf("input" to locale.text(args.joinToString(" ").take(32)))))
                 }
@@ -147,7 +149,7 @@ class ArcEventsCommand internal constructor(
                 "admin" -> listOf("status", "player", "network", "arenas", "arena", "recovery", "start", "stop", "reload", "recover", "sound", "guide", "apocalypse-reset-plan", "apocalypse-reset") +
                     if (sender is Player) listOf("menu", "weapons", "gun", "solo", "apocalypse") + EventMode.entries.map(EventMode::id) else listOf("zombies")
                 "burst" -> if (sender is Player) listOf("1", "3", "6", "full", "default", "menu") else emptyList()
-                "zombies" -> if (sender is Player && service.isBuilderZombiesWorld(sender)) listOf("ready") else emptyList()
+                "zombies" -> if (sender is Player && service.canUseBuilderZombies(sender)) listOf("ready") else emptyList()
                 "qa" -> qaActions(sender)
                 "debug" -> listOf("status")
                 else -> emptyList()
@@ -228,10 +230,12 @@ class ArcEventsCommand internal constructor(
             "grant", "gear" -> service.zombiesPracticePlayerNames()
             else -> emptyList()
         }
-        5, 6 -> when (args[2].lowercase()) {
+        in 5..(4 + BuilderZombiesArea.MAX_PLAYERS) -> when (args[2].lowercase()) {
             "gear" -> if (args.size == 5) ZombiesGear.entries.map { it.name.lowercase() } else emptyList()
-            "start" -> if (admin && sender is Player && parseZombiesDifficulty(args[3]) != null && service.isBuilderZombiesWorld(sender)) {
-                service.builderZombiesReadyNames(sender).filterNot { name -> args.size == 6 && args[4].equals(name, true) }
+            "start" -> if (admin && sender is Player && parseZombiesDifficulty(args[3]) != null) {
+                val entered = args.drop(4).dropLast(1)
+                if (entered.count { !it.equals(sender.name, true) } >= BuilderZombiesArea.MAX_PLAYERS - 1) emptyList()
+                else service.builderZombiesGuestNames(sender).filterNot { name -> entered.any { it.equals(name, true) } }
             } else emptyList()
             else -> emptyList()
         }
@@ -533,24 +537,24 @@ class ArcEventsCommand internal constructor(
         }
         if (admin && action == "start") {
             val startAction = "zombies start"
-            val difficulty = parseZombiesDifficulty(args.getOrNull(1)?.takeIf { args.size in 2..4 })
+            val difficulty = parseZombiesDifficulty(args.getOrNull(1)?.takeIf { args.size in 2..(2 + BuilderZombiesArea.MAX_PLAYERS) })
                 ?: return debugResult(sender, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
             val tester = player(sender) ?: return
-            val builder = service.isBuilderZombiesWorld(tester)
+            val builder = service.canUseBuilderZombies(tester)
             if (!builder && settings().networkModeDisabled(EventMode.ZOMBIES))
                 return locale.lore("arcade.zombies-practice-lore", tester).forEach(reply)
-            val start = if (args.size == 2) service.startZombiesPractice(tester, difficulty) else {
-                if (!builder) {
-                    return debugResult(tester, startAction, DebugMutationResult.BUILDER_AREA_UNAVAILABLE, reply)
-                }
-                val guests = args.drop(2).map { name ->
-                    servicePlayer(name) ?: return debugResult(tester, startAction, DebugMutationResult.PLAYER_NOT_FOUND, reply)
-                }
-                if (guests.any { it.uniqueId == tester.uniqueId } || guests.distinctBy(Player::getUniqueId).size != guests.size) {
-                    return debugResult(tester, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
-                }
-                service.startZombiesPractice(tester, difficulty, guests)
+            val names = args.drop(2)
+            val guestNames = names.filterNot { it.equals(tester.name, true) }
+            if (guestNames.size >= BuilderZombiesArea.MAX_PLAYERS || names.distinctBy(String::lowercase).size != names.size) {
+                return debugResult(tester, startAction, DebugMutationResult.INVALID_ARGUMENT, reply)
             }
+            if (!builder && guestNames.isNotEmpty()) return debugResult(tester, startAction, DebugMutationResult.BUILDER_AREA_UNAVAILABLE, reply)
+            val guests = guestNames.map { name ->
+                servicePlayer(name)?.takeIf(tester::canSee)
+                    ?: return debugResult(tester, startAction, DebugMutationResult.PLAYER_NOT_FOUND, reply)
+            }
+            val start = if (guests.isEmpty()) service.startZombiesPractice(tester, difficulty)
+                else service.startZombiesPractice(tester, difficulty, guests)
             start.whenComplete { result, failure ->
                 if (plugin.isEnabled) Tasks.scheduler.runSync {
                     if (plugin.isEnabled && tester.isOnline) {
@@ -579,7 +583,7 @@ class ArcEventsCommand internal constructor(
             }
             else -> DebugMutationResult.INVALID_ARGUMENT
         }
-        if (action == "stop" && result == DebugMutationResult.APPLIED && sender is Player && service.isBuilderZombiesWorld(sender)) {
+        if (action == "stop" && result == DebugMutationResult.APPLIED && sender is Player && service.canUseBuilderZombies(sender)) {
             reply(locale.render("zombies.builder-stopped", sender))
         } else debugResult(sender, "zombies $action", result, reply)
     }

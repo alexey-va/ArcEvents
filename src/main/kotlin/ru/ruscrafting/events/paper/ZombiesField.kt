@@ -1,6 +1,6 @@
 package ru.ruscrafting.events.paper
 
-import net.kyori.adventure.text.Component
+import org.bukkit.Color
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
@@ -19,6 +19,7 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.events.config.ArcEventsLocale
 import ru.ruscrafting.events.domain.ZombiesDirector
 import ru.ruscrafting.events.domain.ZombiesGear
+import ru.ruscrafting.events.domain.ZombiesPhase
 import java.util.UUID
 
 internal enum class TurretLevel(val requiredWaves: Int, val cooldownMs: Long, val accent: Material) {
@@ -52,10 +53,14 @@ internal class ZombiesField(
     private data class Drop(
         val location: Location,
         val visual: ZombiesAirdropVisual,
+        val mayReroute: Boolean,
         val claimed: MutableSet<UUID> = mutableSetOf(),
+        val shown: MutableSet<UUID> = mutableSetOf(),
         var expiresAt: Long = Long.MAX_VALUE,
         var crate: PacketBlockDisplay? = null,
     )
+
+    private data class QueuedDrop(val deadline: Long, val mayReroute: Boolean = true)
 
     private data class Placement(
         val kind: ZombiesGear,
@@ -65,6 +70,8 @@ internal class ZombiesField(
         val placedAfterWaves: Int,
         var level: TurretLevel = TurretLevel.I,
         var nextUseAt: Long = 0,
+        var scanFrom: Int = 0,
+        var target: UUID? = null,
     )
 
     private data class Charge(
@@ -79,13 +86,24 @@ internal class ZombiesField(
     private data class Smoke(val center: Location, val expiresAt: Long)
 
     private val drops = mutableListOf<Drop>()
+    private val scheduledWaves = mutableSetOf<Int>()
+    private val queuedDrops = ArrayDeque<QueuedDrop>()
+    private val guides = mutableMapOf<UUID, ZombiesDropGuide>()
+    private var nextDropAttempt = 0L
+    private var nextGuideUpdate = 0L
+    private var dropCursor = 0
     private val barriers = mutableMapOf<UUID, Placement>()
     private val turrets = mutableMapOf<UUID, Placement>()
+    private val pads = builderArea?.let { area ->
+        BuilderZombiesPads(area, displays) { at ->
+            barriers.values.any { it.location == at } || turrets.values.any { it.location == at }
+        }
+    }
     private val charges = mutableMapOf<UUID, Charge>()
     private val clouds = mutableListOf<Smoke>()
     private var nextSmokeFrame = 0L
 
-    fun hasPendingDrop() = drops.isNotEmpty()
+    fun hasPendingDrop() = drops.isNotEmpty() || queuedDrops.isNotEmpty()
     fun turretProgress(owner: UUID): TurretProgress? = turrets[owner]?.let {
         TurretProgress(it.level, director.completedWaves - it.placedAfterWaves)
     }
@@ -106,16 +124,45 @@ internal class ZombiesField(
         "barriers=${barriers.size} turrets=${turrets.size} smoke=${clouds.size}"
 
     fun drop(now: Long, manual: Boolean = false): Boolean {
-        if (manual && drops.isNotEmpty()) return false
-        val locations = builderArea?.dropLocations() ?: DROP_Z.map { Location(world, .5, 65.0, it + .5) }.filter(::usableFloor)
+        if (manual && hasPendingDrop()) return false
+        if (builderArea != null) {
+            if (!manual && !scheduledWaves.add(director.wave)) return false
+            if (queuedDrops.isEmpty() && launchOutside(now, builderArea)) return true
+            if (manual) return false
+            // Keep each earned delivery once. A missing yard must not hold a won match open indefinitely.
+            queuedDrops += QueuedDrop(now + if (drops.isEmpty()) 5_000L else 40_000L)
+            return true
+        }
+        val locations = DROP_Z.map { Location(world, .5, 65.0, it + .5) }.filter(::usableFloor)
         val location = locations.firstOrNull { candidate -> drops.none { it.location == candidate } }
-            ?: drops.firstOrNull { builderArea == null || it.location in locations }?.also {
+            ?: drops.firstOrNull()?.also {
                 drops.remove(it)
                 remove(it)
             }?.location ?: return false
-        drops += Drop(location, ZombiesAirdropVisual(displays, matchId, location, now))
-        viewers().forEach { it.sendEventMessage(locale.render("zombies.field.drop-incoming", it)) }
+        launch(location, now)
         return true
+    }
+
+    private fun launchOutside(now: Long, area: BuilderZombiesArea, mayReroute: Boolean = true): Boolean {
+        // One parachute at a time. Never replace a teammate's still-unclaimed crate.
+        if (drops.any { it.crate == null }) return false
+        val locations = area.dropLocations()
+        repeat(locations.size) {
+            val index = dropCursor % locations.size
+            dropCursor = index + 1
+            val location = locations[index]
+            if (drops.none { it.location == location }) {
+                launch(location, now, mayReroute)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun launch(location: Location, now: Long, mayReroute: Boolean = false) {
+        drops += Drop(location, ZombiesAirdropVisual(displays, matchId, location, now, outdoors = builderArea != null),
+            mayReroute)
+        viewers().forEach { it.sendEventMessage(locale.render("zombies.field.drop-incoming", it)) }
     }
 
     fun interact(player: Player, now: Long): Boolean {
@@ -133,12 +180,13 @@ internal class ZombiesField(
                 if (obstructed(eye, direction, distance)) return@mapNotNull null
                 drop to distance
             }.minByOrNull { it.second }?.first ?: return false
-        if (player.uniqueId in drop.claimed) return true
+        if (!drop.claimed.add(player.uniqueId)) return true
         if (claim(player)) {
-            drop.claimed += player.uniqueId
+            drop.shown.remove(player.uniqueId)
             drop.crate?.hideFrom(player)
+            if (guides[player.uniqueId]?.landing == drop.location) guides.remove(player.uniqueId)?.close()
             player.sendEventMessage(locale.render("zombies.field.drop-claimed", player))
-        }
+        } else drop.claimed.remove(player.uniqueId)
         return true
     }
 
@@ -148,8 +196,13 @@ internal class ZombiesField(
         else -> false
     }
 
+    fun blocksStep(at: Location, next: Location): Boolean = builderArea != null && barriers.values.any {
+        it.kind == ZombiesGear.WALL && BuilderZombiesPads.crosses(at, next, it.location)
+    }
+
     fun perform(player: Player, gear: ZombiesGear, now: Long, consumeItem: (() -> Boolean)? = null): Boolean {
         if (!standing(player) || (consumeItem == null && !director.canBuyGear(player.uniqueId, gear))) return false
+        if (builderArea != null && gear !in BUILDER_GEAR) return false
         // Only commit the purchase or consume an already-crafted item after validating the aim.
         val spend = consumeItem ?: { director.buyGear(player.uniqueId, gear) }
         return when (gear) {
@@ -164,25 +217,36 @@ internal class ZombiesField(
         val owner = player.uniqueId
         val placements = if (kind == ZombiesGear.TURRET) turrets else barriers
         if (owner in placements) return false
-        val eye = player.eyeLocation
-        val direction = eye.direction
-        val range = loadedRange(eye, direction, 4.75)
-        if (range <= 0) return false
-        val hit = world.rayTraceBlocks(eye, direction, range, FluidCollisionMode.NEVER, true) ?: return false
-        if (hit.hitBlockFace != org.bukkit.block.BlockFace.UP) return false
-        val floor = hit.hitBlock ?: return false
-        val point = Location(world, floor.x + .5, floor.y + 1.0, floor.z + .5, player.location.yaw, 0f)
-        if (!usableFloor(point) || point.distanceSquared(player.location) < 1.0 ||
-            (barriers.values + turrets.values).any { it.location.distanceSquared(point) < 2.25 } ||
-            drops.any { it.location.distanceSquared(point) < 1.5 }) return false
-        val visual = ZombiesGearVisual(displays, point, kind)
+        val point = (if (pads == null) arenaPlacement(player) else pads.target(player, kind)) ?: return false
+        val model = if (pads == null) GearModel.ARENA else GearModel.FIELD
+        val visual = ZombiesGearVisual(displays, point, kind, model)
         if (!spend()) {
             visual.close()
             return false
         }
-        placements[owner] = Placement(kind, point, visual, if (kind == ZombiesGear.WIRE) 12 else 24, director.completedWaves)
+        val durability = when (kind) {
+            ZombiesGear.TURRET -> TURRET_SHOTS
+            ZombiesGear.WIRE -> 12
+            else -> 24
+        }
+        placements[owner] = Placement(kind, point, visual, durability, director.completedWaves)
+        pads?.installed(owner, point)
         visual.showTo(viewers())
+        if (pads != null && sounds()) playSound(point, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, .55f, 1.15f)
         return true
+    }
+
+    private fun arenaPlacement(player: Player): Location? {
+        val eye = player.eyeLocation
+        val direction = eye.direction
+        val hit = world.rayTraceBlocks(eye, direction, 4.75, FluidCollisionMode.NEVER, true) ?: return null
+        if (hit.hitBlockFace != org.bukkit.block.BlockFace.UP) return null
+        val floor = hit.hitBlock ?: return null
+        val point = Location(world, floor.x + .5, floor.y + 1.0, floor.z + .5, player.location.yaw, 0f)
+        if (!usableFloor(point) || point.distanceSquared(player.location) < 1.0 ||
+            (barriers.values + turrets.values).any { it.location.distanceSquared(point) < 2.25 } ||
+            drops.any { it.location.distanceSquared(point) < 1.5 }) return null
+        return point
     }
 
     private fun throwCharge(player: Player, kind: ZombiesGear, now: Long, spend: () -> Boolean): Boolean {
@@ -244,27 +308,75 @@ internal class ZombiesField(
         return true
     }
 
-    fun tick(now: Long) {
-        val audience = viewers()
-        drops.removeIf { drop ->
-            if (drop.expiresAt == Long.MAX_VALUE && drop.visual.tick(now, audience)) {
-                drop.expiresAt = now + 15_000
-                drop.crate = displays.spawnBlock(drop.location.clone().add(-.5, 0.0, -.5), Material.BARREL.createBlockData()).apply {
-                    brightness = Display.Brightness(15, 15)
-                    isGlowing = true
-                    isVisibleByDefault = false
-                }
-                audience.forEach { it.sendEventMessage(locale.render("zombies.field.drop-ready", it)) }
-                if (sounds()) playSound(drop.location, Sound.BLOCK_BARREL_OPEN, .8f, .8f)
+    private fun tickAutoFire(now: Long, audience: List<Player>, area: BuilderZombiesArea) {
+        // A hit can remove the last enemy, clear the wave and even finish the match synchronously.
+        for ((owner, turret) in turrets.toList()) {
+            if (now < turret.nextUseAt || director.phase != ZombiesPhase.WAVE || turrets[owner] !== turret) continue
+            val player = audience.firstOrNull { it.uniqueId == owner && standing(it) } ?: continue
+            val pivot = turret.location.clone().add(0.0, ZombiesGearVisual.MUZZLE_HEIGHT, 0.0)
+            val target = visibleTarget(turret, pivot, area)
+            if (target == null) {
+                turret.nextUseAt = now + 350
+                continue
             }
-            drop.crate?.let { crate -> audience.filter { it.uniqueId !in drop.claimed }.forEach(crate::showTo) }
-            val expired = now >= drop.expiresAt || audience.isEmpty() || audience.all { it.uniqueId in drop.claimed }
-            if (expired) remove(drop)
-            expired
+            val (mob, impact) = target
+            val direction = impact.toVector().subtract(pivot.toVector()).normalize()
+            turret.nextUseAt = now + turret.level.cooldownMs
+            turret.visual.faceShot(direction)
+            val muzzle = pivot.add(direction.multiply(.82))
+            if (particles()) {
+                val tracer = Particle.Trail(impact, TRACER, 3)
+                for (viewer in audience) {
+                    viewer.spawnParticle(Particle.FLAME, muzzle, 3, .035, .035, .035, .012)
+                    viewer.spawnParticle(Particle.TRAIL, muzzle, 1, .0, .0, .0, .0, tracer)
+                }
+            }
+            if (sounds()) playSound(muzzle, Sound.ENTITY_FIREWORK_ROCKET_BLAST, .42f, 1.65f)
+            if (--turret.durability == 0) {
+                turrets.remove(owner)
+                turret.visual.close()
+                player.sendEventMessage(locale.render("zombies.field.turret-empty", player,
+                    mapOf("shots" to locale.text(TURRET_SHOTS))))
+            }
+            damage(player, mob, TURRET_DAMAGE, false)
         }
+    }
 
-        if (barriers.isNotEmpty() || clouds.isNotEmpty()) tickDefense(now)
+    private fun visibleTarget(turret: Placement, pivot: Location, area: BuilderZombiesArea): Pair<Zombie, Location>? {
+        // Only the owning match supplies candidates. Do not query nearby world entities or load distant chunks.
+        val targets = mobs().mapNotNull { mob ->
+            val point = mob.eyeLocation
+            if (point.world === world && point.distanceSquared(pivot) in .01..(TURRET_RANGE * TURRET_RANGE))
+                mob to point else null
+        }.sortedBy { if (it.first.uniqueId == turret.target) 0.0 else it.second.distanceSquared(pivot) }
+        // Scan past the front row if it is behind cover. Bound the number of world rays per pulse.
+        repeat(minOf(targets.size, 5)) {
+            val index = turret.scanFrom % targets.size
+            val target = targets[index]
+            if (area.clearLine(pivot, target.second)) {
+                turret.scanFrom = 0
+                // Preserve the firing interval behind a row of covered actors. Recheck sight on every shot.
+                turret.target = target.first.uniqueId
+                return target
+            }
+            turret.scanFrom = index + 1
+        }
+        return null
+    }
+
+    fun tick(now: Long, heldGear: ((Player) -> ZombiesGear?)? = null) {
+        val audience = viewers()
+        pads?.tick(audience) { player ->
+            if (standing(player) && (director.phase == ZombiesPhase.WAVE || director.phase == ZombiesPhase.INTERMISSION))
+                heldGear?.invoke(player)?.takeUnless { isPlaced(player.uniqueId, it) }
+            else null
+        }
+        if (hasPendingDrop() || guides.isNotEmpty()) tickDrops(now, audience)
+        if (barriers.isNotEmpty() || clouds.isNotEmpty()) tickDefense(now, audience)
         turrets.values.forEach { it.visual.showTo(audience) }
+        if (builderArea != null && director.phase == ZombiesPhase.WAVE && turrets.isNotEmpty()) {
+            tickAutoFire(now, audience, builderArea)
+        }
         val fired = charges.values.filter { now >= it.fuseAt }.toList()
         fired.forEach { charges.remove(it.player.uniqueId) }
         for (charge in fired) {
@@ -280,9 +392,74 @@ internal class ZombiesField(
         }
     }
 
-    private fun tickDefense(now: Long) {
+    private fun tickDrops(now: Long, audience: List<Player>) {
+        drops.removeIf { drop ->
+            if (drop.expiresAt == Long.MAX_VALUE && drop.visual.tick(now, audience)) {
+                if (builderArea != null && drop.location !in builderArea.dropLocations()) {
+                    // A builder may have covered the pad or a neighbouring chunk may have unloaded mid-flight.
+                    remove(drop)
+                    if (drop.mayReroute && audience.isNotEmpty()) {
+                        queuedDrops += QueuedDrop(now + 5_000L, mayReroute = false)
+                    }
+                    return@removeIf true
+                }
+                drop.expiresAt = now + if (builderArea == null) 15_000L else 30_000L
+                drop.crate = displays.spawnBlock(drop.location.clone().add(-.5, 0.0, -.5), Material.BARREL.createBlockData()).apply {
+                    brightness = Display.Brightness(15, 15)
+                    isGlowing = true
+                    isVisibleByDefault = false
+                    if (builderArea != null) {
+                        glowColorOverride = SUPPLIES
+                        viewRange = 1.4f
+                    }
+                }
+                val key = if (builderArea == null) "zombies.field.drop-ready" else "zombies.field.drop-yard"
+                audience.forEach { it.sendEventMessage(locale.render(key, it)) }
+                nextGuideUpdate = 0L
+                if (sounds()) playSound(drop.location, Sound.BLOCK_BARREL_OPEN, .8f, .8f)
+            }
+            drop.crate?.let { crate ->
+                drop.shown.removeIf { id ->
+                    if (audience.any { it.uniqueId == id }) false else {
+                        crate.hideFrom(id)
+                        guides.remove(id)?.close()
+                        true
+                    }
+                }
+                for (player in audience) {
+                    if (player.uniqueId !in drop.claimed && drop.shown.add(player.uniqueId)) crate.showTo(player)
+                }
+            }
+            val expired = now >= drop.expiresAt || audience.isEmpty() || audience.all { it.uniqueId in drop.claimed }
+            if (expired) remove(drop)
+            expired
+        }
+
+        if (builderArea == null) return
+        if (audience.isEmpty()) queuedDrops.clear()
+        if (queuedDrops.isNotEmpty() && now >= nextDropAttempt) {
+            queuedDrops.removeAll { it.deadline <= now }
+            val next = queuedDrops.firstOrNull()
+            if (next != null && launchOutside(now, builderArea, next.mayReroute)) queuedDrops.removeFirst()
+            nextDropAttempt = now + 500
+        }
+        if (now < nextGuideUpdate) return
+        nextGuideUpdate = now + 1_000
+        // A single personal marker leads to the nearest unclaimed delivery, even with multiple waves outside.
+        for (player in audience) {
+            val id = player.uniqueId
+            val at = player.location
+            val nearest = if (standing(player)) drops.asSequence().filter { it.crate != null && id !in it.claimed }
+                .minByOrNull { it.location.distanceSquared(at) } else null
+            if (guides[id]?.landing != nearest?.location) guides.remove(id)?.close()
+            if (nearest != null) guides.getOrPut(id) {
+                ZombiesDropGuide(displays, locale, nearest.location, player)
+            }.update(player, nearest.expiresAt - now)
+        }
+    }
+
+    private fun tickDefense(now: Long, audience: List<Player>) {
         val living = mobs()
-        val audience = viewers()
         val smokeFrame = particles() && now >= nextSmokeFrame
         if (smokeFrame) nextSmokeFrame = now + 400
         clouds.removeIf { now >= it.expiresAt }
@@ -294,11 +471,16 @@ internal class ZombiesField(
         }
         barriers.values.removeIf { barrier ->
             barrier.visual.showTo(audience)
-            val nearby = living.filter { it.location.distanceSquared(barrier.location) <= 2.25 }
-            nearby.forEach {
+            val nearby = living.filter {
+                if (builderArea == null) it.location.distanceSquared(barrier.location) <= 2.25
+                else BuilderZombiesPads.touching(it.location, barrier.location)
+            }
+            if (builderArea == null || barrier.kind == ZombiesGear.WIRE) nearby.forEach {
                 it.addPotionEffect(PotionEffect(PotionEffectType.SLOWNESS, 8,
                     if (barrier.kind == ZombiesGear.WALL) 9 else 3, false, false))
             }
+            if (builderArea != null && nearby.isEmpty()) barrier.nextUseAt = 0
+            if (builderArea != null && nearby.isNotEmpty() && barrier.nextUseAt == 0L) barrier.nextUseAt = now + 1_000
             if (nearby.isNotEmpty() && now >= barrier.nextUseAt) {
                 barrier.nextUseAt = now + 1000
                 barrier.durability--
@@ -347,14 +529,24 @@ internal class ZombiesField(
     }
 
     fun disconnect(player: Player) {
+        guides.remove(player.uniqueId)?.close()
+        drops.forEach {
+            if (it.shown.remove(player.uniqueId)) it.crate?.hideFrom(player)
+        }
+        pads?.forget(player.uniqueId)
         barriers.remove(player.uniqueId)?.visual?.close()
         turrets.remove(player.uniqueId)?.visual?.close()
         charges.remove(player.uniqueId)
     }
 
     override fun close() {
+        pads?.close()
         drops.forEach(::remove)
         drops.clear()
+        scheduledWaves.clear()
+        queuedDrops.clear()
+        guides.values.forEach(ZombiesDropGuide::close)
+        guides.clear()
         (barriers.values + turrets.values).forEach { it.visual.close() }
         barriers.clear()
         turrets.clear()
@@ -365,9 +557,21 @@ internal class ZombiesField(
     private fun remove(drop: Drop) {
         drop.visual.close()
         drop.crate?.remove()
+        guides.values.removeIf { guide ->
+            if (guide.landing != drop.location) false else {
+                guide.close()
+                true
+            }
+        }
     }
 
     private companion object {
+        const val TURRET_SHOTS = 24
+        const val TURRET_RANGE = 30.0
+        const val TURRET_DAMAGE = 14.0
+        val TRACER = Color.fromRGB(0xFFBD54)
+        val SUPPLIES = Color.fromRGB(0x69E7EE)
+        val BUILDER_GEAR = setOf(ZombiesGear.TURRET, ZombiesGear.WALL, ZombiesGear.WIRE, ZombiesGear.FRAG)
         val DROP_Z = listOf(-18, -17, -16, 7)
     }
 }

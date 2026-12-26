@@ -588,27 +588,24 @@ weapon:
     - '<#8c8c8c>Количество: <#f2f0e6><rounds>'
     - '<#f2f0e6>Подходят ко всему оружию раунда.'
   ammo-actionbar: '<weapon>  <#ffffff><loaded>/<#ffffff><magazine>  <#32d6ff>запас <#ffffff><reserve>'
-  ammo-hud-count: '<loaded><#9eabb8> / <capacity> патр.</#9eabb8>'
-  ammo-hud-reserve: '<#9eabb8>  запас <reserve></#9eabb8>'
-  ammo-hud-creative: '<#9de1e8>∞  Без расхода</#9de1e8>'
-  ammo-hud-controls: '<#d9e0e6><white>ЛКМ</white> Огонь  <white>ПКМ</white> Прицел</#d9e0e6>'
-  ammo-hud-reload: '<#d9e0e6><white>F</white> Перезарядка · <white>Shift+F</white> Меню</#d9e0e6>'
-  ammo-hud-reloading: '<#ffd080><white>F</white> Перезарядка…</#ffd080>'
-  ammo-hud-empty: '<#ff8b82>Пусто  <white>F</white> Перезарядка</#ff8b82>'
+  ammo-hud-count: '<magazine> <loaded><#BBCADB>/<capacity>'
+  ammo-hud-reserve: '  <reserve_icon> <#D6E8EE><reserve>'
+  ammo-hud-creative: '<magazine> <#93F0DE>∞ <#D6E8EE>Без расхода'
+  ammo-hud-controls: '<left> <#F2F5EF>Огонь<burst>  <right> <#F2F5EF>Прицел'
+  ammo-hud-reload: '  <reload> <#FFE2A0>Зарядить'
+  ammo-hud-empty: '<#FF9187>Нет патронов'
   creative-ammo-actionbar: '<weapon>  <#ffffff>∞  <#aaaaaa>Боеприпасы не расходуются'
   world-ammo-actionbar: '<weapon>  <#ffffff><loaded>/<magazine>  <#aaaaaa>запас <reserve>  F — перезарядка'
-  world-empty-actionbar: '<#ffcc33>Магазин пуст. F — зарядить патроны'
+  world-empty-actionbar: '<#FFCD88>Нужны патроны'
   world-no-ammo-actionbar: '<#ffcc33>Нужны патроны: один железный самородок в сетке крафта'
   world-stacked-actionbar: '<#ffcc33>Возьмите одну пушку: разделите стопку'
   world-invalid-actionbar: '<#ff5b6e>Повреждены данные магазина оружия'
   world-unavailable-actionbar: '<#ffcc33>Здесь оружие недоступно'
   world-busy-actionbar: '<#ffcc33>Слишком много выстрелов. Попробуйте через мгновение'
   pickup-ammo-actionbar: '<#55ff88><bold>Оружие подобрано  <#ffffff>патроны <#55ff88>+<rounds>'
-  empty-actionbar: '<#ff5b6e><bold>Магазин пуст  <#ffffff>нажмите <#ffcc33>F'
-  reloading-actionbar: '<#ffcc33><bold>Перезарядка…'
+  empty-actionbar: '<#FF9187>Нет патронов'
   magazine-full-actionbar: '<#32d6ff>Магазин уже полный'
   no-ammo-actionbar: '<#ff5b6e><bold>Нет патронов в запасе'
-  reload-complete-actionbar: '<#55ff88><bold>Готово  <#ffffff><loaded>/<#ffffff><magazine>'
   kind:
     firearm-flintlock: '<#f2f0e6>G3A3'
     firearm-revolver: '<#f2f0e6>Beretta ARX200'
@@ -687,22 +684,11 @@ admin:
   arena-unavailable: '<prefix> <#c42323>Арена не готова: проверьте мир и точки.'
   practice-choice: '<prefix> <#e8dfd2>/arcevents admin solo <#c4a7e7>режим<newline>  <#e8dfd2><modes>'
   zombies-practice-usage: |-
-    <prefix> <#e6fff3>Тренировка «Зомби» <#c8c3b8>· Spawn
-      <#e8dfd2>Начать можно из любой точки <#f4d87a>builder_flat<#e8dfd2>.
-      <#e8dfd2>Всех перенесёт к табличке у входа в тоннель.
-      <#92bed8>/events admin zombies start easy [ник] [ник]
-      <#e8dfd2>Без ников — соло. Можно позвать двоих.
-      <#e8dfd2>Каждый напарник вводит <#92bed8>/events zombies ready
-      <#f4d87a>easy <#e8dfd2>· 15 волн обычных зомби
-      <#f4d87a>hard <#e8dfd2>· 25 волн. Добавятся быстрые зомби
-        <#e8dfd2>и медленные, которые взрываются.
-      <#f4d87a>hardcore <#e8dfd2>· 35 волн. Добавятся и зомби в броне.
-      <#f4d87a>insane <#e8dfd2>· один босс     <#f4d87a>classic <#e8dfd2>· обычные правила
-      <#92bed8>status <#c8c3b8>· сводка      <#92bed8>stop <#c8c3b8>· завершить тренировку
-      <#92bed8>wave N <#c8c3b8>· волна       <#92bed8>airdrop <#c8c3b8>· сбросить груз
-      <#92bed8>spawn тип <#c8c3b8>· например, <#92bed8>spawn armored
-      <#92bed8>grant [игрок] <#c8c3b8>· выдать припасы
-      <#92bed8>gear [игрок] [предмет] <#c8c3b8>· использовать предмет
+    <prefix> <#FFE2A0>/events admin zombies start easy [ник] [ник]
+      <#E8EFF1>Из любого мира Spawn. Напарники получат приглашение.
+      <#E8EFF1>Сложность  <white>classic  easy  hard  hardcore  insane
+      <#E8EFF1>Команды  <white>status  stop  wave N  airdrop  spawn тип  grant ник  gear ник предмет
+      <#E8EFF1>Выход  <white>/events leave
   arena-selected: '<prefix> <#2bba43>Следующая карта: <arena><#e6fff3>.'
   arena-selection-failed: '<prefix> <#c42323>Карту <arena> нельзя выбрать: она не готова или матч уже идёт.'
   started: '<prefix> <#2bba43>Резервирование состава запущено.'
@@ -875,11 +861,12 @@ debug:
     role-invariant: 'в матче должны остаться обе команды'
     inventory-full: 'в инвентаре нет места'
     body-not-found: 'тело этого игрока не найдено'
-    guest-not-ready: '<newline>  Все игроки должны быть в мире builder_flat.<newline>  Каждый напарник вводит <#92bed8>/events zombies ready'
+    guest-not-ready: нужно согласие каждого напарника
     guest-too-far: '<newline>  Напарники должны быть в мире builder_flat.<newline>  К месту старта подходить не нужно'
     precondition-failed: 'не выполнены условия сценария'
     internal-error: 'внутренняя ошибка; подробности записаны в лог'
-
+    guest-invite-cancelled: приглашение на тренировку отменено
+    guest-invite-expired: время на ответ истекло
 arcade:
   zombies-title: '<#ffb277>Зомби: Нулевой сектор'
   zombies-practice-name: '<#ff9c82>Зомби · Тренировка на Спавне'
@@ -1346,91 +1333,70 @@ fishing:
 
 zombies:
   outpost:
-    title: '<#ffb277>Прорыв через тоннель'
-    objective: '<#e8dfd2>Заберите припасы и доберитесь до здания с H'
-    route: '<#ffb277>Через тоннель к H <#e8dfd2>· <white>🂠</white> ЛКМ или <white>🂡</white> ПКМ по ящикам · <points> оч.'
-    cross: '<#ffb277>К зданию с H <#e8dfd2>· Пройдите через ворота и войдите в бункер'
-    wait: '<#9bd48d>Дождитесь отряда <#e8dfd2>· Верстак справа от входа'
+    title: '<#FFE2A0>Тоннель'
+    objective: '<#E8EFF1>Соберите припасы по пути к бункеру H'
+    route: '<#FFE2A0>К бункеру H  <left> <right> <white>Припасы'
+    cross: '<#FFE2A0>Пройдите в бункер <white>H'
+    wait: '<#B5EFA8>Дождитесь отряда'
     defense: '<#9bd48d>Удержите бункер'
-    build: '<#e8dfd2>Верстак справа от входа · Зомби идут из тоннеля'
-    prepare: '<#9bd48d>До волны <seconds> с <#e8dfd2>· Верстак под H · <points> оч.'
-    wave: '<#ff9c82>Волна <wave>/<total> <#e8dfd2>· Осталось зомби <remaining> · <points> оч.'
-    loot: '<#9bd48d>+400 оч. <#e8dfd2>· Медь +1 · Порох +2 · Железо +1'
+    build: '<#E8EFF1>Справа верстак, слева оружие'
+    prepare: '<wave_icon> <#FFE2A0>До первой волны <white><seconds> с'
+    wave: '<wave_icon> <#FFE2A0>Волна <white><wave><#CAD6DD>/<total>  <enemy_icon> <white><remaining>'
+    loot: '<#B5EFA8>+400 очков  <#E8EFF1>Медь +1  Порох +2  Железо +1'
+    clear: '<#B5EFA8>Волна <wave> отбита'
   pack:
-    copper: '<#ffa872>Медь · <total>'
-    powder: '<#e9dfba>Порох · <total>'
-    iron: '<#c2dcec>Железо · <total>'
+    copper: '<#ffa872>Медь  <total>'
+    powder: '<#e9dfba>Порох  <total>'
+    iron: '<#c2dcec>Железо  <total>'
     material: '<#c8c3b8>Для верстака в здании с H'
-    place: '<white>🂡</white> <#e8dfd2>ПКМ по свободному полу — установить'
-    fire: '<white>🂡</white> <#e8dfd2>ПКМ возле своей турели — выстрелить'
-    throw: '<white>🂡</white> <#e8dfd2>ПКМ — бросить по прицелу'
-    floor: '<#ffbe6b>Наведите прицел на свободный пол в паре шагов от себя.'
-    near-turret: '<#ffbe6b>Подойдите к своей турели и дождитесь перезарядки.'
+    place: '<#E8EFF1>Установите на подсвеченное место'
+    throw: '<white>🂡</white> <#E8EFF1>Бросить'
+    floor: '<#FFE2A0>Наведите на подсвеченное место'
     busy: '<#ffbe6b>Дождитесь взрыва предыдущей гранаты.'
     full: '<#ffbe6b>Стопка полна. Используйте один предмет.'
     has-turret: '<#ffbe6b>У вас уже есть турель.'
-    has-barrier: '<#ffbe6b>Сначала используйте имеющееся заграждение и дождитесь его разрушения.'
+    has-barrier: '<#FFE2A0>У вас уже есть заграждение'
   bench:
     name:
       wire: '<#f4d87a>Колючая проволока'
-      wall: '<#f4d87a>Барьер'
-      bench: '<#f4d87a>Улучшение верстака'
+      wall: '<#f4d87a>Баррикада'
       turret: '<#f4d87a>Турель'
-      he: '<#f4d87a>Фугасный снаряд'
-      ap: '<#f4d87a>Бронебойный снаряд'
       frag: '<#f4d87a>Осколочная граната'
-      smoke: '<#f4d87a>Дымовая граната'
-    idle: '<#f4d87a>Полевой верстак · Уровень <level>/2<newline><#f2f0e6>Наведите прицел на образец'
-    craft: '<gear> <#c8c3b8>· <#f2f0e6>Собрать <white>🂠</white> <#f2f0e6>ЛКМ/<white>🂡</white> <#f2f0e6>ПКМ'
-    upgrade: '<gear> <#f2f0e6><level> → <next> <#c8c3b8>· <white>🂠</white> <#f2f0e6>ЛКМ или <white>🂡</white> <#f2f0e6>ПКМ'
-    locked: '<gear> <#c8c3b8>· <#ffbe6b>Нужен уровень <required> <#f2f0e6>· У вас <level>'
-    max: '<gear><newline><#9bd48d>Достигнут высший уровень <level>'
-    cost: '<#f2f0e6><resource> <#c8c3b8>· Нужно <white><cost></white> · Есть <#9bd48d><have>'
-    short: '<#f2f0e6><resource> <#c8c3b8>· Нужно <white><cost></white> · Есть <white><have></white> <#ffbe6b>· Не хватает <missing>'
     resource:
       points: 'Очки'
       copper: 'Медь'
       powder: 'Порох'
       iron: 'Железо'
-    done: '<#9bd48d>Получено <#c8c3b8>· <gear>'
-    upgraded: '<#9bd48d>Верстак улучшен до уровня <level>'
+    stock: '<icon> <#f2f0e6><resource> <have> <#c8c3b8>из <white><cost>'
   builder-guide:
-    title: '<#ff9c82>Тренировка «Зомби»'
-    admin-prefix: '<#f4d87a>/events admin zombies'
-    admin-start:
-      - '  <white>start easy <#c8c3b8>· соло'
-      - '  <white>start easy ник <#c8c3b8>· вдвоём'
-      - '  <white>start easy ник ник <#c8c3b8>· втроём'
-      - '  <white>status <#c8c3b8>· сводка'
-      - ''
-      - '<white>Сложность'
-      - '  <white>easy <#c8c3b8>· 15 волн, обычные зомби'
-      - '  <white>hard <#c8c3b8>· 25 волн, быстрые и взрывные'
-      - '  <white>hardcore <#c8c3b8>· 35 волн, зомби в броне'
-      - '  <white>insane <#c8c3b8>· один босс'
-    admin-playing:
-      - '  <white>status <#c8c3b8>· сводка'
-      - '  <white>wave 1 <#c8c3b8>· к первой волне'
-      - '  <white>spawn boss <#c8c3b8>· босс'
-      - '  <white>spawn armored <#c8c3b8>· зомби в броне'
-      - '  <white>airdrop <#c8c3b8>· сбросить груз'
-      - '  <white>grant ник <#c8c3b8>· выдать припасы'
-      - '  <white>gear ник frag <#c8c3b8>· бросить гранату'
-      - '  <white>stop <#c8c3b8>· завершить для всех'
+    title: '<#FFE2A0>Зомби'
     join:
-      - '<white>Готовы к тренировке в тоннеле?'
-      - '<#f4d87a>/events zombies ready'
-      - '<#c8c3b8>Матч запустит админ.'
+      - '<#E8EFF1>Вступить в отряд'
+      - '<#FFE2A0>/events zombies ready'
     ready:
-      - '<#9bd48d>Вы готовы. Старт в тоннеле'
-      - '<white>Снять готовность'
-      - '<#f4d87a>/events zombies ready'
-    leave:
-      - '<white>Выйти из тренировки'
-      - '<#f4d87a>/events leave'
+      - '<#B5EFA8>Вы готовы. <#E8EFF1>Отменить'
+      - '<#FFE2A0>/events zombies ready'
+    admin:
+      - '<#E8EFF1>Начать соло'
+      - '<#FFE2A0>/events admin zombies start easy'
+    match: '<#FFE2A0>Зомби  <#EDF2F3><difficulty>'
+    classic: Классика
+    easy: Легко
+    hard: Сложно
+    hardcore: Хардкор
+    insane: Безумие
+    resources:
+      - '<points_icon> <#E8EFF1>Очки <#FFE2A0><points>'
+      - '<copper_icon> <#E8EFF1>Медь <white><copper>'
+      - '<powder_icon> <#E8EFF1>Порох <white><powder>'
+      - '<iron_icon> <#E8EFF1>Железо <white><iron>'
+      - ''
+    power: '<#CCDCE6>Урон <#FFE2A0>+<bonus>%'
+    solo: '<#CCDCE6>Самоподъём <white><revives>'
+    squad: '<#CCDCE6>В строю <white><alive><#B8CBD9>/<squad>'
   builder-ready-on: '<#9bd48d>Вы готовы. Сообщите админу свой ник.<newline>  <#e8dfd2>На старте вас перенесёт ко входу в тоннель.'
   builder-ready-off: '<#e8dfd2>Готовность снята.'
-  builder-ready-spawn: '<#e8dfd2>Команда доступна в builder_flat на Spawn.'
+  builder-ready-spawn: '<#e8dfd2>Готовность можно дать на Spawn.'
   builder-ready-active: '<#e8dfd2>Вы уже на тренировке. Выйти — <#92bed8>/events leave'
   builder-started: '<#9bd48d>Начинаем в тоннеле! <#e8dfd2>Сложность <#f4d87a><difficulty>'
   builder-stopped: '<#e8dfd2>Тренировка в тоннеле завершена.'
@@ -1464,28 +1430,31 @@ zombies:
     drop-ready: '<#86dcf1>Груз на земле. Наведитесь на ящик и нажмите ПКМ.'
     drop-claimed: '<#9bd48d>Получены медь, порох и железо.'
     drop-points: '<#9bd48d>В грузе были дополнительные очки.'
-  ready: <#e8dfd2>ЛКМ — огонь · ПКМ — прицел · F — перезарядка
-  wave-title: '<#ff9c82>Волна <wave> / <total>'
-  wave-subtitle: <#e8dfd2>Держитесь вместе
+    turret-empty: '<#FFCC7A>Турель сделала <shots> выстрела. Соберите новую.'
+    drop-yard: '<#86DCF1>Припасы во дворе'
+    drop-marker: '<#86DCF1>↓ Припасы  <white><distance> м  <#FFE2A0><seconds> с'
+  ready: '<white>🂠</white> Огонь  <white>🂡</white> Прицел'
+  wave-title: '<#FFE2A0>Волна <wave>'
+  wave-subtitle: '<#E8EFF1>Держитесь вместе'
   brute-warning: '<#ff8b82>Громила в секторе | следите за огненным кругом'
   brute-name: '<#ff8b82>Громила'
   wave-cleared: <#9bd48d>Волна отражена. <#e8dfd2>Боезапас пополнен.
   self-revive: '<#ffbe6b>Автоподъём через 3 секунды. <#e8dfd2>Единственный запасной шанс израсходован.'
   downed: <#ff6b61>Вы ранены. <#e8dfd2>Напарник может поднять вас за 25 секунд.
   teammate-downed: <#ff6b61><player> ранен. <#e8dfd2>Shift рядом — поднять.
-  card-revive: '<#ff9c82><player></#ff9c82> <#fff0da>· <seconds> с</#fff0da><newline><white>Держите Shift</white> <#f2e7dd>до подъёма</#f2e7dd>'
+  card-revive: '<#ff9c82><player></#ff9c82> <#fff0da>  <seconds> с</#fff0da><newline><white>Держите Shift</white> <#f2e7dd>до подъёма</#f2e7dd>'
   reviving: '<#9bd48d>Поднимаете <player> | <seconds> с'
   revived: <#9bd48d>Вы в строю. <#e8dfd2>Защита на 4 секунды.
   waiting: '<#e8dfd2>Вы вернётесь с боезапасом после завершения волны.'
   weapon-received: '<#9bd48d>Получено: <weapon>'
-  hud-wave: '<#ff9c82>Волна <wave>/<total> <#e8dfd2>| Зомби: <remaining> | <points> оч. | Усиление <power>/3'
-  hud-intermission: '<#9bd48d>Передышка <seconds> с <#e8dfd2>| Далее волна <wave>/<total> | <points> оч.'
-  hud-self-revive: '<#ffbe6b>Автоподъём через <seconds> с <#e8dfd2>| Последний запасной шанс'
-  hud-downed: '<#ff8b82>Ранен | <seconds> с <#e8dfd2>| Напарник: Shift рядом'
-  hud-waiting: '<#e8dfd2>Возвращение после волны <wave> | Осталось зомби: <remaining>'
-  result-success: <#9bd48d>Сектор очищен · <wave> волн · <kills> убийств
-  result-defeat: <#ff6b61>Сектор потерян · <wave> волн · <kills> убийств
-  result-timeout: <#f4d87a>Время вышло · <wave> волн · <kills> убийств
+  hud-wave: '<wave_icon> <#FFE2A0>Волна <white><wave><#CAD6DD>/<total>  <enemy_icon> <white><remaining>'
+  hud-intermission: '<wave_icon> <#FFE2A0>Волна <wave> через <white><seconds> с'
+  hud-self-revive: '<#FFE2A0>Подъём через <white><seconds> с'
+  hud-downed: '<#FF9187>Ранен <white><seconds> с  <shift> <#E8EFF1>Помощь рядом'
+  hud-waiting: '<#E8EFF1>Возврат после волны <white><wave>  <enemy_icon> <white><remaining>'
+  result-success: '<#9bd48d>Сектор очищен  <wave> волн  <kills> убийств'
+  result-defeat: '<#ff6b61>Сектор потерян  <wave> волн  <kills> убийств'
+  result-timeout: '<#f4d87a>Время вышло  <wave> волн  <kills> убийств'
   supply-nearby: '<#e8dfd2>Подойдите к станции снабжения, оставаясь в строю.'
   supply-balance: '<#e8dfd2>Очки матча: <#ffffff><points>'
   supply-price: '<#e8dfd2>Стоимость: <#ffb277><price> оч.'
@@ -1532,6 +1501,19 @@ zombies:
   supply-balance-label: <#e8dfd2>Ваши очки
   supply-price-label: <#e8dfd2>Цена
   supply-price-value: <#ffb277><price> оч.
+  builder-invite: '<#e8dfd2>Вас зовут на тренировку «Зомби». Ответьте за <#f4d87a><seconds> с<#e8dfd2>.<newline>  <accept>  <decline>'
+  builder-invite-accept: '<#83ede0><underlined>Принять</underlined>'
+  builder-invite-decline: '<#f4d87a><underlined>Отказаться</underlined>'
+  builder-invite-accepted: '<#9bd48d>Вы готовы. Тренировка начнётся, когда все согласятся.'
+  builder-invite-declined: '<#e8dfd2>Вы отказались от тренировки.'
+  builder-invite-expired: '<#e8dfd2>Это приглашение уже недействительно.'
+  builder-invite-sent: '<#e8dfd2>Приглашения отправлены. На ответ <#f4d87a><seconds> с<#e8dfd2>.'
+  arsenal:
+    case: '<#f6dab0>Оружейный кейс'
+    power: '<#f6dab0>Урон +35%'
+    top: '<#92e8a9>Урон +105%'
+    cost: '<icon> <#ffdf84><price>'
+    short: '<icon> <#ff9383><price>'
 dialog:
   root-status: '<#e8dfd2>В очереди: <#ffffff><queue>   <#e8dfd2><availability>'
   ready: <#e8dfd2>Матча пока нет
