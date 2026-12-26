@@ -169,6 +169,7 @@ class ZombiesAdventure(
             barricades?.tick(now)
             if (fieldGearEnabled) field.tick(now, heldGear)
             if (builderArea != null) {
+                showCountdown()
                 tunnel?.flushMasks()
                 wrecks?.tick(roster.values, particles())
                 bench?.tick(roster.values, now)
@@ -200,6 +201,18 @@ class ZombiesAdventure(
     private fun targetable(player: Player) =
         (director.phase != ZombiesPhase.TUNNEL || player.uniqueId !in arrivals) && standing(player)
 
+    private fun showCountdown() {
+        // The one-second phase loop can cross two second boundaries after a slightly late tick.
+        if (!defending || director.phase != ZombiesPhase.INTERMISSION) return
+        val seconds = secondsRemaining()
+        if (seconds !in 1..3 || seconds == countdown) return
+        countdown = seconds
+        roster.values.filter(::belongsTo).forEach { player ->
+            player.showTitle(Title.title(locale.text(seconds), locale.render("zombies.wave-title", player, values(player)),
+                Title.Times.times(Duration.ZERO, Duration.ofMillis(750), Duration.ofMillis(150))))
+        }
+    }
+
     fun tick() {
         if (closed || !active()) return
         val now = clock()
@@ -208,16 +221,6 @@ class ZombiesAdventure(
         if (director.phase in setOf(ZombiesPhase.WON, ZombiesPhase.LOST)) {
             finish()
             return
-        }
-        if (defending && director.phase == ZombiesPhase.INTERMISSION) {
-            val seconds = secondsRemaining()
-            if (seconds in 1..3 && countdown != seconds) {
-                countdown = seconds
-                roster.values.filter(::belongsTo).forEach { player ->
-                    player.showTitle(Title.title(locale.text(seconds), locale.render("zombies.wave-title", player, values(player)),
-                        Title.Times.times(Duration.ZERO, Duration.ofMillis(750), Duration.ofMillis(150))))
-                }
-            }
         }
         if (before != director.phase && director.phase == ZombiesPhase.WAVE) {
             countdown = 0

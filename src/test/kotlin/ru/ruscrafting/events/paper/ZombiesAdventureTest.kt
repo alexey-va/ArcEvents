@@ -10,6 +10,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.papermc.paper.event.entity.EntityMoveEvent
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.title.Title
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -129,6 +130,28 @@ class ZombiesAdventureTest : StringSpec({
             attackers.all { !area.outsideTunnel(it.location) && it.location.distanceSquared(f.at) >= 144 } shouldBe true
             game.tickEffects()
             f.blockWrites shouldBe 0
+        }
+    }
+
+    "the bunker countdown keeps every digit when the one-second phase loop crosses a boundary late" {
+        withZombieController(builder = true) { f ->
+            val area = requireNotNull(f.builderArea)
+            val shown = mutableListOf<Component>()
+            every { f.player.showTitle(any<Title>()) } answers { shown += firstArg<Title>().title() }
+            f.game.start()
+            f.at = area.point(70, 70, -18)
+            f.game.tick()
+            f.game.director.phase shouldBe ZombiesPhase.INTERMISSION
+            val start = f.game.director.nextWaveAt
+            for (remaining in listOf(3_004, 2_905, 2_805, 2_007, 1_909, 1_007, 999, 902, 40, 0)) {
+                f.now = start - remaining
+                if (remaining == 3_004 || remaining == 2_007 || remaining == 999) f.game.tick()
+                f.game.tickEffects()
+            }
+            shown.filter { it != Component.text("Test") } shouldBe listOf("3", "2", "1").map { Component.text(it) }
+            f.game.director.wave shouldBe 0
+            f.game.tick()
+            f.game.director.wave shouldBe 1
         }
     }
 
