@@ -449,17 +449,12 @@ class ArcEventsListener(
             event.isCancelled = true
             return
         }
-        if (service.handleZombiesMelee(event.player, event.attacked)) {
-            // The firearm path below must still launch a shot; only the issued knife is applied directly.
-            if (itemResolver.kind(event.player.inventory.itemInMainHand) != EventItemKind.FIREARM) {
-                event.isCancelled = true
-                return
-            }
-        } else if (service.isBuilderZombiesParticipant(event.player.uniqueId)) {
+        if (service.handleZombiesMelee(event.player, event.attacked) ||
+            service.isBuilderZombiesParticipant(event.player.uniqueId)
+        ) {
+            // A bystander in melee range replaces the air click. Cancel melee but keep the match firearm gate.
             event.isCancelled = true
-            return
-        }
-        if (worldFirearms?.attack(event) == true) return
+        } else if (worldFirearms?.attack(event) == true) return
         val player = event.player
         val held = player.inventory.itemInMainHand
         if (itemResolver.kind(held) != EventItemKind.FIREARM) return

@@ -595,7 +595,7 @@ class TttScopes internal constructor(
     private fun sendObserverEquipment(scope: Scope, held: PacketItemStack) {
         val frame = scope.frame
         val motion = scope.motion
-        val item = observerItem(held, frame)
+        val item = observerItem(held, frame, scope.target.matchId != null)
         observers(scope.player).filter { it.uniqueId != scope.playerId && it.canSee(scope.player) }.forEach { observer ->
             val client = connection(observer) ?: return@forEach
             dispatch(client) {
@@ -757,7 +757,7 @@ class TttScopes internal constructor(
             for ((index, entry) in packet.equipment.withIndex()) {
                 val projected = if (source != null && frame?.twoHanded == true &&
                     entry.slot == PacketEquipmentSlot.MAIN_HAND && source.matches(entry.item)
-                ) observerItem(entry.item, frame) else projectSavedModel(entry.item)
+                ) observerItem(entry.item, frame, source.target.matchId != null) else projectSavedModel(entry.item)
                 if (projected === entry.item) continue
                 if (updated == null) updated = packet.equipment.toMutableList()
                 updated[index] = Equipment(entry.slot, projected)
@@ -815,13 +815,16 @@ class TttScopes internal constructor(
         )
 
     /** Only remote equipment is a charged crossbow: native two-handed support for aim, fire and reload. */
-    private fun observerItem(item: PacketItemStack, frame: Frame): PacketItemStack {
+    private fun observerItem(item: PacketItemStack, frame: Frame, matchWeapon: Boolean): PacketItemStack {
         if (item.isEmpty || frame.model == null || !frame.twoHanded) return projectSavedModel(item)
-        val displayed = item.copy().also { it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model))) }
-        return PacketItemStack.builder().type(ItemTypes.CROSSBOW).amount(displayed.amount)
-            .components(displayed.components).version(displayed.version).registryHolder(displayed.registryHolder).build().also {
-                it.setComponent(ComponentTypes.CHARGED_PROJECTILES, ChargedProjectiles(listOf(PacketItemStack.builder().type(ItemTypes.ARROW).build())))
-            }
+        // Remote match poses only render the frame. Inventory lore and match tags stay with the owner.
+        val builder = PacketItemStack.builder().type(ItemTypes.CROSSBOW).amount(item.amount)
+            .version(item.version).registryHolder(item.registryHolder)
+        if (!matchWeapon) builder.components(item.copy().components)
+        return builder.build().also {
+            it.setComponent(ComponentTypes.ITEM_MODEL, ItemModel(ResourceLocation(frame.model)))
+            it.setComponent(ComponentTypes.CHARGED_PROJECTILES, ChargedProjectiles(listOf(PacketItemStack.builder().type(ItemTypes.ARROW).build())))
+        }
     }
 
     companion object {

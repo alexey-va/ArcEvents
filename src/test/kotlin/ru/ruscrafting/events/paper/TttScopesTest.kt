@@ -112,6 +112,14 @@ class TttScopesTest : StringSpec({
                 val remote = f.observerHands()
                 remote.size shouldBe 4
                 remote.take(3).map { it.modelKey() } shouldBe frames
+                val data = item.getComponent(ComponentTypes.CUSTOM_DATA)
+                data.isPresent shouldBe true
+                local.take(3).forEach { it.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe data }
+                remote.take(3).forEach {
+                    val displayed = it.getComponent(ComponentTypes.CUSTOM_DATA)
+                    if (target.matchId != null) displayed.isPresent shouldBe false else displayed shouldBe data
+                }
+                item.getComponent(ComponentTypes.CUSTOM_DATA) shouldBe data
                 remote.take(3).all { it.type == ItemTypes.CROSSBOW && it.getComponent(ComponentTypes.CHARGED_PROJECTILES).get().items.size == 1 } shouldBe true
                 if (pose != "aim") remote.last() shouldBe item
                 else remote.last().modelKey() shouldBe "arc:event_sights/${prefix}_aim"

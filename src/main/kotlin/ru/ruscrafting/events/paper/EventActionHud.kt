@@ -90,7 +90,9 @@ internal class EventActionHud(
             card = null
         }
         val text = frame.text
-        val bounds = if (card?.frame?.text == text) card.bounds else eventActionHudBounds(text, frame.ammunition != null)
+        val ammunition = frame.ammunition != null
+        val cached = card?.takeIf { it.bounds.ammunition == ammunition && it.frame.text == text }
+        val bounds = cached?.bounds ?: eventActionHudBounds(text, ammunition)
         val passengerGap = player.height - player.eyeHeight
         val pose = eventActionHudPose(bounds, frame.zoom, passengerGap)
         val eye = player.eyeLocation
@@ -146,7 +148,7 @@ internal class EventActionHud(
             }
         } else {
             if (renewSuppression) suppressQuest(player.uniqueId, true)
-            if (card.frame.text != text) {
+            if (cached == null) {
                 card.display.text(text)
                 if (card.bounds.pixelWidth != bounds.pixelWidth) card.display.lineWidth = bounds.pixelWidth
                 card.bounds = bounds
@@ -198,7 +200,7 @@ internal fun eventActionQuestSuppression(plugin: Plugin): (UUID, Boolean) -> Uni
     }
 }
 
-internal data class EventActionHudBounds(val pixelWidth: Int, val lineCount: Int) {
+internal data class EventActionHudBounds(val pixelWidth: Int, val lineCount: Int, val ammunition: Boolean = false) {
     val halfWidth: Double get() = (pixelWidth + 2) * .025 / 2
     val verticalRadius: Double get() = (lineCount * 10 + 2) * .025 / 2
     // Native TextDisplay grows upward from its origin, independently of passenger height.
@@ -215,7 +217,7 @@ internal fun eventActionHudBounds(text: Component, ammunition: Boolean = false):
     // Reuse the pinned shared font metrics. Unknown operator glyphs retain a conservative fallback.
     val measured = if (ammunition) text.replaceText(ammoAdvances) else text
     val width = DialogTextLayout.naturalWidth(measured) ?: lines.maxOf { it.codePointCount(0, it.length) * 9 }
-    return EventActionHudBounds(max(1, width + 2), lines.size)
+    return EventActionHudBounds(max(1, width + 2), lines.size, ammunition)
 }
 
 internal data class EventActionHudPose(val forward: Double, val right: Double, val down: Double, val scale: Float)
@@ -230,9 +232,10 @@ internal fun eventActionHudPose(
     val compression = tan(Math.toRadians(35.0 / zoom)) / tan(Math.toRadians(35.0))
     // At the 70-degree reference this gives a 15px glyph at 720p, instead of the old 9px.
     val scale = .46
-    // One upper-center location clears either hand, raised reload parts and centered optics.
+    // At 55 degrees the two-line magazine must still fit below the wave counter.
+    val lift = if (bounds.ammunition) 1.01 else 1.30
     // Retain the staff HUD's head/eye error allowance independently of camera billboarding.
-    val down = -max(1.30, bounds.verticalRadius * scale + max(.5, 2 * abs(passengerGap)) + 2.5 * .14)
+    val down = -max(lift, bounds.verticalRadius * scale + max(.5, 2 * abs(passengerGap)) + 2.5 * .14)
     return EventActionHudPose(2.5, 0.0, down * compression, (scale * compression).toFloat())
 }
 

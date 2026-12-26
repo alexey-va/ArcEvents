@@ -138,6 +138,7 @@ class ZombiesAdventureTest : StringSpec({
             val game = f.game
             game.start()
             f.at = area.point(74, 70, -15)
+            every { f.player.server.currentTick } answers { (f.now / 50).toInt() }
             every { f.player.getAttribute(org.bukkit.attribute.Attribute.ENTITY_INTERACTION_RANGE) } returns null
             every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
             game.tick()

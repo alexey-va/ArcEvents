@@ -59,6 +59,11 @@ internal class BuilderZombiesBench(
         }
     }
 
+    private class Feedback(val crafted: Boolean, now: Long) {
+        val until = now + 600
+        val retryAt = if (crafted) until else now + 300
+    }
+
     private class View(val player: Player) {
         val samples = mutableMapOf<ZombiesGear, Sample>()
         var label: PacketTextDisplay? = null
@@ -66,10 +71,8 @@ internal class BuilderZombiesBench(
         var labelVisible = false
         var bounds: EventActionHudBounds? = null
         var near = false
-        var lastClick: Long? = null
-        var feedbackUntil = 0L
-        var feedback: ZombiesGear? = null
-        var crafted = false
+        var actionTick: Int? = null
+        val feedback = mutableMapOf<ZombiesGear, Feedback>()
 
         fun hideLabel() {
             if (!labelVisible) return
@@ -161,16 +164,16 @@ internal class BuilderZombiesBench(
         val view = viewers[player.uniqueId] ?: return false
         if (closed || view.player !== player || player.world !== anchor.world || !canView(player) || !canCraft(player)) return false
         val gear = target(player.eyeLocation, reach(player)) ?: return false
-        if (view.lastClick?.let { now - it < 300 } == true) return true
-        if (view.feedback == gear && view.crafted && now < view.feedbackUntil) return true
-        view.lastClick = now
-        view.feedback = gear
-        view.feedbackUntil = now + 600
-        view.crafted = director.canBuyGear(player.uniqueId, gear) && craft(player, gear)
+        val tick = player.server.currentTick
+        // Both buttons can report one gesture. After this tick only the chosen sample remains locked.
+        if (view.actionTick == tick || now < (view.feedback[gear]?.retryAt ?: 0L)) return true
+        view.actionTick = tick
+        val crafted = director.canBuyGear(player.uniqueId, gear) && craft(player, gear)
+        view.feedback[gear] = Feedback(crafted, now)
         update(view, now)
-        if (sounds()) player.playSound(anchor, if (view.crafted) Sound.BLOCK_SMITHING_TABLE_USE
-            else Sound.BLOCK_NOTE_BLOCK_BASS, .55f, if (view.crafted) 1.2f else .8f)
-        if (view.crafted && particles()) player.spawnParticle(Particle.ELECTRIC_SPARK,
+        if (sounds()) player.playSound(anchor, if (crafted) Sound.BLOCK_SMITHING_TABLE_USE
+            else Sound.BLOCK_NOTE_BLOCK_BASS, .55f, if (crafted) 1.2f else .8f)
+        if (crafted && particles()) player.spawnParticle(Particle.ELECTRIC_SPARK,
             centers.getValue(gear).clone().add(0.0, .12, -.33), 3, .15, .08, .04, .01)
         return true
     }
@@ -192,8 +195,9 @@ internal class BuilderZombiesBench(
         if (gear == null) view.hideLabel() else showRecipe(view, gear, director.players.getValue(player.uniqueId))
         for ((sample, model) in view.samples) {
             val center = centers.getValue(sample)
+            val feedback = view.feedback[sample]
             val color = when {
-                sample == gear && sample == view.feedback && now < view.feedbackUntil -> if (view.crafted) SUCCESS else DENIED
+                sample == gear && feedback != null && now < feedback.until -> if (feedback.crafted) SUCCESS else DENIED
                 sample == gear -> if (director.canBuyGear(player.uniqueId, sample)) Color.WHITE else UNAVAILABLE
                 eye.z < anchor.z - .5 && eye.distanceSquared(center) <= reach * reach &&
                     director.canBuyGear(player.uniqueId, sample) && area.clearLine(eye, center) -> READY

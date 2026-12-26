@@ -237,6 +237,31 @@ class SafetyContractTest : StringSpec({
         verify(exactly = 1) { service.useFirearm(player) }
     }
 
+    "a bystander within practice melee reach cannot swallow a shot or take a vanilla hit" {
+        val service = mockk<ArcEventsGameplayBoundary>(relaxed = true)
+        val player = mockk<Player>(relaxed = true)
+        val item = mockk<ItemStack>()
+        val items = mockk<EventItemResolver>()
+        every { player.uniqueId } returns UUID.randomUUID()
+        every { player.inventory.itemInMainHand } returns item
+        every { service.isBuilderZombiesParticipant(player.uniqueId) } returns true
+        val listener = ArcEventsListener(service, mockk(), items)
+        val bystander = mockk<Player>()
+        fun swing(kind: EventItemKind?, issued: Boolean) {
+            every { items.kind(item) } returns kind
+            every { service.belongsToCurrentMatch(player.uniqueId, item) } returns issued
+            val attack = PrePlayerAttackEntityEvent(player, bystander, true)
+            listener.onFirearmAttack(attack)
+            attack.isCancelled shouldBe true
+        }
+        swing(null, false)
+        swing(EventItemKind.ARCADE_KNIFE, true)
+        swing(EventItemKind.FIREARM, false)
+        verify(exactly = 0) { service.useFirearm(player) }
+        swing(EventItemKind.FIREARM, true)
+        verify(exactly = 1) { service.useFirearm(player) }
+    }
+
     "the separate native arm packet after an air or entity shot never fires a second bullet" {
         MockBukkitTestRuntime.open().use { paper ->
             PaperArcRuntime.installScheduling(paper.createSimplePlugin("EventFirearmSwingTest"))

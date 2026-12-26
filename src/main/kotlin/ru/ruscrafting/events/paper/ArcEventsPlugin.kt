@@ -291,6 +291,7 @@ open class ArcEventsPlugin : JavaPlugin() {
                 soundPreset = coordinator::firearmSoundPreset,
                 animateShot = scopeRuntime::animateShot,
                 showHitMarker = markerRuntime::show,
+                practiceViewers = { player -> activeService.zombiesAdventure(player)?.practiceViewers },
                 coverRange = { player, origin, direction, distance ->
                     activeService.zombiesAdventure(player)?.coverRange(origin, direction, distance) ?: distance
                 },

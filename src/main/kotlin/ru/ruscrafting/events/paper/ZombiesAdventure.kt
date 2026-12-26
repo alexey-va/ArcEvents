@@ -92,8 +92,10 @@ class ZombiesAdventure(
         ::belongsTo, { enemies.values.map { it.mob } }, { damagedAt[it] ?: Long.MIN_VALUE }, sounds, particles) else null
     private val mysteryBox = if (builderArea == null) ZombiesMysteryBox(plugin, locale, firearms, matchId, world,
         this.roster.values, director, displays, ::standing, ::belongsTo, ::receiveWeapon, sounds) else null
+    private val currentViewers = { this.roster.values.filter(::belongsTo) }
+    internal val practiceViewers = currentViewers.takeIf { builderArea != null }
     private val field = ZombiesField(world, matchId, director, displays, locale, ::standing,
-        { this.roster.values.filter(::belongsTo) },
+        currentViewers,
         { enemies.values.map(Enemy::mob).filter(::enemyPresent) },
         ::hitFromGear, ::claimAirdrop, sounds, particles, builderArea)
     private val tunnel = builderArea?.let { ZombiesTunnel(plugin, it, displays, director) }

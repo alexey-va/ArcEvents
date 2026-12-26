@@ -76,6 +76,7 @@ class FirearmShots(
     private val coverRange: (Player, Location, Vector, Double) -> Double = { _, _, _, distance -> distance },
     private val showHitMarker: (Player, Boolean, Boolean) -> Unit = { _, _, _ -> },
     private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
+    private val practiceViewers: (Player) -> (() -> List<Player>)? = { null },
 ) : AutoCloseable {
     private class Shot(
         val shooter: Player,
@@ -83,6 +84,7 @@ class FirearmShots(
         val aiming: () -> Boolean,
         val soundKey: String,
         val eventFeedback: Boolean,
+        val viewers: (() -> List<Player>)?,
         val valid: () -> Boolean,
         val target: (Entity) -> Boolean,
         val headshotMultiplier: Double,
@@ -182,7 +184,7 @@ class FirearmShots(
         if (reserved + count > MAX_BULLETS) return false
         val eye = shooter.eyeLocation
         if (!eye.world.isChunkLoaded(eye.blockX shr 4, eye.blockZ shr 4)) return false
-        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec), eventFeedback(shooter),
+        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec), eventFeedback(shooter), practiceViewers(shooter),
             valid, target, headshotMultiplier, hit, afterFiring, if (burst == null) pattern.size else 1,
             tick + MAX_LIFETIME_TICKS + (burst?.let { (it.size - 1) * it.intervalTicks } ?: 0), burst)
         // Start the scheduler before accepting anything, so a scheduling failure cannot debit ammo.
@@ -415,7 +417,8 @@ class FirearmShots(
         }
         cosmetic(shot, "tracer") { presentBullet(bullet, direction, result != null, travel) }
         if (result != null) {
-            if (shot.spec.projectile == FirearmProjectile.BULLET && result.hitBlock != null) {
+            // Practice ends in the same world. Do not leave a public 12-second mark after a private hit.
+            if (shot.viewers == null && shot.spec.projectile == FirearmProjectile.BULLET && result.hitBlock != null) {
                 cosmetic(shot, "impact-mark") { impactMarks.mark(result, tick) }
             }
             cosmetic(shot, "contact") { contact(bullet.round, result, direction) }
@@ -503,9 +506,14 @@ class FirearmShots(
         val limit = coverRange(shot.shooter, origin, direction, distance)
         if (limit <= 0.0) return RayTraceResult(origin.toVector())
         return shot.world.rayTrace(origin, direction, limit, FluidCollisionMode.NEVER, true, .12) { entity ->
-            // Protection rejects damage, never lets a bullet pass through a living body.
+            // In a shared builder world only the party and its own zombies participate.
+            // Elsewhere even a protected living body still stops a bullet.
             entity != shot.shooter && !entity.isDead && !(entity is Player && entity.gameMode == GameMode.SPECTATOR) &&
-                (entity is LivingEntity || shot.target(entity))
+                when {
+                    shot.viewers == null -> entity is LivingEntity || shot.target(entity)
+                    entity is Player -> entity in shot.viewers.invoke()
+                    else -> shot.target(entity)
+                }
         } ?: if (limit < distance) RayTraceResult(origin.toVector().add(direction.clone().normalize().multiply(limit))) else null
     }
 
@@ -533,6 +541,10 @@ class FirearmShots(
         val material = if (rocket) Material.SHROOMLIGHT else Material.YELLOW_CONCRETE
         val display = bullet.display ?: displays.spawnBlock(position, material.createBlockData()).also {
             bullet.display = it
+            if (shot.viewers != null) {
+                it.isVisibleByDefault = false
+                for (viewer in shot.viewers.invoke()) it.showTo(viewer)
+            }
             it.brightness = Display.Brightness(15, 15)
             it.viewRange = 1.25f
             it.shadowRadius = 0f
@@ -560,7 +572,8 @@ class FirearmShots(
     private fun flightTrail(shot: Shot, start: Location, direction: Vector, travel: Double) {
         if (!particles() || trailParticles >= MAX_TRAIL_PARTICLES_PER_TICK) return
         val middle = start.clone().add(direction.clone().multiply(travel * .5))
-        val viewers = shot.world.getNearbyPlayers(middle, 64.0).toList()
+        val viewers = shot.viewers?.invoke()?.filter { it.location.distanceSquared(middle) <= 64.0 * 64.0 }
+            ?: shot.world.getNearbyPlayers(middle, 64.0).toList()
         if (viewers.isEmpty()) return
         // Each separated dash has a dim tail and a wider, pale tip. Leave space before contact debris.
         val gaps = (travel / 8.0).toInt().coerceAtMost(3)
@@ -590,7 +603,20 @@ class FirearmShots(
         return eye.toVector().add(barrelDirection.multiply(distance)).toLocation(shot.world)
     }
 
+    private fun Shot.effect(
+        recipients: List<Player>?, particle: Particle, at: Location, count: Int,
+        x: Double, y: Double, z: Double, speed: Double, data: org.bukkit.block.data.BlockData? = null,
+    ) {
+        when {
+            recipients != null -> world.spawnParticle(particle, recipients, shooter,
+                at.x, at.y, at.z, count, x, y, z, speed, data, false)
+            data != null -> world.spawnParticle(particle, at, count, x, y, z, speed, data)
+            else -> world.spawnParticle(particle, at, count, x, y, z, speed)
+        }
+    }
+
     private fun muzzle(shot: Shot, location: Location, direction: Vector) {
+        val viewers = shot.viewers?.invoke()
         if (shot.spec.projectile == FirearmProjectile.ROCKET) {
             if (particles() && claimRocketParticles(8)) RocketSweep.launch(shot.shooter, location, direction)
         } else if (particles()) {
@@ -598,22 +624,22 @@ class FirearmShots(
             if (style != FirearmMuzzleStyle.SUPPRESSED) {
                 // A short, bright core follows the barrel; no screen-filling FLASH or explosion sprite.
                 // count=0 sends one directional particle; positive counts randomize its spawn and velocity.
-                shot.world.spawnParticle(if (style == FirearmMuzzleStyle.COMPACT) Particle.SMALL_FLAME else Particle.FLAME,
+                shot.effect(viewers, if (style == FirearmMuzzleStyle.COMPACT) Particle.SMALL_FLAME else Particle.FLAME,
                     location, 0, direction.x, direction.y, direction.z, .025)
-                shot.world.spawnParticle(Particle.ELECTRIC_SPARK, location, 0, direction.x, direction.y, direction.z, .24)
+                shot.effect(viewers, Particle.ELECTRIC_SPARK, location, 0, direction.x, direction.y, direction.z, .24)
                 if (style == FirearmMuzzleStyle.BLAST) {
                     // Shotguns/cannon fan sideways, while rifles retain a narrow forward silhouette.
                     val side = direction.clone().crossProduct(Vector(0, 1, 0))
                     if (side.lengthSquared() < .000001) side.setX(1.0) else side.normalize()
                     for (sign in listOf(-1, 1)) {
                         val flank = direction.clone().multiply(.10).add(side.clone().multiply(sign * .09))
-                        shot.world.spawnParticle(Particle.SMALL_FLAME, location.clone().add(flank), 0,
+                        shot.effect(viewers, Particle.SMALL_FLAME, location.clone().add(flank), 0,
                             flank.x, flank.y, flank.z, .35)
                     }
                 }
             }
             val powder = style == FirearmMuzzleStyle.BLACK_POWDER
-            shot.world.spawnParticle(Particle.SMOKE, location, if (powder) 6 else 1,
+            shot.effect(viewers, Particle.SMOKE, location, if (powder) 6 else 1,
                 if (powder) .08 else .025, if (powder) .05 else .02, if (powder) .08 else .025,
                 if (powder) .035 else .012)
         }
@@ -627,7 +653,7 @@ class FirearmShots(
             val volume = if (shot.eventFeedback) shot.profile.muzzle.eventSoundRange / 16f else shot.profile.volume
             shot.shooter.playSound(shot.shooter, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
             val range = 16.0 * volume
-            for (listener in shot.world.players) {
+            for (listener in viewers ?: shot.world.players) {
                 if (listener == shot.shooter || listener.location.distanceSquared(location) >= range * range) continue
                 listener.playSound(location, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
             }
@@ -651,6 +677,7 @@ class FirearmShots(
             val id = listener.uniqueId
             if (id == shot.shooter.uniqueId || id in bullet.round.heardFlyby || !listener.isOnline || !listener.isValid ||
                 listener.isDead || listener.world.uid != shot.world.uid) continue
+            if (shot.viewers != null && listener !in shot.viewers.invoke()) continue
             val eye = listener.eyeLocation.toVector()
             val closest = firearmClosestPointOnSegment(eye, start, end)
             if (eye.distanceSquared(closest) > FLYBY_RADIUS * FLYBY_RADIUS) continue
@@ -666,6 +693,7 @@ class FirearmShots(
         val contact = result.hitPosition
         if (round.contacts.any { it.distanceSquared(contact) < IMPACT_SPACING * IMPACT_SPACING }) return
         round.contacts += contact.clone()
+        val viewers = shot.viewers?.invoke()
         val blockData = block?.takeIf { particles() || sounds() }?.blockData
         val normal = result.hitBlockFace?.takeIf { blockData != null && it.isCartesian }?.direction
             ?: direction.clone().multiply(-1.0)
@@ -675,14 +703,16 @@ class FirearmShots(
                 RocketSweep.impact(shot.shooter, point, normal) { claimRocketParticles(1) }
             }
             // A shallow patch of material chips stays on the exposed face, even on a grazing hit.
-            if (blockData != null) shot.world.spawnParticle(Particle.BLOCK, point, 6,
+            if (blockData != null) shot.effect(viewers, Particle.BLOCK, point, 6,
                 .06 - .05 * abs(normal.x), .06 - .05 * abs(normal.y), .06 - .05 * abs(normal.z), .10, blockData)
-            else shot.world.spawnParticle(Particle.CRIT, point, 3, .045, .045, .045, .10)
+            else shot.effect(viewers, Particle.CRIT, point, 3, .045, .045, .045, .10)
         }
         // Living targets play their own hurt response if the damage route accepts the hit.
         if (blockData == null || !sounds() || !claimSoundWork()) return
         val cue = firearmSurfaceSound(blockData.soundGroup.hitSound)
-        shot.world.playSound(contact.toLocation(shot.world), cue.sound, SoundCategory.PLAYERS, cue.volume, cue.pitch)
+        val at = contact.toLocation(shot.world)
+        if (viewers == null) shot.world.playSound(at, cue.sound, SoundCategory.PLAYERS, cue.volume, cue.pitch)
+        else for (viewer in viewers) viewer.playSound(at, cue.sound, SoundCategory.PLAYERS, cue.volume, cue.pitch)
     }
 
     private fun claimRocketParticles(count: Int): Boolean {

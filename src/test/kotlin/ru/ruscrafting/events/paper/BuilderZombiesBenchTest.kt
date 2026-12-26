@@ -94,11 +94,13 @@ class BuilderZombiesBenchTest : StringSpec({
                     input
                 }
                 var aim = ZombiesGear.FRAG
+                var serverTick = 0
                 val eye = anchor.clone().add(0.0, 1.62, -15.0)
                 fun survivor(language: Locale): Player {
                     val player = mockk<Player>(relaxed = true)
                     every { player.uniqueId } returns UUID.randomUUID()
                     every { player.world } returns world
+                    every { player.server.currentTick } answers { serverTick }
                     every { player.isOnline } returns true
                     every { player.locale() } returns language
                     every { player.getAttribute(any()) } returns null
@@ -133,6 +135,10 @@ class BuilderZombiesBenchTest : StringSpec({
                 val bench = BuilderZombiesBench(plugin, area, displays, locale, director, { craftEnabled },
                     { player, gear -> purchases++; director.buyGear(player.uniqueId, gear) }, { false }, { false },
                     { visible && it in players })
+                fun click(player: Player, now: Long): Boolean {
+                    serverTick = (now / 50).toInt()
+                    return bench.click(player, now)
+                }
                 bench.tick(players, 0L)
                 inputs.size shouldBe 4
                 inputs.all(bench::owns) shouldBe true
@@ -141,10 +147,10 @@ class BuilderZombiesBenchTest : StringSpec({
                 glowing.size shouldBe 0
                 eye.z = anchor.z - 39.0
                 bench.tick(players, 20L)
-                bench.click(first, 22L) shouldBe false
+                click(first, 22L) shouldBe false
                 eye.z = anchor.z - 2.4
                 bench.tick(players, 30L)
-                bench.click(first, 32L) shouldBe false
+                click(first, 32L) shouldBe false
                 craftEnabled = true
                 bench.tick(players, 40L)
                 verify { label1.showTo(first); label2.showTo(second) }
@@ -163,25 +169,36 @@ class BuilderZombiesBenchTest : StringSpec({
                 colors.size shouldBe initialColors
                 glowing.size shouldBe initialToggles
                 verify(exactly = 1) { label1.lineWidth = any(); label1.transformation = any(); label1.showTo(first) }
-                bench.click(first, 700L) shouldBe true
+                click(first, 700L) shouldBe true
                 purchases shouldBe 0
                 director.grantSupplies(first.uniqueId, points = 500) shouldBe true
                 bench.tick(players, 800L)
                 lines.size shouldBe 1 // Neither the failed click nor unrelated points change this recipe.
+                director.grantSupplies(first.uniqueId, copper = 1) shouldBe true
+                click(first, 999L) shouldBe true // A denied sample still has a 300 ms retry delay.
+                purchases shouldBe 0
                 aim = ZombiesGear.WIRE
                 clear = false
-                bench.click(first, 1101L) shouldBe false
+                click(first, 1101L) shouldBe false
                 clear = true
-                bench.click(first, 1102L) shouldBe true
-                bench.click(first, 1103L) shouldBe true
-                bench.tick(players, 1503L)
-                bench.click(first, 1503L) shouldBe true
+                click(first, 1102L) shouldBe true
+                click(first, 1103L) shouldBe true
+                aim = ZombiesGear.FRAG
+                click(first, 1104L) shouldBe true // A second event in the same tick cannot craft another sample.
                 purchases shouldBe 1
+                click(first, 1312L) shouldBe true // A separate gesture 210 ms after the wire.
+                purchases shouldBe 2
+                director.players.getValue(first.uniqueId).copper shouldBe 0
+                director.players.getValue(first.uniqueId).powder shouldBe 1
+                aim = ZombiesGear.WIRE
+                bench.tick(players, 1503L)
+                click(first, 1701L) shouldBe true // Changing targets does not reset the wire cooldown.
+                purchases shouldBe 2
                 director.players.getValue(first.uniqueId).points shouldBe 500
                 director.players.getValue(second.uniqueId).points shouldBe 500
                 plain.serialize(lines.last()) shouldBe "Колючая проволока\n\uE101 Очки 500 из 500"
-                bench.click(first, 1703L) shouldBe true
-                purchases shouldBe 2
+                click(first, 1702L) shouldBe true
+                purchases shouldBe 3
                 plain.serialize(lines.last()) shouldBe "Колючая проволока\n\uE101 Очки 0 из 500"
                 aim = ZombiesGear.TURRET
                 bench.tick(players, 1800L)
@@ -189,12 +206,12 @@ class BuilderZombiesBenchTest : StringSpec({
                 director.grantSupplies(first.uniqueId, iron = 4) shouldBe true
                 bench.tick(players, 2000L)
                 plain.serialize(lines.last()) shouldBe "Турель\n\uE107 Железо 4 из 4"
-                bench.click(first, 2010L) shouldBe true
+                click(first, 2010L) shouldBe true
                 director.players.getValue(first.uniqueId).iron shouldBe 0
-                purchases shouldBe 3
+                purchases shouldBe 4
                 eye.z = anchor.z - 15
                 repeat(3) { bench.tick(players, 2050L + it * 100) }
-                bench.click(first, 2300L) shouldBe false
+                click(first, 2300L) shouldBe false
                 val firstId = first.uniqueId
                 val secondId = second.uniqueId
                 verify(exactly = 1) { label1.hideFrom(firstId); label2.hideFrom(secondId) }
@@ -204,16 +221,20 @@ class BuilderZombiesBenchTest : StringSpec({
                 bench.tick(players, 2350L)
                 plain.serialize(lines.last()) shouldBe "Баррикада\n\uE101 Очки 0 из 800"
                 visible = false
-                bench.click(second, 2400L) shouldBe false
+                click(second, 2400L) shouldBe false
                 visible = true
                 bench.forget(first.uniqueId)
                 aim = ZombiesGear.WIRE
-                bench.click(first, 2500L) shouldBe false
-                bench.click(second, 2500L) shouldBe true
-                purchases shouldBe 4
+                click(first, 2500L) shouldBe false
+                click(second, 2500L) shouldBe true
+                purchases shouldBe 5
+                director.grantSupplies(second.uniqueId, copper = 2, powder = 2) shouldBe true
+                aim = ZombiesGear.FRAG
+                click(second, 2550L) shouldBe true // A different sample is ready on the next server tick.
+                purchases shouldBe 6
                 bench.close()
                 bench.close()
-                bench.click(second, 2900L) shouldBe false
+                click(second, 2900L) shouldBe false
                 inputs.forEach { input ->
                     bench.owns(input) shouldBe false
                     verify(exactly = 1) { input.remove() }

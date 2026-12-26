@@ -909,6 +909,35 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "private practice keeps bystanders out of the firing line, particles and gunshots" {
+        withShotFixture { f ->
+            f.enableVisuals()
+            f.soundsEnabled = true
+            val ally = f.listener(Location(f.world, 0.0, 64.0, 8.0))
+            val outside = f.listener(Location(f.world, 0.0, 64.0, 8.0))
+            every { ally.location } returns ally.eyeLocation
+            every { outside.location } returns outside.eyeLocation
+            val viewers = listOf(f.player, ally)
+            every { f.world.players } returns viewers + outside
+            every { f.world.getNearbyPlayers(any<Location>(), 64.0) } returns viewers + outside
+            f.practiceViewers = { viewers }
+            f.fire() shouldBe true
+            f.until { f.rays.isNotEmpty() }
+            f.filters.last().test(outside) shouldBe false
+            f.filters.last().test(ally) shouldBe true
+            f.filters.last().test(mockk<Zombie>(relaxed = true)) shouldBe false
+            f.particleBirths.isEmpty() shouldBe true
+            verify(atLeast = 1) {
+                ally.playSound(any<Location>(), any<String>(), SoundCategory.PLAYERS, any<Float>(), any<Float>())
+                f.world.spawnParticle(Particle.SMOKE, viewers, f.player, any<Double>(), any<Double>(), any<Double>(),
+                    any<Int>(), any<Double>(), any<Double>(), any<Double>(), any<Double>(), anyNullable<Any>(), false)
+            }
+            verify(exactly = 0) {
+                outside.playSound(any<Location>(), any<String>(), any<SoundCategory>(), any<Float>(), any<Float>())
+            }
+        }
+    }
+
     "a protected living body collides with the bullet without receiving a damage callback" {
         withShotFixture { f ->
             f.soundsEnabled = true
@@ -1514,13 +1543,15 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     var zoom: Float? = null
     var preset = FirearmSoundPreset.ORIGINAL
     var eventFeedback = false
+    var practiceViewers: (() -> List<Player>)? = null
     var acceptsDamage = true
     private var mockedBukkit = false
     val animations = mutableListOf<Pair<Int, FirearmId>>()
     val markers = mutableListOf<Triple<Player, Boolean, Boolean>>()
     val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback },
         showHitMarker = { player, critical, lethal -> markers += Triple(player, critical, lethal) },
-        animateShot = { _, id -> animations += tick to id })
+        animateShot = { _, id -> animations += tick to id },
+        practiceViewers = { practiceViewers })
     val spec: FirearmSpec = TttFirearmCatalog.specs.getValue(FirearmId.VSS_VINTOREZ).copy(spreadDegrees = 0.0)
     var eye = Location(world, 0.0, 64.0, 0.0)
     var valid = true
