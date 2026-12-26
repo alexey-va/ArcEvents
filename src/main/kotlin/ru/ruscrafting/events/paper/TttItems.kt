@@ -27,6 +27,8 @@ enum class EventItemKind(private val itemModel: Key? = null) {
     FISHING_LIVE_CATCH,
     FISHING_CATCH_BAG,
     ARCADE_KNIFE,
+    ZOMBIES_SUPPLY,
+    ZOMBIES_GEAR,
     CROWN_GRENADE(Key.key("arc:event_gadgets/crown_grenade")),
     CROWN_MINE(Key.key("arc:event_gadgets/crown_mine")),
     BREACH_UNIFORM,
@@ -180,6 +182,17 @@ class TttItems(
         locale.render("arcade.crown-mine-name", player), locale.lore("arcade.crown-mine-lore", player),
         modelViewer = player,
     )
+
+    internal fun zombiesItem(player: Player, matchId: String, material: Material, amount: Int,
+                             nameKey: String, hintKey: String, total: Int? = null): ItemStack {
+        val kind = if (total == null) EventItemKind.ZOMBIES_GEAR else EventItemKind.ZOMBIES_SUPPLY
+        val values = if (total == null) emptyMap() else mapOf("total" to locale.text(total))
+        return tagged(material, kind, matchId, locale.render(nameKey, player, values),
+            listOf(locale.render(hintKey, player))).also { item ->
+            if (total != null) item.editMeta { it.setMaxStackSize(99) }
+            item.amount = amount
+        }
+    }
 
     fun zombiesFieldKit(player: Player, matchId: String): ItemStack = tagged(
         Material.SMITHING_TABLE, EventItemKind.SHOP, matchId,

@@ -142,17 +142,25 @@ internal class ZombiesField(
         return true
     }
 
-    fun perform(player: Player, gear: ZombiesGear, now: Long): Boolean {
-        if (!standing(player) || !director.canBuyGear(player.uniqueId, gear)) return false
+    fun isPlaced(owner: UUID, gear: ZombiesGear): Boolean = when (gear) {
+        ZombiesGear.TURRET -> owner in turrets
+        ZombiesGear.WALL, ZombiesGear.WIRE -> owner in barriers
+        else -> false
+    }
+
+    fun perform(player: Player, gear: ZombiesGear, now: Long, consumeItem: (() -> Boolean)? = null): Boolean {
+        if (!standing(player) || (consumeItem == null && !director.canBuyGear(player.uniqueId, gear))) return false
+        // Only commit the purchase or consume an already-crafted item after validating the aim.
+        val spend = consumeItem ?: { director.buyGear(player.uniqueId, gear) }
         return when (gear) {
-            ZombiesGear.BENCH -> director.buyGear(player.uniqueId, gear)
-            ZombiesGear.WIRE, ZombiesGear.WALL, ZombiesGear.TURRET -> place(player, gear)
-            ZombiesGear.FRAG, ZombiesGear.SMOKE -> throwCharge(player, gear, now)
-            ZombiesGear.HE, ZombiesGear.AP -> fireTurret(player, gear, now)
+            ZombiesGear.BENCH -> consumeItem == null && spend()
+            ZombiesGear.WIRE, ZombiesGear.WALL, ZombiesGear.TURRET -> place(player, gear, spend)
+            ZombiesGear.FRAG, ZombiesGear.SMOKE -> throwCharge(player, gear, now, spend)
+            ZombiesGear.HE, ZombiesGear.AP -> fireTurret(player, gear, now, spend)
         }
     }
 
-    private fun place(player: Player, kind: ZombiesGear): Boolean {
+    private fun place(player: Player, kind: ZombiesGear, spend: () -> Boolean): Boolean {
         val owner = player.uniqueId
         val placements = if (kind == ZombiesGear.TURRET) turrets else barriers
         if (owner in placements) return false
@@ -168,7 +176,7 @@ internal class ZombiesField(
             (barriers.values + turrets.values).any { it.location.distanceSquared(point) < 2.25 } ||
             drops.any { it.location.distanceSquared(point) < 1.5 }) return false
         val visual = ZombiesGearVisual(displays, point, kind)
-        if (!director.buyGear(owner, kind)) {
+        if (!spend()) {
             visual.close()
             return false
         }
@@ -177,7 +185,7 @@ internal class ZombiesField(
         return true
     }
 
-    private fun throwCharge(player: Player, kind: ZombiesGear, now: Long): Boolean {
+    private fun throwCharge(player: Player, kind: ZombiesGear, now: Long, spend: () -> Boolean): Boolean {
         if (player.uniqueId in charges) return false
         val eye = player.eyeLocation
         val direction = eye.direction
@@ -192,13 +200,13 @@ internal class ZombiesField(
         val landingRange = loadedRange(impact, down, 5.0)
         val landing = if (landingRange <= 0) impact else world.rayTraceBlocks(impact, down, landingRange, FluidCollisionMode.NEVER, true)
             ?.hitPosition?.add(Vector(0.0, .15, 0.0))?.toLocation(world) ?: impact
-        if (!director.buyGear(player.uniqueId, kind)) return false
+        if (!spend()) return false
         charges[player.uniqueId] = Charge(player, kind, eye, landing, now, now + 800)
         if (sounds()) player.playSound(player.location, Sound.ENTITY_SNOWBALL_THROW, .7f, .85f)
         return true
     }
 
-    private fun fireTurret(player: Player, kind: ZombiesGear, now: Long): Boolean {
+    private fun fireTurret(player: Player, kind: ZombiesGear, now: Long, spend: () -> Boolean): Boolean {
         val turret = turrets[player.uniqueId] ?: return false
         if (turret.location.distanceSquared(player.location) > 16.0 || now < turret.nextUseAt) return false
         val muzzle = turret.location.clone().add(0.0, ZombiesGearVisual.MUZZLE_HEIGHT, 0.0)
@@ -216,7 +224,7 @@ internal class ZombiesField(
         val range = loadedRange(muzzle, direction, requestedRange)
         if (range <= 0) return false
         val hit = world.rayTrace(muzzle, direction, range, FluidCollisionMode.NEVER, true, .1) { it.uniqueId in targets }
-        if (!director.buyGear(player.uniqueId, kind)) return false
+        if (!spend()) return false
         turret.nextUseAt = now + turret.level.cooldownMs
         turret.visual.faceShot(direction)
         val impact = hit?.hitPosition?.add(direction.clone().multiply(-.12))?.toLocation(world)

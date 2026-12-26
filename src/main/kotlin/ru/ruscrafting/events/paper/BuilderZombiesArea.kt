@@ -11,32 +11,40 @@ import org.bukkit.block.sign.Side
 import org.bukkit.util.Vector
 import ru.ruscrafting.events.config.EventBounds
 import ru.ruscrafting.events.config.EventLocation
+import java.util.PriorityQueue
 import java.util.concurrent.CompletableFuture
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
 
-/** The signed entrance, tunnel and first courtyard in builder_flat. Never modifies the map. */
+/** The signed tunnel, courtyard and bunker in builder_flat. Never modifies the map. */
 class BuilderZombiesArea internal constructor(private val origin: Location, private val marker: Location? = null) {
     private val world = origin.world
+    private val offsetX = origin.blockX + 1 - SIGN_X
+    private val offsetZ = origin.blockZ - SIGN_Z
     val anchor: Location get() = origin.clone()
     val bounds = EventBounds(
         EventLocation(world.name, origin.x - 3.5, origin.y - 2, origin.z - 25.5),
-        EventLocation(world.name, origin.x + 143.5, origin.y + 8, origin.z + 24.5),
+        EventLocation(world.name, offsetX + 80.0, origin.y + 8, origin.z + 24.5),
     )
+    internal val wrecks = BuilderZombiesWrecks.Layout(this)
 
     fun contains(location: Location): Boolean {
         val (minimum, maximum) = bounds
         return location.world === world && location.x in minimum.x..<maximum.x &&
             location.y in minimum.y..maximum.y && location.z in minimum.z..<maximum.z &&
-            (location.x >= origin.x + 66.5 || location.z in origin.z - 5.5..<origin.z + 6.5)
+            (location.x >= origin.x + 66.5 || location.z in origin.z - 5.5..<origin.z + 6.5) &&
+            (location.x < offsetX + 63 || location.blockZ - offsetZ in -51..-13)
     }
 
     // Coordinates in the surveyed build, relative to the signed entrance.
     internal fun point(x: Int, y: Int, z: Int): Location =
-        Location(world, origin.blockX + x - SIGN_X + 1.5, origin.y + y - SIGN_Y, origin.blockZ + z - SIGN_Z + .5)
+        Location(world, offsetX + x + .5, origin.y + y - SIGN_Y, offsetZ + z + .5)
 
     internal fun outsideTunnel(at: Location): Boolean = contains(at) && at.x >= origin.x + 74.5
+
+    internal fun atDefensePoint(at: Location): Boolean = contains(at) && at.blockX - offsetX >= 66 &&
+        at.y in origin.y..<origin.y + 8
 
     internal fun guardPosts() = listOf(-70 to -27, -63 to -32, -55 to -31, -43 to -33,
         -36 to -32, -29 to -28, -24 to -33, -17 to -30, -10 to -32).map { (x, z) ->
@@ -63,60 +71,159 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         }
         val points = spawns.map { Location(world, it.x, it.y, it.z) }
         if (points.isEmpty() || !points.all(::usableFloor)) return false
+        // A builder may have removed the only half-step since the previous reservation check.
+        invalidateTerrain()
         refreshRoutes(points)
         return spawnLocations(points).isNotEmpty() && dropLocations().isNotEmpty()
     }
 
-    private data class Cell(val x: Int, val z: Int)
+    private data class Cell(val x: Int, val z: Int) {
+        fun distance(other: Cell) = abs(x - other.x) + abs(z - other.z)
+    }
     private data class Route(val next: Cell, val distance: Int)
+    private class Path(val cell: Cell, val previous: Path?, val remaining: Int) {
+        val distance: Int = (previous?.distance ?: -1) + 1
+    }
     private val routes = linkedMapOf<Cell, Route>()
-    private val sources = mutableListOf<Cell>()
+    private var sources = emptyList<Cell>()
+    private val terrain = mutableMapOf<Cell, Boolean>()
+    private val chunks = mutableMapOf<Cell, Boolean>()
+    private val unreachable = mutableSetOf<Cell>()
+    private var probes = 0
 
-    // One bounded flood from the living players serves every actor. No diagonal corner cutting.
-    internal fun refreshRoutes(players: List<Location>) {
+    private fun invalidateTerrain() {
+        chunks.clear()
+        terrain.clear()
         routes.clear()
-        sources.clear()
-        val frontier = ArrayDeque<Cell>()
-        val visited = hashSetOf<Cell>()
-        for (player in players) {
-            if (!contains(player)) continue
-            val start = Cell(player.blockX, player.blockZ)
-            sources += start
-            // A player can stand on a car or a pile of rubble. Approach from the nearest clear tile.
-            val seed = NEARBY.firstNotNullOfOrNull { (dx, dz) ->
-                Cell(start.x + dx, start.z + dz).takeIf { footing(it.x, it.z) != null }
-            } ?: continue
-            if (visited.add(seed)) {
-                routes[seed] = Route(seed, 0)
-                frontier += seed
+        unreachable.clear()
+    }
+
+    // Share map reads across actors and player movements. Never remember a missing chunk as a wall.
+    private fun walkable(cell: Cell): Boolean {
+        terrain[cell]?.let { return it }
+        val chunk = Cell(cell.x shr 4, cell.z shr 4)
+        if (!chunks.getOrPut(chunk) { world.isChunkLoaded(chunk.x, chunk.z) } || probes == 0) return false
+        probes--
+        return (footing(cell.x, cell.z) != null).also { terrain[cell] = it }
+    }
+
+    internal fun refreshRoutes(players: List<Location>) {
+        probes = PROBES_PER_REFRESH
+        if (chunks.any { (chunk, loaded) -> world.isChunkLoaded(chunk.x, chunk.z) != loaded }) invalidateTerrain()
+        val targets = players.filter(::contains).map { Cell(it.blockX, it.blockZ) }
+        // A builder can enclose a stationary survivor without unloading the chunk. A cached
+        // approach must not keep the last walker alive forever, even between movement frames.
+        if (targets.any { target ->
+                APPROACH.any { (dx, dz) ->
+                    val cell = Cell(target.x + dx, target.z + dz)
+                    val known = terrain[cell]
+                    known != null && known != (footing(cell.x, cell.z) != null)
+                }
+            }) invalidateTerrain()
+        if (sources == targets && routes.isNotEmpty()) return
+        sources = targets
+        routes.clear()
+        unreachable.clear()
+        for (target in targets) {
+            if (!world.isChunkLoaded(target.x shr 4, target.z shr 4)) continue
+            if (walkable(target)) {
+                routes[target] = Route(target, 0)
+                continue
+            }
+            // A player on rubble can have a wall on one side. Keep approaches on every open side.
+            for (ring in NEARBY) {
+                val sides = ring.map { (dx, dz) -> Cell(target.x + dx, target.z + dz) }.filter(::walkable)
+                if (sides.isEmpty()) continue
+                sides.forEach { routes[it] = Route(it, 0) }
+                break
             }
         }
+    }
+
+    // Only the readiness check and supply placement need a local distance field.
+    private fun localRoutes(radius: Int): Map<Cell, Route> {
+        val nearby = routes.filterValues { it.distance == 0 }.toMutableMap()
+        val frontier = ArrayDeque(nearby.keys)
         while (frontier.isNotEmpty()) {
             val current = frontier.removeFirst()
-            val depth = routes.getValue(current).distance
-            if (depth >= ROUTE_DEPTH) continue
+            val depth = nearby.getValue(current).distance
+            if (depth >= radius) continue
             for ((dx, dz) in STEPS) {
                 val cell = Cell(current.x + dx, current.z + dz)
-                if (!visited.add(cell) || footing(cell.x, cell.z) == null) continue
-                routes[cell] = Route(current, depth + 1)
+                if (cell in nearby || !walkable(cell)) continue
+                nearby[cell] = Route(current, depth + 1)
                 frontier += cell
             }
         }
+        routes.putAll(nearby)
+        return nearby
+    }
+
+    // A* towards the party. Join a previously verified trail as soon as possible. Probe only
+    // cells removed from the queue, not all four neighbours along an eighty-block straight road.
+    private fun route(start: Cell): Route? {
+        routes[start]?.let { return it }
+        if (routes.isEmpty() || probes == 0 || start in unreachable) return null
+        // Adjacent spawn slots can feed the same lane without tracing the entire road again.
+        for ((dx, dz) in STEPS) {
+            val next = Cell(start.x + dx, start.z + dz)
+            val tail = routes[next] ?: continue
+            if (!walkable(start)) return null
+            return Route(next, tail.distance + 1).also { routes[start] = it }
+        }
+        val frontier = PriorityQueue(compareBy<Path> { it.distance + it.remaining }
+            .thenBy { it.remaining }.thenBy { abs(it.cell.z - start.z) })
+        val visited = hashSetOf<Cell>()
+        frontier += Path(start, null, sources.minOf(start::distance))
+        while (frontier.isNotEmpty()) {
+            val path = frontier.remove()
+            val cell = path.cell
+            if (!visited.add(cell)) continue
+            val tail = routes[cell]
+            if (tail != null) {
+                var next = cell
+                var depth = tail.distance
+                var previous = path.previous
+                while (previous != null) {
+                    routes[previous.cell] = Route(next, ++depth)
+                    next = previous.cell
+                    previous = previous.previous
+                }
+                return routes[start]
+            }
+            if (probes == 0) return null
+            if (!walkable(cell)) continue
+            for ((dx, dz) in STEPS) {
+                val neighbour = Cell(cell.x + dx, cell.z + dz)
+                if (neighbour !in visited) frontier += Path(neighbour, path, sources.minOf(neighbour::distance))
+            }
+        }
+        unreachable.addAll(visited)
+        return null
     }
 
     private fun Cell.point() = Location(world, x + .5, origin.y, z + .5)
 
     internal fun spawnLocations(players: List<Location>, defense: Boolean = false): List<Location> {
-        if (players.isEmpty()) return emptyList()
+        if (players.isEmpty() || !players.all(::contains)) return emptyList()
         if (sources.size != players.size || players.indices.any { i ->
                 sources[i].x != players[i].blockX || sources[i].z != players[i].blockZ
             }) refreshRoutes(players)
-        val depth = if (defense) 14..24 else 10..18
-        return routes.asSequence().filter { it.value.distance in depth }
-            .map { it.key.point() }.filter { point ->
-                (!defense || outsideTunnel(point)) && players.all { it.distanceSquared(point) >= if (defense) 144 else 64 } && usableFloor(point)
+        if (defense) {
+            val slots = waveStarts.filter { usableFloor(it) && hasRoute(it) }
+            // A survivor can run back to the mouth. Keep the wave in the tunnel even then.
+            fun separatedBy(distanceSquared: Int) = slots.filter { point ->
+                players.all { it.distanceSquared(point) >= distanceSquared }
             }
-            .sortedByDescending { point -> players.minOf(point::distanceSquared) }.take(16).toList()
+            return separatedBy(144).ifEmpty { separatedBy(4) }.map(Location::clone)
+        }
+        return localRoutes(18).asSequence().filter { it.value.distance in 10..18 }
+            .map { it.key.point() }.filter { point -> players.all { it.distanceSquared(point) >= 64 } }
+            .sortedByDescending { point -> players.minOf(point::distanceSquared) }.filter(::usableFloor).take(16).toList()
+    }
+
+    private val waveStarts = (-7 downTo -8).flatMap { x ->
+        listOf(-34, -30, -33, -31, -32, -35, -29, -36, -28).map { z -> point(x, SIGN_Y, z) }
     }
 
     internal var defending = false
@@ -127,10 +234,10 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         refreshRoutes(players)
     }
 
-    internal fun dropLocations(): List<Location> = routes.asSequence()
+    internal fun dropLocations(): List<Location> = localRoutes(6).asSequence()
         .filter { it.value.distance in 3..6 }.map { it.key.point() }
-        .filter { point -> sources.none { it.x == point.blockX && it.z == point.blockZ } && usableFloor(point) }
-        .sortedBy { it.distanceSquared(origin.clone().add(0.0, 0.0, 4.0)) }.take(4).toList()
+        .filter { point -> !defending || outsideTunnel(point) }
+        .sortedBy { it.distanceSquared(origin.clone().add(0.0, 0.0, 4.0)) }.filter(::usableFloor).take(4).toList()
 
     internal fun usableFloor(point: Location): Boolean = contains(point) && point.y == origin.y &&
         footing(point.blockX, point.blockZ, placement = true) == origin.y
@@ -139,29 +246,35 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     private fun footing(x: Int, z: Int, placement: Boolean = false): Double? {
         val y = origin.blockY
         val at = Location(world, x + .5, origin.y, z + .5)
-        if (!contains(at) || (defending && !outsideTunnel(at)) || !world.isChunkLoaded(x shr 4, z shr 4)) return null
+        if (!contains(at) || !world.isChunkLoaded(x shr 4, z shr 4) || wrecks.occupied(x, z) ||
+            x - offsetX in 72..76 && z - offsetZ in -15..-14) return null
         val base = world.getBlockAt(x, y - 1, z).type
-        if (!base.isOccluding || base == Material.MAGMA_BLOCK) return null
+        // Both kerbs and the bunker sill (x=63,65) use stone-brick stairs at floor level.
+        if (base == Material.MAGMA_BLOCK || !base.isOccluding && (placement ||
+                base != Material.STONE_BRICK_STAIRS && base != Material.MOSSY_STONE_BRICK_STAIRS)) return null
         val feet = world.getBlockAt(x, y, z)
         val height = when {
             feet.type.isAir -> origin.y
             placement -> return null
             feet.type == Material.REDSTONE_WIRE -> origin.y
+            // The sign has no collision. It is the only safe way into the first cache recess.
+            feet.type == Material.OAK_SIGN && x - offsetX == SIGN_X && z - offsetZ == SIGN_Z -> origin.y
             feet.type == Material.COBBLESTONE_SLAB && (feet.blockData as? Slab)?.let {
                 it.type == Slab.Type.BOTTOM && !it.isWaterlogged
             } == true -> origin.y + .5
             else -> return null
         }
-        for (dy in 1..3) if (!world.getBlockAt(x, y + dy, z).type.isAir) return null
+        // Glass at the tunnel mouth and the bunker's iron shutters start three blocks up.
+        for (dy in 1..(if (height > origin.y) 3 else 2)) if (!world.getBlockAt(x, y + dy, z).type.isAir) return null
         return height
     }
 
-    internal fun hasRoute(from: Location): Boolean = contains(from) && Cell(from.blockX, from.blockZ) in routes
+    internal fun hasRoute(from: Location): Boolean = contains(from) && route(Cell(from.blockX, from.blockZ)) != null
 
     internal fun pursuitStep(from: Location, target: Location, step: Double): Location? {
         if (!contains(from) || !contains(target) || step <= 0) return null
         val tile = Cell(from.blockX, from.blockZ)
-        val route = routes[tile] ?: return null
+        val route = route(tile) ?: return null
         if (route.distance <= 1 && hypot(target.x - from.x, target.z - from.z) <= 1.45) return null
         val next = route.next
         // Finish the previous segment before turning: every actor remains centred in a one-block passage.
@@ -178,14 +291,20 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         var y = origin.y
         for (bx in floor(x - HALF_WIDTH).toInt()..floor(x + HALF_WIDTH).toInt()) {
             for (bz in floor(z - HALF_WIDTH).toInt()..floor(z + HALF_WIDTH).toInt()) {
-                y = maxOf(y, footing(bx, bz) ?: return null)
+                val floor = footing(bx, bz) ?: run {
+                    // A live edit can block a cached leg. Replan on the next controller pulse.
+                    invalidateTerrain()
+                    return null
+                }
+                y = maxOf(y, floor)
             }
         }
         return Location(world, x, y, z).apply { direction = Vector(dx, 0.0, dz) }
     }
 
     internal fun loadedRange(start: Location, direction: Vector, maximum: Double): Double =
-        if (contains(start)) firearmLoadedRange(start.toVector(), direction, maximum, world::isChunkLoaded) else 0.0
+        if (contains(start)) wrecks.range(start, direction,
+            firearmLoadedRange(start.toVector(), direction, maximum, world::isChunkLoaded)) else 0.0
 
     internal fun clearLine(start: Location, end: Location): Boolean {
         if (!contains(start) || !contains(end)) return false
@@ -199,10 +318,14 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
 
     companion object {
         internal const val MAX_PLAYERS = 3
-        private const val ROUTE_DEPTH = 24
+        private const val PROBES_PER_REFRESH = 240
         private const val HALF_WIDTH = .49
         private val STEPS = listOf(1 to 0, 0 to 1, 0 to -1, -1 to 0)
-        private val NEARBY = (-2..2).flatMap { x -> (-2..2).map { z -> x to z } }.sortedBy { (x, z) -> x * x + z * z }
+        private val APPROACH = STEPS + (0 to 0)
+        private val NEARBY = (1..2).map { radius ->
+            (-radius..radius).flatMap { x -> (-radius..radius).map { z -> x to z } }
+                .filter { (x, z) -> maxOf(abs(x), abs(z)) == radius }
+        }
         private const val SIGN_X = -80
         private const val SIGN_Y = 70
         private const val SIGN_Z = -33

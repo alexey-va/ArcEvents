@@ -331,6 +331,9 @@ class ArcEventsListener(
             event.setUseInteractedBlock(Event.Result.DENY)
             event.setUseItemInHand(Event.Result.DENY)
             if (event.action == Action.PHYSICAL) return
+            if (event.hand == EquipmentSlot.HAND && event.action in setOf(Action.LEFT_CLICK_BLOCK, Action.LEFT_CLICK_AIR) &&
+                service.zombiesAdventure(player)?.interact(player, clicked?.location, worldTargetOnly = true) == true
+            ) return
         }
         if (event.hand == EquipmentSlot.HAND && event.action in setOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR) &&
             service.zombiesAdventure(player)?.interact(player, clicked?.location) == true
@@ -425,6 +428,12 @@ class ArcEventsListener(
             event.isCancelled = true
             return
         }
+        if (event.attacked is org.bukkit.entity.Interaction &&
+            service.zombiesAdventure(event.player)?.interactTarget(event.player, event.attacked) == true
+        ) {
+            event.isCancelled = true
+            return
+        }
         if (service.handleZombiesMelee(event.player, event.attacked)) {
             // The firearm path below must still launch a shot; only the issued knife is applied directly.
             if (itemResolver.kind(event.player.inventory.itemInMainHand) != EventItemKind.FIREARM) {
@@ -473,6 +482,9 @@ class ArcEventsListener(
     fun onInteractEntity(event: PlayerInteractEntityEvent) {
         if (service.isBuilderZombiesParticipant(event.player.uniqueId) || service.ownsBuilderZombiesMob(event.rightClicked)) {
             event.isCancelled = true
+            if (event.hand == EquipmentSlot.HAND && event.rightClicked is org.bukkit.entity.Interaction) {
+                service.zombiesAdventure(event.player)?.interactTarget(event.player, event.rightClicked)
+            }
             return
         }
         // An Interaction consumes RMB on the client. Its general interact packet owns the item action once.
@@ -494,7 +506,8 @@ class ArcEventsListener(
     @EventHandler(ignoreCancelled = true)
     fun onInteractAtEntity(event: PlayerInteractAtEntityEvent) {
         if (service.isBuilderZombiesParticipant(event.player.uniqueId) || service.ownsBuilderZombiesMob(event.rightClicked)) {
-            event.isCancelled = true
+            // On shared handler lists the general event owns the one accepted gesture.
+            if (event.handlers !== PlayerInteractEntityEvent.getHandlerList()) event.isCancelled = true
             return
         }
         if (service.fishingAdventure(event.player)?.isTraderNpc(event.rightClicked) == true) {

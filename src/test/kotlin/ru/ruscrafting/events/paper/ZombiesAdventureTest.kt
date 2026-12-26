@@ -18,6 +18,7 @@ import org.bukkit.block.data.BlockData
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.entity.Entity
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.entity.Zombie
 import org.bukkit.event.player.PlayerMoveEvent
@@ -49,7 +50,7 @@ import java.util.UUID
 import java.util.function.Consumer
 
 class ZombiesAdventureTest : StringSpec({
-    "sentries stay ahead until the last survivor crosses the actual tunnel exit, then defense starts once" {
+    "walkers pursue and hit in the tunnel, then waves enter from the tunnel after the last survivor reaches the bunker" {
         withZombieController(multiplayer = true, builder = true) { f ->
             val area = requireNotNull(f.builderArea)
             val game = f.game
@@ -63,8 +64,13 @@ class ZombiesAdventureTest : StringSpec({
             game.tick()
             game.director.phase shouldBe ZombiesPhase.TUNNEL
             game.director.pending shouldBe 0
-            f.mobs.associateWith { it.location } shouldBe guards
             val sentry = f.mobs.first()
+            (sentry.location != guards.getValue(sentry)) shouldBe true
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
+            sentry.teleport(f.at.clone().add(1.0, 0.0, 0.0))
+            game.tick()
+            game.tick()
+            f.hits shouldBe listOf(f.player to 2.5)
             val initial = game.director.players
             game.hitByFirearm(f.player, sentry, FirearmHit(sentry.location.toVector(), false), 999.0, f.match.toString()) shouldBe true
             game.director.players shouldBe initial
@@ -74,6 +80,14 @@ class ZombiesAdventureTest : StringSpec({
             game.director.phase shouldBe ZombiesPhase.TUNNEL
             f.at = area.point(-6, 70, -32)
             game.tick()
+            game.director.phase shouldBe ZombiesPhase.TUNNEL
+            val guest = requireNotNull(f.teammate)
+            every { guest.location } returns area.point(41, 70, -32)
+            f.at = area.point(70, 70, -18)
+            game.tick()
+            game.director.phase shouldBe ZombiesPhase.TUNNEL
+            every { guest.location } answers { f.at.clone().add(1.0, 0.0, 0.0) }
+            game.tick()
             game.director.phase shouldBe ZombiesPhase.INTERMISSION
             f.mobs.none(game::ownsBuilderMob) shouldBe true
             for (z in listOf(-32, -27)) {
@@ -81,7 +95,7 @@ class ZombiesAdventureTest : StringSpec({
                 area.outsideTunnel(requireNotNull(game.respawnPoint())) shouldBe true
                 area.dropLocations().all(area::outsideTunnel) shouldBe true
             }
-            f.at = area.point(41, 70, -32)
+            f.at = area.point(70, 70, -18)
             f.now += 24_999
             game.tick()
             game.director.wave shouldBe 0
@@ -90,9 +104,52 @@ class ZombiesAdventureTest : StringSpec({
             game.director.wave shouldBe 1
             val attackers = f.mobs.filter(game::ownsBuilderMob)
             attackers.isNotEmpty() shouldBe true
-            attackers.all { area.outsideTunnel(it.location) && it.location.distanceSquared(f.at) >= 144 } shouldBe true
+            attackers.all { !area.outsideTunnel(it.location) && it.location.distanceSquared(f.at) >= 144 } shouldBe true
             game.tickEffects()
             f.blockWrites shouldBe 0
+        }
+    }
+
+    "the bunker bench spends once, fills the hotbar and keeps an unplaceable barrier" {
+        withZombieController(builder = true) { f ->
+            val area = requireNotNull(f.builderArea)
+            val game = f.game
+            game.start()
+            f.at = area.point(74, 70, -17)
+            every { f.player.getAttribute(org.bukkit.attribute.Attribute.ENTITY_INTERACTION_RANGE) } returns null
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns null
+            game.tick()
+            game.tickEffects()
+            game.director.phase shouldBe ZombiesPhase.INTERMISSION
+            game.canOpenFieldKit(f.player) shouldBe false
+            fun sample(gear: ZombiesGear) {
+                val center = area.point(74, 70, -15).toVector().add(BuilderZombiesBenchModel.centers.getValue(gear))
+                f.at.direction = center.subtract(f.player.eyeLocation.toVector())
+                f.now += 350
+                repeat(2) { game.interact(f.player, null, worldTargetOnly = true) shouldBe true }
+            }
+            sample(ZombiesGear.FRAG)
+            f.inventory[5] shouldBe null
+            repeat(4) { game.debugGrant(f.player) shouldBe true }
+            listOf(14, 25).map { f.inventory[it]?.amount } shouldBe listOf(99, 21)
+            sample(ZombiesGear.FRAG)
+            listOf(5, 13, 14, 25).map { f.inventory[it]?.amount } shouldBe listOf(1, 94, 99, 19)
+            sample(ZombiesGear.WALL)
+            f.inventory[3]?.amount shouldBe 1
+            val paid = game.director.players.getValue(f.player.uniqueId)
+            paid.points shouldBe 19_700
+            sample(ZombiesGear.WIRE)
+            f.inventory[2] shouldBe null
+            every { f.player.inventory.heldItemSlot } returns 3
+            f.at.direction = Vector(0.0, -.5, -1.0)
+            game.interact(f.player, null) shouldBe true
+            f.inventory[3]?.amount shouldBe 1
+            f.aimAtFloor(0, -2)
+            f.now += 350
+            game.interact(f.player, null) shouldBe true
+            f.inventory[3] shouldBe null
+            game.director.players.getValue(f.player.uniqueId) shouldBe paid
+            game.debugStatus().contains("barriers=1") shouldBe true
         }
     }
 
@@ -119,6 +176,13 @@ class ZombiesAdventureTest : StringSpec({
             repeat(2) { game.interact(f.player, chest) shouldBe true }
             verify { marker.hideFrom(f.player) }
             verify(exactly = 0) { marker.hideFrom(guest) }
+            verify { f.player.sendBlockChange(chest, match<BlockData> { it.material.isAir }) }
+            verify(exactly = 0) { guest.sendBlockChange(any(), any<BlockData>()) }
+            f.inventory[13]?.type shouldBe Material.COPPER_INGOT
+            f.inventory[14]?.type shouldBe Material.GUNPOWDER
+            f.inventory[15]?.type shouldBe Material.IRON_INGOT
+            (13..15).map { f.inventory[it]?.amount } shouldBe listOf(1, 2, 1)
+            f.inventory[4] shouldBe null
             game.director.players.getValue(f.player.uniqueId).points shouldBe 900
             game.director.players.getValue(guest.uniqueId).points shouldBe 500
             game.interact(guest, chest) shouldBe true
@@ -133,7 +197,17 @@ class ZombiesAdventureTest : StringSpec({
             repeat(2) { game.interact(f.player, null) shouldBe true }
             val wallet = game.director.players.getValue(f.player.uniqueId)
             listOf(wallet.points, wallet.iron, wallet.copper, wallet.powder) shouldBe listOf(1300, 2, 2, 4)
+            (13..15).map { f.inventory[it]?.amount } shouldBe listOf(2, 4, 2)
+            val note = area.point(0, 70, -44)
+            seed(note)
+            f.at = area.point(1, 70, -44)
+            game.tick()
+            verify { f.player.sendBlockChange(note, match<BlockData> { it.material == Material.GREEN_TERRACOTTA }) }
+            game.director.players.getValue(f.player.uniqueId) shouldBe wallet
             game.close()
+            verify { f.player.sendBlockChange(note, match<BlockData> { it.material == Material.CHEST }) }
+            verify { f.player.sendBlockChange(chest, match<BlockData> { it.material == Material.CHEST }) }
+            verify { f.player.setPlayerTime(18_000L, false); f.player.setPlayerTime(0L, true) }
             f.boards.forEach { verify(exactly = 1) { it.remove() } }
             f.blockWrites shouldBe 0
         }
@@ -664,6 +738,7 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
         every { world.getBlockAt(any<Int>(), any<Int>(), any<Int>()) } answers { block(firstArg(), secondArg(), thirdArg()) }
         every { player.uniqueId } returns UUID.randomUUID()
         every { player.isOnline } returns true
+        every { player.isPlayerTimeRelative } returns true
         every { player.world } returns world
         every { player.location } answers { at.clone() }
         every { player.eyeLocation } answers { at.clone().add(0.0, 1.62, 0.0) }
@@ -681,6 +756,9 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
             val slot = firstArg<Int>()
             if (slot == failSlotOnce) { failSlotOnce = null; error("Synthetic inventory failure") }
             inventory[slot] = secondArg<ItemStack?>()?.clone()
+        }
+        every { world.spawn(any<Location>(), Interaction::class.java, any<Consumer<Interaction>>()) } answers {
+            mockk<Interaction>(relaxed = true).also { lastArg<Consumer<Interaction>>().accept(it) }
         }
         every { world.spawn(any<Location>(), Zombie::class.java, any<Consumer<Zombie>>()) } answers {
             spawnMob(firstArg(), lastArg())
@@ -701,8 +779,8 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
             } }
         }
         every { firearms.ammunition(any(), any(), any()) } answers { ItemStack(Material.PAPER, lastArg<Int>()) }
-        val items = mockk<TttItems>(relaxed = true)
-        every { items.arcadeKnife(any(), any()) } answers { ItemStack(Material.IRON_SWORD).also { item ->
+        val items = if (builder) TttItems(plugin, locale) { error("Not used in Zombies") } else mockk<TttItems>(relaxed = true)
+        if (!builder) every { items.arcadeKnife(any(), any()) } answers { ItemStack(Material.IRON_SWORD).also { item ->
             item.editMeta { meta -> meta.displayName(Component.text("Match knife"))
                 meta.persistentDataContainer.set(NamespacedKey(plugin, "test_match"), PersistentDataType.STRING, secondArg<String>()) }
         } }

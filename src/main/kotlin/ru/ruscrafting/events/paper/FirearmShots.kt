@@ -60,6 +60,7 @@ class FirearmShots(
     private val scopeZoom: (UUID) -> Float? = { null },
     private val soundPreset: () -> FirearmSoundPreset = { FirearmSoundPreset.ORIGINAL },
     private val eventFeedback: (Player) -> Boolean = { true },
+    private val coverRange: (Player, Location, Vector, Double) -> Double = { _, _, _, distance -> distance },
     private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private class Shot(
@@ -288,15 +289,6 @@ class FirearmShots(
         val shot = round.shot
         val player = shot.shooter
         if (!player.isOnline || player.entityId != shot.entityId || player.world.uid != shot.world.uid) return
-        if (!shot.eventFeedback) {
-            // Ordinary-world guns keep their existing distant hit tick.
-            if (sounds() && player.eyeLocation.toVector().distanceSquared(impact.position) > 16.0 * 16.0) {
-                cosmetic(shot, "distant-hit") {
-                    player.playSound(player.location, Sound.BLOCK_NOTE_BLOCK_HAT, SoundCategory.PLAYERS, .32f, 1.45f)
-                }
-            }
-            return
-        }
         if (round.confirmed) return
         round.confirmed = true
         val critical = impact.headshot && shot.headshotMultiplier > 1.0
@@ -485,6 +477,7 @@ class FirearmShots(
                 val direction = target.clone().subtract(blast.center)
                 if (distance <= .01 || (
                         firearmLoadedRange(blast.center, direction.multiply(1.0 / distance), distance, shot.world::isChunkLoaded) >= distance &&
+                        coverRange(shot.shooter, blast.center.toLocation(shot.world), direction, distance) >= distance &&
                         shot.world.rayTraceBlocks(blast.center.toLocation(shot.world), direction, distance, FluidCollisionMode.NEVER, true) == null
                     )) {
                     blast.round.impacts.putIfAbsent(entity.uniqueId, Impact(shot, entity, blast.center.clone(), false, damage))
@@ -494,12 +487,15 @@ class FirearmShots(
         return blast.targets.hasNext()
     }
 
-    private fun trace(shot: Shot, origin: Location, direction: Vector, distance: Double) =
-        shot.world.rayTrace(origin, direction, distance, FluidCollisionMode.NEVER, true, .12) { entity ->
+    private fun trace(shot: Shot, origin: Location, direction: Vector, distance: Double): RayTraceResult? {
+        val limit = coverRange(shot.shooter, origin, direction, distance)
+        if (limit <= 0.0) return RayTraceResult(origin.toVector())
+        return shot.world.rayTrace(origin, direction, limit, FluidCollisionMode.NEVER, true, .12) { entity ->
             // Protection rejects damage, never lets a bullet pass through a living body.
             entity != shot.shooter && !entity.isDead && !(entity is Player && entity.gameMode == GameMode.SPECTATOR) &&
                 (entity is LivingEntity || shot.target(entity))
-        }
+        } ?: if (limit < distance) RayTraceResult(origin.toVector().add(direction.clone().normalize().multiply(limit))) else null
+    }
 
     private fun selectTracers(pellets: List<Bullet>, direction: Vector) {
         if (pellets.size == 1) return

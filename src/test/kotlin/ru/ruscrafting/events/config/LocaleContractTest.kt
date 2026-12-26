@@ -36,6 +36,9 @@ class LocaleContractTest : StringSpec({
                 Files.writeString(file, """
                     command:
                       help: 'Local help'
+                    zombies:
+                      tunnel:
+                        build: 'Old slot 5 guidance'
                     arcade:
                       gungame-name: 'Local name'
                     debug:
@@ -51,6 +54,9 @@ class LocaleContractTest : StringSpec({
                 Files.readString(file) shouldBe upgraded.getValue(language)
                 val config = Config(root, "lang/$language.yml")
                 config.string("command.help") shouldBe "Local help"
+                config.string("zombies.tunnel.build") shouldBe "Old slot 5 guidance"
+                visible(config.string("zombies.outpost.objective")).contains("H") shouldBe true
+                visible(config.string("zombies.outpost.build")).contains("5") shouldBe false
                 config.string("arcade.gungame-name") shouldBe "Local name"
                 config.string("debug.disabled") shouldBe "Debug is disabled in config.yml."
                 config.string("debug.zombies-usage") shouldBe "/arcevents debug"

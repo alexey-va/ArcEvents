@@ -49,6 +49,7 @@ class ArcadeSession(
     private val hud: TttHud,
     private val work: EventWork? = null,
     private val practiceOpponent: (UUID) -> LivingEntity? = { null },
+    private val chunkTickets: ru.arc.paper.chunk.PaperChunkTicketRegistry? = null,
     private val crownHit: (Player, UUID, Double) -> Boolean = { _, _, _ -> false },
 ) {
     val runtime = ArcadeMatchRuntime(clock)
@@ -115,7 +116,8 @@ class ArcadeSession(
             if (preservePlayerState) player.saveData()
         }
         val mutatePlayers: () -> CompletableFuture<Unit> = {
-            if (work == null) {
+            // At most three local players. Do not leave an early arrival unarmed across capture ticks.
+            if (work == null || builderArea != null) {
                 players.withIndex().forEach(applyPlayer)
                 CompletableFuture.completedFuture(Unit)
             } else {
@@ -180,16 +182,23 @@ class ArcadeSession(
                 EventMode.GUN_GAME, EventMode.CROWN -> locale.render("opening.${match.mode.id}-title", player)
                 EventMode.DISASTERS -> locale.render("opening.disasters-title", player, mapOf("hazard" to hazardName(player)))
                 EventMode.FISHING -> locale.render("opening.fishing-title", player)
-                EventMode.ZOMBIES -> if (builderZombiesArea != null) locale.render("zombies.tunnel.title", player)
+                EventMode.ZOMBIES -> if (builderZombiesArea != null) locale.render("zombies.outpost.title", player)
                     else locale.render("zombies.wave-title", player, mapOf("wave" to locale.text(1), "total" to locale.text(zombiesRules().waves)))
                 EventMode.TTT, EventMode.BREACH -> error("This mode owns its introduction")
             }
             val objective = when {
-                builderZombiesArea != null -> "zombies.tunnel.objective"
+                builderZombiesArea != null -> "zombies.outpost.objective"
                 match.mode == EventMode.DISASTERS -> "arcade.hazard-${hazardId()}-guide"
                 else -> "opening.${match.mode.id}"
             }
             player.showEventOpening(title, locale.render(objective, player))
+        }
+        if (builderZombiesArea != null) {
+            // The local party has already committed its journal and landed. Start in this turn.
+            return runCatching { tick() }.onFailure { failure ->
+                plugin.logger.log(Level.SEVERE, "Could not start builder Zombies for ${match.matchId}", failure)
+                cancel(MatchEndReason.SHUTDOWN)
+            }.isSuccess && current?.phase == MatchPhase.ACTIVE
         }
         updateHud(match)
         return true
@@ -287,8 +296,8 @@ class ArcadeSession(
                         crown = CrownRound(match, locale, { settings().ui.sounds }, actor)
                         gadgets = CrownGadgets(match.matchId, { current }, actor, packetDisplays, { settings().ui }, crownHit, clock)
                     }
-                    check(builderZombiesArea?.readyFor(arena.spawns) != false) { "The builder practice floor changed during the countdown" }
-                    roster.forEachIndexed { slot, player ->
+                    // Builder practice already reset and placed everyone in the journalled preparation.
+                    if (builderZombiesArea == null) roster.forEachIndexed { slot, player ->
                         resetPlayer(player)
                         spawn(player, arena, arena.spawnFor(slot, roster.size))
                         giveLoadout(player)
@@ -325,7 +334,7 @@ class ArcadeSession(
                                 }
                             }, clearWeaponState = clearWeaponState, displays = packetDisplays,
                             sounds = { settings().ui.sounds }, particles = { settings().ui.particles }, clock = clock,
-                            builderArea = builderZombiesArea)
+                            builderArea = builderZombiesArea, chunkTickets = chunkTickets)
                         zombies = adventure
                         adventure.start()
                     }
@@ -609,7 +618,6 @@ class ArcadeSession(
     }
 
     private fun spawn(player: Player, arena: ArenaSettings = requireNotNull(arenaPool.active()), initial: EventLocation? = null) {
-        if (builderZombiesArea != null && initial != null) { teleport(player, initial); return }
         if (current?.mode?.isRespawningPvp != true) { teleport(player, arena.playerSpawn); return }
         val world = requireNotNull(plugin.server.getWorld(arena.world))
         val distributedSpawns = arena.spawns.size > 1

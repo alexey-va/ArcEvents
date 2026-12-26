@@ -144,6 +144,7 @@ class ArcEventsService(
     private val work: EventWork? = null,
     private val scopes: TttScopes? = null,
     private val scopePreviewItemId: (ItemStack) -> String? = { null },
+    chunkTickets: ru.arc.paper.chunk.PaperChunkTicketRegistry? = null,
     private val shots: FirearmShots = FirearmShots(packetDisplays, { settings().ui.particles }, { settings().ui.sounds },
         soundPreset = network::firearmSoundPreset),
 ) : ArcEventsGameplayBoundary, AutoCloseable {
@@ -167,7 +168,7 @@ class ArcEventsService(
         get() = runtime.current
     private val arcade = ArcadeSession(plugin, settings, locale, items, firearms, arenaPool, network, escrow,
         ::teleport, ::recoverPlayer, { player, recovery -> completeRecovery(player, recovery) }, ::clearWeaponState,
-        packetDisplays, clock, hud, work, practiceOpponent = { practiceFighters?.actor(it) }, crownHit = ::hitByCrownGadget)
+        packetDisplays, clock, hud, work, practiceOpponent = { practiceFighters?.actor(it) }, crownHit = ::hitByCrownGadget, chunkTickets = chunkTickets)
     private var arcadeRules: ArcadeRules? = null
     private var nextDebugZombiesDifficulty = ZombiesDifficulty.CLASSIC
     private var reservation: ReservationBatch? = null
@@ -1307,6 +1308,7 @@ class ArcEventsService(
             EventItemKind.ARCADE_KNIFE, EventItemKind.CROWN_GRENADE, EventItemKind.CROWN_MINE, EventItemKind.BREACH_UNIFORM,
             EventItemKind.DETECTIVE_SCANNER, EventItemKind.TRAITOR_BLADE, EventItemKind.DETECTIVE_ARMOR,
             EventItemKind.FISHING_ROD, EventItemKind.FISHING_WEAPON, EventItemKind.FISHING_DYNAMITE,
+            EventItemKind.ZOMBIES_SUPPLY, EventItemKind.ZOMBIES_GEAR,
             EventItemKind.FISHING_LIVE_CATCH, EventItemKind.FISHING_CATCH_BAG -> false
         }
     }
@@ -2291,7 +2293,7 @@ class ArcEventsService(
         val online = players.filter(Player::isOnline).distinctBy(Player::getUniqueId)
         val configuredRules = config.arcade.rules(mode)
         val rules = when {
-            builderArea != null -> configuredRules.copy(minimumPlayers = 1, maximumPlayers = BuilderZombiesArea.MAX_PLAYERS)
+            builderArea != null -> configuredRules.copy(minimumPlayers = 1, maximumPlayers = BuilderZombiesArea.MAX_PLAYERS, countdownSeconds = 0)
             adminPracticeDifficulty != null -> configuredRules.copy(minimumPlayers = 1)
             else -> configuredRules
         }

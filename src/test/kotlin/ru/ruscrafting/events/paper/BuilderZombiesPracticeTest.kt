@@ -141,11 +141,21 @@ class BuilderZombiesPracticeTest : FunSpec({
                     f.service.toggleBuilderZombiesReady(guests.last())
                     start() shouldBe DebugMutationResult.APPLIED
                     roster.map { it.location }.toSet() shouldBe (0..2).map { Location(world, -80.5, 70.0, -32.5 + it, -90f, 0f) }.toSet()
-                    roster.forEach { it.gameMode shouldBe GameMode.ADVENTURE }
+                    f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
+                    roster.forEach {
+                        it.gameMode shouldBe GameMode.ADVENTURE
+                        it.inventory.heldItemSlot shouldBe 0
+                        it.inventory.getItem(0)?.isEmpty shouldBe false
+                        it.inventory.getItem(1)?.type shouldBe Material.IRON_SWORD
+                        it.inventory.getItem(4) shouldBe null
+                        (requireNotNull(it.inventory.getItem(9)).amount > 0) shouldBe true
+                    }
                     f.service.builderZombiesReadyNames(admin) shouldBe emptyList()
+                    val advanced = Location(world, -79.5, 70.0, -32.5, -90f, 0f)
+                    admin.teleport(advanced) shouldBe true
                     f.advanceTime(16_000)
                     f.service.arcadeSnapshot()?.phase shouldBe MatchPhase.ACTIVE
-                    roster.map { it.location }.toSet() shouldBe (0..2).map { Location(world, -80.5, 70.0, -32.5 + it, -90f, 0f) }.toSet()
+                    admin.location shouldBe advanced
                     f.service.leave(guests.first())
                     f.paper.performTicks(3)
                     f.service.isParticipant(guests.first().uniqueId) shouldBe false

@@ -17,6 +17,8 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.mockk.verifyOrder
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.title.Title
 import org.bukkit.Bukkit
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
@@ -49,6 +51,11 @@ import ru.ruscrafting.events.domain.TttFirearmCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.tan
 
 class FirearmShotsTest : StringSpec({
     "a full selected magazine launches at bounded intervals and only charges emitted rounds" {
@@ -1076,7 +1083,7 @@ class FirearmShotsTest : StringSpec({
             val marks = FirearmHitMarkers(f.displays) { f.zoom }
             marks.show(f.player, 10, critical = false)
             val hip = poses.last()
-            hip.translation.z shouldBe -4f
+            (hip.scale.x / -hip.translation.z).toDouble() shouldBe (.29 plusOrMinus 1e-6)
             f.zoom = 3f
             marks.advance(13) shouldBe true
             marks.show(f.player, 13, critical = true)
@@ -1099,21 +1106,68 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
-    "ordinary-world distant confirmation keeps its previous range and only follows real damage" {
-        for ((distance, accepted) in listOf(4 to true, 30 to false, 30 to true)) withShotFixture { f ->
-            f.soundsEnabled = true
+    "the bitmap stays on the eye ray and vanilla walking sway peaks below three pixels at 1080p and 70 degrees" {
+        withShotFixture { f ->
+            val display = mockk<PacketTextDisplay>(relaxed = true)
+            lateinit var pose: Transformation
+            every { f.displays.spawnText(any(), any()) } returns display
+            every { display.transformation = any() } answers { pose = firstArg() }
+            FirearmHitMarkers(f.displays) { f.zoom }.use { marks ->
+                marks.show(f.player, 0, critical = false)
+                val depth = -pose.translation.z
+                // GameRenderer.bobView in 1.21.11 and 26.3, over one full stride at bob = .1.
+                val peak = (0 until 360).maxOf {
+                    val phase = Math.toRadians(it.toDouble())
+                    val pitch = Math.toRadians(abs(cos(phase - .2)) * .5)
+                    val roll = Math.toRadians(sin(phase) * .3)
+                    val x = .05 * sin(phase) - depth * sin(pitch) * sin(roll)
+                    val y = -.1 * abs(cos(phase)) + depth * sin(pitch) * cos(roll)
+                    hypot(x, y) * 540.0 / (depth * cos(pitch) * tan(Math.toRadians(35.0)))
+                }
+                (peak < 3.0) shouldBe true
+                for (pitch in listOf(-90f, -23f, 0f, 67f, 90f)) for (zoom in listOf(1f, 3f, 5f)) {
+                    f.eye.pitch = pitch
+                    f.zoom = zoom
+                    marks.advance(1) shouldBe true
+                    val center = Vector3f(.0125f, .1375f, 0f).mul(pose.scale).add(pose.translation)
+                    val expected = scopeLaserCameraEyeOffset(-.18f, pitch).add(0f, 0f, -depth)
+                    center.distance(expected).toDouble() shouldBe (0.0 plusOrMinus 1e-5)
+                }
+            }
+        }
+    }
+
+    "ordinary guns give the shooter the same immediate private mark and optional snare at any range" {
+        for ((distance, accepted, sounds) in listOf(Triple(4, true, true), Triple(4, false, true),
+            Triple(30, false, true), Triple(30, true, true), Triple(30, true, false))) withShotFixture { f ->
+            f.soundsEnabled = sounds
             f.acceptsDamage = accepted
+            val marker = mockk<PacketTextDisplay>(relaxed = true)
+            every { f.displays.spawnText(any(), any()) } returns marker
             f.ray = { origin, direction, length ->
                 val travel = (distance - origin.z) / direction.z
                 if (travel !in 0.0..length) null else RayTraceResult(origin.toVector().add(direction.clone().multiply(travel)), f.target)
             }
             f.fire() shouldBe true
-            f.until { f.scheduler.timerCount() == 0 }
-            verify(exactly = if (distance > 16 && accepted) 1 else 0) {
-                f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_HAT, SoundCategory.PLAYERS, .32f, 1.45f)
+            f.until { f.hits.isNotEmpty() }
+            verify(exactly = if (accepted) 1 else 0) {
+                f.displays.spawnText(any(), match { it.font()?.asString() == "minecraft:include/default" })
+                marker.isVisibleByDefault = false
+                marker.attachTo(f.player)
+                marker.showTo(f.player)
             }
-            verify(exactly = 0) { f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, any<SoundCategory>(), any<Float>(), any<Float>()) }
-            verify(exactly = 0) { f.displays.spawnText(any(), any()) }
+            verify(exactly = if (accepted && sounds) 1 else 0) {
+                f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_SNARE, SoundCategory.PLAYERS, .64f, 1.65f)
+            }
+            f.until { f.scheduler.timerCount() == 0 }
+            verify(exactly = 0) {
+                marker.showTo(f.target)
+                f.player.playSound(any<Location>(), Sound.BLOCK_NOTE_BLOCK_HAT, any<SoundCategory>(), any<Float>(), any<Float>())
+                f.player.sendActionBar(any<Component>())
+                f.player.showTitle(any<Title>())
+                f.player.clearTitle()
+            }
+            verify(exactly = if (accepted) 1 else 0) { marker.remove() }
         }
     }
 

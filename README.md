@@ -394,9 +394,12 @@ listener. Each listener hears one pass per muzzle round, including for a
 shotgun volley. The shooter hears the muzzle. Wood splinters, stone chips,
 metal rings and glass cracks at the contact point. Other surfaces use their
 block sound. Nearby pellet contacts share a single impact cue. A living target
-responds through its own damage and protection rules. Beyond 16 blocks an
-ordinary-world shooter hears a short private tick when the target actually
-loses health or absorption, or dies. This applies in Apocalypse too.
+responds through its own damage and protection rules. A confirmed hit gives
+the shooter one private cross and a short sound per volley at any range, both
+in matches and in the world, including Survival and Apocalypse. World targets
+must lose health or absorption, or die. A protected target gives no confirmation.
+The marker follows the camera for four ticks and leaves the action bar free.
+View bobbing and magnification can still shift it slightly.
 A private magazine hologram displays one vertical cartridge mark per round,
 the exact count labelled in rounds, reserve and these controls. Bright marks
 are loaded rounds; dim marks are empty magazine positions. The marks have no
@@ -725,13 +728,20 @@ Start alone or invite up to two players anywhere in that world. Each guest runs
 `/events admin zombies start hardcore Alex Sam`. The sidebar lists the commands.
 The party faces east beside the “старт” sign at (-80, 70, -33), even when
 starting from Creative flight. An absent sign, unsafe landing or blocked
-entrance aborts the start. Only existing entrance chunks are loaded, with a
-seven-second deadline before player capture. Nine sentries hold positions ahead of the party.
-Right-click the three accessible chests and five highlighted crates on wrecks. Each supplies
-400 points, one copper, two powder and one iron once per player. The real inventories stay closed.
-After the team exits the tunnel at X −6, players have 25 seconds to prepare defenses. The field
-bench in slot 5 is available on every builder difficulty. Wave spawns, resupply and respawns
-stay on the courtyard side. Spawn uses the same idle firearm models as the firing animations.
+entrance aborts the start. The seven-second entrance check loads existing chunks
+before player capture. On arrival each player gets a loaded FN, a knife, reserve
+ammunition and a personal night sky. Nine walkers pursue the party in the tunnel.
+Click any of the three highlighted chests or five crates on wrecks. Each disappears
+for its claimant and grants 400 points, one copper, two powder and one iron.
+The stacks appear in the inventory. The map containers stay closed.
+
+Cross the yard between burning wrecks and gather inside the building under the H.
+The last survivor through the entrance starts 25 seconds of preparation. Aim at
+a sample on the workbench to see costs and available supplies. Click to craft
+into the hotbar, then right-click to use the item. Failed placements keep the
+item. The bench upgrade applies immediately. Defend the building against waves
+coming from the tunnel. The practice temporarily retains the road chunks and
+restores each participant's previous time on exit.
 Each participant can claim the same landed crate once. The practice uses temporary actors, drops and
 deployable defenses. It leaves the blocks in place and restores each original
 inventory and position. Leave the public queue before starting. An administrator
@@ -741,7 +751,7 @@ local `/cmi spawn` when available.
 The available profiles are `classic` (configured rules), `easy` (15 waves),
 `hard` (25), `hardcore` (35) and `insane` (one boss).
 Field turrets start at level I. After two distinct waves cleared since placement
-they reach level II, and after five they reach III. The field kit shows progress.
+they reach level II, and after five they reach III. The dedicated arena field kit shows progress.
 The public queue uses Classic rules. On a configured lab, the existing
 `debug bootstrap zombies <players...>` route also supports these profiles.
 

@@ -193,8 +193,9 @@ class ArcEventsLocale(
             "debug.reason.role-invariant", "debug.reason.inventory-full", "debug.reason.body-not-found",
             "debug.reason.precondition-failed", "debug.reason.internal-error",
             "debug.reason.guest-not-ready", "debug.reason.guest-too-far",
-            "zombies.tunnel.title", "zombies.tunnel.objective", "zombies.tunnel.route", "zombies.tunnel.wait",
-            "zombies.tunnel.defense", "zombies.tunnel.build", "zombies.tunnel.prepare", "zombies.tunnel.loot",
+            "zombies.outpost.title", "zombies.outpost.objective", "zombies.outpost.route", "zombies.outpost.wait",
+            "zombies.outpost.defense", "zombies.outpost.build", "zombies.outpost.prepare", "zombies.outpost.loot",
+            "zombies.outpost.cross", "zombies.outpost.wave",
             "zombies.builder-started", "zombies.builder-stopped",
             "zombies.field.turret-progress", "zombies.field.turret-max", "zombies.field.turret-upgraded",
             "zombies.builder-ready-on", "zombies.builder-ready-off", "zombies.builder-ready-spawn", "zombies.builder-ready-active",
@@ -214,7 +215,13 @@ class ArcEventsLocale(
             "downed", "teammate-downed", "reviving", "revived", "waiting", "weapon-received", "hud-wave", "hud-intermission",
             "hud-self-revive", "hud-downed", "hud-waiting", "result-success", "result-defeat", "result-timeout", "supply-nearby", "supply-balance",
             "supply-price", "supply-maxed", "supply-poor", "supply-session-only", "supply-buy", "supply-done", "supply-changed").map { "zombies.$it" } +
-            ru.ruscrafting.events.domain.ZombiesGear.entries.map { "zombies.field.${it.name.lowercase()}-action" } +
+            listOf("copper", "powder", "iron", "material", "place", "fire", "throw", "floor", "near-turret", "busy",
+                "full", "has-turret", "has-barrier").map { "zombies.pack.$it" } +
+            listOf("idle", "craft", "upgrade", "locked", "max", "cost", "short", "resource.points", "resource.copper",
+                "resource.powder", "resource.iron", "done", "upgraded").map { "zombies.bench.$it" } +
+            ru.ruscrafting.events.domain.ZombiesGear.entries.flatMap {
+                listOf("zombies.field.${it.name.lowercase()}-action", "zombies.bench.name.${it.name.lowercase()}")
+            } +
             ru.ruscrafting.events.domain.ZombiesOffer.entries.flatMap { offer -> listOf(
                 "zombies.station.${offer.name.lowercase()}", "zombies.offer.${offer.name.lowercase()}", "zombies.offer.${offer.name.lowercase()}-help",
             ) } + FirearmId.entries.flatMap { id ->

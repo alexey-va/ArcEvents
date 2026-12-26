@@ -24,6 +24,10 @@ import org.bukkit.plugin.Plugin
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionEffectType
 import ru.arc.core.LifecycleTaskScope
+import ru.arc.paper.chunk.PaperChunkKey
+import ru.arc.paper.chunk.PaperChunkTicketAcquireResult
+import ru.arc.paper.chunk.PaperChunkTicketLease
+import ru.arc.paper.chunk.PaperChunkTicketRegistry
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.events.config.ArcEventsLocale
@@ -58,6 +62,7 @@ class ZombiesAdventure(
     private val particles: () -> Boolean,
     private val clock: () -> Long,
     private val builderArea: BuilderZombiesArea? = null,
+    private val chunkTickets: PaperChunkTicketRegistry? = null,
 ) : AutoCloseable {
     private data class Enemy(val mob: Zombie, val kind: ZombieKind, var health: Double,
         var lastPosition: Location, var movedAt: Long, var attackAt: Long = 0, var feedbackAt: Long = 0, var slam: Location? = null,
@@ -84,7 +89,14 @@ class ZombiesAdventure(
         { this.roster.values.filter(::belongsTo) },
         { enemies.values.map(Enemy::mob).filter(::enemyPresent) },
         ::hitFromGear, ::claimAirdrop, sounds, particles, builderArea)
-    private val tunnel = builderArea?.let { ZombiesTunnel(it, displays, director) }
+    private val tunnel = builderArea?.let { ZombiesTunnel(plugin, it, displays, director) }
+    private val pack = builderArea?.let { BuilderZombiesInventory(items, locale, matchId.toString(), director, field) }
+    private val bench = builderArea?.let {
+        BuilderZombiesBench(plugin, it, displays, locale, director, ::canCraftAtBench, ::craftBuilderGear, sounds, particles)
+    }
+    private val wrecks = builderArea?.let { BuilderZombiesWrecks(it, displays, ::belongsTo) }
+    private val corridor = mutableMapOf<PaperChunkKey, PaperChunkTicketLease>()
+    private val previousTimes = mutableMapOf<UUID, Pair<Long, Boolean>>()
     private val defending get() = builderArea?.defending == true
     private var closed = false
     private var signalled = false
@@ -100,6 +112,10 @@ class ZombiesAdventure(
             mysteryBox?.start()
         } else {
             check(builderArea.ready()) { "Zombies practice floor is no longer available" }
+            for (player in roster.values) {
+                previousTimes[player.uniqueId] = player.playerTimeOffset to player.isPlayerTimeRelative
+                player.setPlayerTime(18_000L, false)
+            }
         }
         roster.values.forEach(::equip)
         if (builderArea == null) {
@@ -127,7 +143,12 @@ class ZombiesAdventure(
             mysteryBox?.tick(now)
             barricades?.tick(now)
             if (fieldGearEnabled) field.tick(now)
-            if (builderArea != null && director.phase == ZombiesPhase.WAVE) moveBuilderMobs(builderArea)
+            if (builderArea != null) {
+                tunnel?.flushMasks()
+                wrecks?.tick(roster.values, particles())
+                bench?.tick(roster.values, now)
+                if (director.phase == ZombiesPhase.TUNNEL || director.phase == ZombiesPhase.WAVE) moveBuilderMobs(builderArea)
+            }
         } catch (failure: Exception) {
             plugin.logger.log(java.util.logging.Level.SEVERE, "Zombies world interaction failed for match $matchId", failure)
             close()
@@ -138,6 +159,9 @@ class ZombiesAdventure(
     fun belongsTo(player: Player): Boolean = !closed && active() && player.isOnline && player.world.uid == world.uid &&
         director.players[player.uniqueId]?.status?.let { it != ZombiesStatus.LEFT } == true &&
         (builderArea?.contains(player.location) != false)
+
+    internal fun coverRange(origin: Location, direction: org.bukkit.util.Vector, distance: Double): Double =
+        builderArea?.wrecks?.range(origin, direction, distance) ?: distance
 
     fun ownsBuilderMob(entity: Entity): Boolean = builderArea != null && enemies[entity.uniqueId]?.mob === entity
 
@@ -180,6 +204,10 @@ class ZombiesAdventure(
         updateDowned(now)
         if (finish()) return
         val survivors = roster.values.filter(::standing)
+        if (builderArea != null) {
+            retainCorridor()
+            tunnel?.showSignBases(survivors)
+        }
         if (director.phase == ZombiesPhase.TUNNEL) {
             tickTunnel(survivors, now)
             if (closed) return
@@ -256,16 +284,32 @@ class ZombiesAdventure(
         finish()
     }
 
+    // Pin only the existing, loaded approach as the team passes through it. The tunnel
+    // mouth must remain simulated when the whole party is inside the far room.
+    private fun retainCorridor() {
+        val registry = chunkTickets ?: return
+        if (corridor.size == 12) return
+        for (x in -1..4) for (z in -3..-2) {
+            val key = PaperChunkKey(world.uid, x, z)
+            if (key in corridor || !world.isChunkLoaded(x, z)) continue
+            when (val result = registry.acquire(key)) {
+                is PaperChunkTicketAcquireResult.Acquired -> corridor[key] = result.lease
+                is PaperChunkTicketAcquireResult.Failed -> throw result.failure
+                else -> error("Cannot retain Zombies approach chunk $key")
+            }
+        }
+    }
+
     private fun tickTunnel(survivors: List<Player>, now: Long) {
         if (survivors.isEmpty()) return
         val area = requireNotNull(builderArea)
         val route = requireNotNull(tunnel)
-        if (downLocations.isEmpty() && survivors.all { area.outsideTunnel(it.location) }) {
+        if (downLocations.isEmpty() && survivors.all { area.atDefensePoint(it.location) }) {
             check(director.reachCourtyard(now))
             area.beginDefense(survivors.map(Player::getLocation))
             clearTunnel()
             roster.values.filter(::belongsTo).forEach { player ->
-                signs += displays.spawnText(area.point(41, 73, -32), locale.render("zombies.tunnel.defense", player)).apply {
+                signs += displays.spawnText(area.point(65, 72, -32), locale.render("zombies.outpost.defense", player)).apply {
                     isVisibleByDefault = false
                     billboard = Display.Billboard.CENTER
                     brightness = Display.Brightness(15, 15)
@@ -273,13 +317,14 @@ class ZombiesAdventure(
                     isShadowed = true
                     showTo(player)
                 }
-                player.showEventOpening(locale.render("zombies.tunnel.defense", player),
-                    locale.render("zombies.tunnel.build", player))
+                player.showEventOpening(locale.render("zombies.outpost.defense", player),
+                    locale.render("zombies.outpost.build", player))
             }
             return
         }
+        area.refreshRoutes(survivors.map(Player::getLocation))
         route.update(survivors) { point -> spawn(ZombieKind.WALKER, point, null, now) }
-        // Sentries hold their posts. Walking past one within arm's reach is dangerous.
+        // Tunnel walkers pursue between game ticks, but never count towards a wave.
         for (enemy in enemies.values.toList()) {
             if (!enemyPresent(enemy.mob)) {
                 enemies.remove(enemy.mob.uniqueId)
@@ -297,7 +342,7 @@ class ZombiesAdventure(
     }
 
     private fun clearTunnel() {
-        tunnel?.close()
+        tunnel?.retirePosts()
         enemies.values.forEach { it.mob.remove() }
         enemies.clear()
     }
@@ -382,8 +427,9 @@ class ZombiesAdventure(
             }
             if (name != null) {
                 zombie.getAttribute(Attribute.SCALE)?.baseValue = when (kind) {
-                    ZombieKind.BOSS -> 1.55
-                    ZombieKind.BRUTE -> 1.45
+                    // Leave headroom under the three-block door into the bunker.
+                    ZombieKind.BOSS -> if (builderArea != null) 1.4 else 1.55
+                    ZombieKind.BRUTE -> if (builderArea != null) 1.4 else 1.45
                     ZombieKind.BLOATER -> 1.16
                     ZombieKind.ARMORED -> 1.0
                     else -> 1.05
@@ -527,7 +573,9 @@ class ZombiesAdventure(
 
     fun handleMove(event: PlayerMoveEvent): Boolean {
         val player = event.player
-        if (defending && builderArea != null && belongsTo(player) && builderArea.outsideTunnel(event.from) && !builderArea.outsideTunnel(event.to)) {
+        if (builderArea != null && belongsTo(player) &&
+            ((defending && builderArea.outsideTunnel(event.from) && !builderArea.outsideTunnel(event.to)) ||
+                (builderArea.wrecks.blocks(event.to) && !builderArea.wrecks.blocks(event.from)))) {
             event.to = event.from.clone().apply { yaw = event.to.yaw; pitch = event.to.pitch }
             return true
         }
@@ -619,6 +667,7 @@ class ZombiesAdventure(
 
     private fun removeEnemy(kind: ZombieKind, killer: UUID?, now: Long) {
         director.removeEnemy(kind, killer, now)
+        if (killer != null) roster[killer]?.let { pack?.refresh(it) }
         if (director.phase == ZombiesPhase.WAVE) return
         if (director.phase == ZombiesPhase.INTERMISSION) supply()
         if (fieldGearEnabled) {
@@ -643,13 +692,21 @@ class ZombiesAdventure(
         }
     }
 
-    internal fun canOpenFieldKit(player: Player): Boolean = fieldGearEnabled && standing(player) &&
+    private fun canUseFieldGear(player: Player): Boolean = fieldGearEnabled && standing(player) &&
         director.phase in setOf(ZombiesPhase.INTERMISSION, ZombiesPhase.WAVE)
+
+    internal fun canOpenFieldKit(player: Player): Boolean = builderArea == null && canUseFieldGear(player)
+
+    private fun canCraftAtBench(player: Player) = standing(player) && builderArea?.atDefensePoint(player.location) == true &&
+        director.phase !in setOf(ZombiesPhase.WON, ZombiesPhase.LOST)
+
+    private fun craftBuilderGear(player: Player, gear: ZombiesGear) =
+        canCraftAtBench(player) && pack?.craft(player, gear) == true
 
     internal fun turretProgress(player: Player): TurretProgress? = field.turretProgress(player.uniqueId)
 
     internal fun fieldGear(player: Player, gear: ZombiesGear): Boolean =
-        canOpenFieldKit(player) && field.perform(player, gear, clock())
+        canUseFieldGear(player) && field.perform(player, gear, clock()).also { if (it) pack?.refresh(player) }
 
     internal fun debugGear(player: Player, gear: ZombiesGear): Boolean = fieldGear(player, gear)
 
@@ -679,8 +736,9 @@ class ZombiesAdventure(
     internal fun debugAirdrop(): Boolean = fieldGearEnabled && active() && !closed &&
         director.phase in setOf(ZombiesPhase.WAVE, ZombiesPhase.INTERMISSION) && field.drop(clock(), manual = true)
 
-    internal fun debugGrant(player: Player): Boolean = canOpenFieldKit(player) &&
+    internal fun debugGrant(player: Player): Boolean = (canUseFieldGear(player) || canCraftAtBench(player)) &&
         director.grantSupplies(player.uniqueId, copper = 24, powder = 30, iron = 8, points = 5000)
+            .also { if (it) pack?.refresh(player) }
 
     internal fun debugStatus(): String = "difficulty=${director.rules.difficulty.name.lowercase()} " +
         "phase=${director.phase.name.lowercase()} wave=${director.wave}/${director.rules.waves} " +
@@ -694,22 +752,35 @@ class ZombiesAdventure(
             .filter { it != director.players.getValue(id).weapon }.random() else null
         if (weapon != null) receiveWeapon(player, weapon, firearms.firearmItem(weapon, player, matchId.toString()))
         if (!director.acceptAirdrop(id, bonus, weapon)) return false
+        pack?.refresh(player)
         if (bonus) message(player, "zombies.field.drop-points")
         if (weapon != null) message(player, "zombies.weapon-received",
             mapOf("weapon" to locale.render("weapon.${weapon.name.lowercase()}-name", player)))
         return true
     }
 
-    /** Called only for a main-hand right click; the listener still cancels native inventories and block edits. */
-    fun interact(player: Player, location: Location?): Boolean {
+    internal fun interactTarget(player: Player, entity: Entity): Boolean {
+        if (bench?.owns(entity) != true && tunnel?.owns(entity) != true) return false
+        interact(player, null, worldTargetOnly = true)
+        return true
+    }
+
+    /** Both buttons can take supplies or select a visible sample. Only RMB uses held gear. */
+    fun interact(player: Player, location: Location?, worldTargetOnly: Boolean = false): Boolean {
         if (!belongsTo(player)) return false
-        if (director.phase == ZombiesPhase.TUNNEL && standing(player)) {
-            return requireNotNull(tunnel).interact(player, location) {
-                message(player, "zombies.tunnel.loot")
-                if (sounds()) player.playSound(player.location, Sound.BLOCK_CHEST_OPEN, .7f, 1.15f)
-            }
+        if (builderArea != null && standing(player)) {
+            if (bench?.click(player, clock()) == true) return true
+            if (director.phase == ZombiesPhase.TUNNEL && requireNotNull(tunnel).interact(player, location) {
+                    pack?.refresh(player)
+                    player.sendEventActionBar(locale.render("zombies.outpost.loot", player))
+                    if (sounds()) player.playSound(player.location, Sound.BLOCK_CHEST_OPEN, .7f, 1.15f)
+                    if (particles()) player.spawnParticle(Particle.WAX_OFF, player.eyeLocation.add(player.eyeLocation.direction),
+                        6, .13, .11, .13, .03)
+                }) return true
         }
         if (fieldGearEnabled && field.interact(player, clock())) return true
+        if (worldTargetOnly) return false
+        if (pack != null && (canUseFieldGear(player) || canCraftAtBench(player)) && pack.use(player, clock())) return true
         if (mysteryBox != null && (location?.let(mysteryBox::at) == true || mysteryBox.aimedAt(player))) {
             if (standing(player)) mysteryBox.interact(player, clock())
             return true
@@ -752,7 +823,7 @@ class ZombiesAdventure(
 
     private fun equip(player: Player) {
         player.inventory.setItem(1, items.arcadeKnife(player, matchId.toString()))
-        if (fieldGearEnabled) player.inventory.setItem(4, items.zombiesFieldKit(player, matchId.toString()))
+        if (fieldGearEnabled && builderArea == null) player.inventory.setItem(4, items.zombiesFieldKit(player, matchId.toString()))
         player.inventory.heldItemSlot = 0
         resupply(player)
     }
@@ -794,10 +865,14 @@ class ZombiesAdventure(
         director.players[player.uniqueId]?.recoveryAt != null -> "zombies.hud-self-revive"
         director.players[player.uniqueId]?.status == ZombiesStatus.DOWNED -> "zombies.hud-downed"
         director.players[player.uniqueId]?.status == ZombiesStatus.WAITING -> "zombies.hud-waiting"
-        director.phase == ZombiesPhase.TUNNEL -> if (builderArea?.outsideTunnel(player.location) == true)
-            "zombies.tunnel.wait" else "zombies.tunnel.route"
-        defending && director.wave == 0 -> "zombies.tunnel.prepare"
+        director.phase == ZombiesPhase.TUNNEL -> when {
+            builderArea?.atDefensePoint(player.location) == true -> "zombies.outpost.wait"
+            builderArea?.outsideTunnel(player.location) == true -> "zombies.outpost.cross"
+            else -> "zombies.outpost.route"
+        }
+        defending && director.wave == 0 -> "zombies.outpost.prepare"
         director.phase == ZombiesPhase.INTERMISSION -> "zombies.hud-intermission"
+        defending -> "zombies.outpost.wave"
         else -> "zombies.hud-wave"
     }, player, values(player))
 
@@ -820,7 +895,14 @@ class ZombiesAdventure(
                 ceil(((state.recoveryAt ?: state.bleedOutAt ?: clock()) - clock()).coerceAtLeast(0) / 1000.0).toInt() else secondsRemaining()))
     }
 
+    private fun restoreTime(player: Player) {
+        val (offset, relative) = previousTimes.remove(player.uniqueId) ?: return
+        player.setPlayerTime(offset, relative)
+    }
+
     fun disconnect(player: Player, restored: Boolean = false) {
+        restoreTime(player)
+        bench?.forget(player.uniqueId)
         tunnel?.hide(player)
         signs.forEach { it.hideFrom(player) }
         field.disconnect(player)
@@ -859,10 +941,19 @@ class ZombiesAdventure(
         if (closed) return
         closed = true
         effects.close()
+        roster.values.forEach(::restoreTime)
+        corridor.values.forEach { lease ->
+            runCatching(lease::close).onFailure { plugin.logger.log(java.util.logging.Level.WARNING,
+                "Could not release Zombies approach for match $matchId", it) }
+        }
+        corridor.clear()
+        bench?.close()
+        wrecks?.close()
         mysteryBox?.close()
         barricades?.close()
         field.close()
         clearTunnel()
+        tunnel?.close()
         signs.forEach { it.remove() }
         signs.clear()
         roster.values.filter { director.players[it.uniqueId]?.status != ZombiesStatus.LEFT }.forEach { player ->

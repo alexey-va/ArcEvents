@@ -288,6 +288,9 @@ open class ArcEventsPlugin : JavaPlugin() {
                 scopedModel = scopeRuntime::hasViewmodel, scopeZoom = scopeRuntime::projectedZoom,
                 soundPreset = coordinator::firearmSoundPreset,
                 animateShot = scopeRuntime::animateShot,
+                coverRange = { player, origin, direction, distance ->
+                    activeService.zombiesAdventure(player)?.coverRange(origin, direction, distance) ?: distance
+                },
                 eventFeedback = { player -> activeService.isParticipant(player.uniqueId) || apocalypse?.isPlaying(player.uniqueId) == true })
             val nameplateRuntime = lifecycle.own(TttNameplateRuntime(
                 locale = locale,
@@ -322,7 +325,7 @@ open class ArcEventsPlugin : JavaPlugin() {
                 work = activeWork,
                 scopes = scopeRuntime,
                 scopePreviewItemId = scopePreviewItemIdentity(this),
-                shots = shotRuntime,
+                shots = shotRuntime, chunkTickets = chunkTickets,
             )
             if (settings.builderZombiesWorld != null) {
                 val guide = sidebars.register(this, "builder-zombies", ArcSidebarPriorities.ACTIVITY).also(lifecycle::own)

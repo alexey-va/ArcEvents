@@ -32,6 +32,18 @@ resource counters are cleared with the match. Replay, multiple accounts and
 admin grants yield no permanent payout. The existing SELL transition and
 Classic's mystery-box economy are outside this change.
 
+## Spawn practice inventory and bench
+
+Before and after the change, each survivor starts with 500 points. Each of the
+eight tunnel caches can grant 400 points, one copper, two powder and one iron
+to each survivor once. Collecting all eight leaves 3,700 points, eight copper,
+16 powder and eight iron before spending. Tunnel walkers give no kill credit.
+Visible stacks mirror the same balances. The bench charges the existing recipe
+once when crafting. A failed placement keeps the item and a successful placement
+consumes it without any second charge. Upgrades apply directly to the survivor.
+The dedicated arena keeps its original field kit. The change to Vault, premium
+tokens and XP per player-day and network-week is zero in every case.
+
 The [calculation inputs](zombies-field-practice-20261124.json) include
 individual units and exact costs. Native practice checks should exercise one
 claim, repeat clicks, insufficient funds, cleanup and exact inventory return.

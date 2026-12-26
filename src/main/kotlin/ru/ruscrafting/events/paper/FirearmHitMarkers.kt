@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
 import org.bukkit.Color
@@ -75,9 +76,11 @@ internal class FirearmHitMarkers(
 
     private fun transform(player: Player): Transformation {
         val eye = scopeLaserCameraEyeOffset((player.eyeHeight - player.height).toFloat(), player.eyeLocation.pitch)
-        val scale = 1.16f / (scopeZoom(player.uniqueId) ?: 1f)
-        // At 1.21.11's .025 blocks/font pixel the 5×5 bitmap's centre sits (.5, 5.5) px above its anchor.
-        val translation = eye.add(-.0125f * scale, -.1375f * scale, -4f)
+        // Preserve the original angular size. At 16 blocks the translation and rotation in vanilla
+        // bobView largely cancel, and a delayed eye-height correction moves the mark four times less.
+        val scale = .29f * DEPTH / (scopeZoom(player.uniqueId) ?: 1f)
+        // At .025 blocks/font pixel the bitmap centre sits (.5, 5.5) px above the display origin.
+        val translation = eye.add(-.0125f * scale, -.1375f * scale, -DEPTH)
         return Transformation(translation, Quaternionf(), Vector3f(scale), Quaternionf())
     }
 
@@ -88,7 +91,9 @@ internal class FirearmHitMarkers(
 
     companion object {
         private const val VISIBLE_TICKS = 4L
-        private val CROSS = Component.text("×", TextColor.color(0xFFF3DF))
+        private const val DEPTH = 16f
+        // Keep the 5×5 vanilla bitmap even with the client's uniform font option enabled.
+        private val CROSS = Component.text("×", TextColor.color(0xFFF3DF)).font(Key.key("minecraft:include/default"))
         private val CRITICAL_CROSS = CROSS.color(TextColor.color(0xFF8950))
     }
 }

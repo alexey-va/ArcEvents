@@ -4,7 +4,10 @@ import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Display
+import org.bukkit.entity.Entity
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
+import org.bukkit.plugin.Plugin
 import org.bukkit.util.BoundingBox
 import org.bukkit.util.Transformation
 import org.joml.Quaternionf
@@ -16,6 +19,7 @@ import java.util.UUID
 
 /** Private markers only. The map's containers, including the difficulty samples in the yard, stay intact. */
 internal class ZombiesTunnel(
+    private val plugin: Plugin,
     private val area: BuilderZombiesArea,
     private val displays: PaperPacketDisplays,
     private val director: ZombiesDirector,
@@ -23,12 +27,39 @@ internal class ZombiesTunnel(
     private class Cache(val chest: Location, val center: Location, val exposed: Boolean) {
         val claimed = mutableSetOf<UUID>()
         var marker: PacketBlockDisplay? = null
+        var hitbox: Interaction? = null
+        val visible = mutableSetOf<UUID>()
+        val masked = mutableSetOf<UUID>()
 
         fun present(): Boolean = chest.world.isChunkLoaded(chest.blockX shr 4, chest.blockZ shr 4) &&
             chest.block.type == Material.CHEST
     }
 
+    private val viewers = mutableMapOf<UUID, Player>()
+    private val pendingMasks = mutableSetOf<Pair<Player, Cache>>()
     private val posts = area.guardPosts().toMutableList()
+    // These signed chests are the map author's difficulty samples and notes. Give the
+    // signs a plain support during practice so only actual loot looks collectible.
+    private val signBases = listOf(0 to -44, 38 to -38, 40 to -38, 42 to -38, 44 to -38, 56 to -46)
+        .map { (x, z) -> cache(x, 70, z) }
+
+    fun showSignBases(players: List<Player>) {
+        for (player in players) {
+            val at = player.location
+            val id = player.uniqueId
+            for (base in signBases) {
+                if (at.distanceSquared(base.chest) > 32 * 32) {
+                    base.masked.remove(id)
+                } else if (id !in base.masked && base.present()) {
+                    viewers[id] = player
+                    base.masked.add(id)
+                    base.claimed.add(id)
+                    player.sendBlockChange(base.chest, Material.GREEN_TERRACOTTA.createBlockData())
+                }
+            }
+        }
+    }
+
     private val caches = listOf(
         cache(-76, 71, -35), cache(-75, 72, -29),
         cache(-58, 71, -35, area.point(-59, 72, -35)),
@@ -54,18 +85,58 @@ internal class ZombiesTunnel(
                 else -> { spawn(point); true }
             }
         }
+        players.forEach { viewers[it.uniqueId] = it }
         for (cache in caches) {
             val present = cache.present()
             for (player in players) {
-                if (!present || player.uniqueId in cache.claimed || player.location.distanceSquared(cache.center) > 18 * 18) {
-                    cache.marker?.hideFrom(player)
+                val id = player.uniqueId
+                if (!present || player.location.distanceSquared(cache.center) > 18 * 18) {
+                    hideMarker(player, cache)
+                    cache.masked.remove(id)
                     continue
                 }
+                if (id in cache.claimed) {
+                    if (cache.masked.add(id)) mask(player, cache)
+                    continue
+                }
+                if (!cache.visible.add(id)) continue
                 val marker = cache.marker ?: marker(cache).also { cache.marker = it }
                 marker.showTo(player)
+                // Empty-hand right click in air has no reliable native event. The barrels
+                // above inaccessible chests get a target only their current viewers can see.
+                if (!cache.exposed) {
+                    val hitbox = cache.hitbox ?: cache.center.world.spawn(cache.center.clone().subtract(0.0, .4, 0.0),
+                        Interaction::class.java) {
+                        it.isPersistent = false
+                        it.isVisibleByDefault = false
+                        it.interactionWidth = .8f
+                        it.interactionHeight = .8f
+                    }.also { cache.hitbox = it }
+                    player.showEntity(plugin, hitbox)
+                }
             }
         }
     }
+
+    private fun hideMarker(player: Player, cache: Cache) {
+        if (!cache.visible.remove(player.uniqueId)) return
+        cache.marker?.hideFrom(player)
+        cache.hitbox?.let { player.hideEntity(plugin, it) }
+    }
+
+    private fun mask(player: Player, cache: Cache) {
+        if (player.isOnline && player.world === cache.chest.world && cache.present()) {
+            player.sendBlockChange(cache.chest, Material.AIR.createBlockData())
+        }
+    }
+
+    // Paper can correct a denied block interaction at the end of the inbound packet.
+    fun flushMasks() {
+        pendingMasks.forEach { (player, cache) -> mask(player, cache) }
+        pendingMasks.clear()
+    }
+
+    fun owns(entity: Entity) = caches.any { it.hitbox === entity }
 
     private fun marker(cache: Cache): PacketBlockDisplay {
         // The small inner block gives an exposed chest an outline without covering its texture.
@@ -88,7 +159,7 @@ internal class ZombiesTunnel(
         val hit = eye.world.rayTraceBlocks(eye, direction, reach, FluidCollisionMode.NEVER, true)
         val cache = caches.firstOrNull { cache ->
             if (!cache.present() || eye.distanceSquared(cache.center) > 25) return@firstOrNull false
-            if (clicked?.block == cache.chest.block && hit?.hitBlock == cache.chest.block) return@firstOrNull true
+            if (hit?.hitBlock == cache.chest.block && (clicked == null || clicked.block == cache.chest.block)) return@firstOrNull true
             if (cache.exposed) return@firstOrNull false
             val point = BoundingBox.of(cache.center.toVector(), .40, .40, .40)
                 .rayTrace(eye.toVector(), direction, reach)?.hitPosition ?: return@firstOrNull false
@@ -97,16 +168,41 @@ internal class ZombiesTunnel(
         val id = player.uniqueId
         if (id !in cache.claimed && director.grantSupplies(id, copper = 1, powder = 2, iron = 1, points = 400)) {
             cache.claimed.add(id)
-            cache.marker?.hideFrom(player)
+            viewers[id] = player
+            hideMarker(player, cache)
+            cache.masked.add(id)
+            mask(player, cache)
+            pendingMasks.add(player to cache)
             received()
+        } else if (id in cache.claimed && clicked?.block == cache.chest.block) {
+            pendingMasks.add(player to cache)
         }
         return true
     }
 
-    fun hide(player: Player) = caches.forEach { it.marker?.hideFrom(player) }
+    fun hide(player: Player) {
+        viewers.remove(player.uniqueId)
+        pendingMasks.removeIf { it.first.uniqueId == player.uniqueId }
+        for (cache in caches + signBases) {
+            hideMarker(player, cache)
+            if (player.uniqueId in cache.claimed && player.isOnline && player.world === cache.chest.world && cache.present()) {
+                player.sendBlockChange(cache.chest, cache.chest.block.blockData)
+            }
+        }
+    }
+
+    fun retirePosts() {
+        caches.forEach {
+            it.marker?.remove()
+            it.marker = null
+            it.hitbox?.remove()
+            it.hitbox = null
+        }
+        posts.clear()
+    }
 
     override fun close() {
-        caches.forEach { it.marker?.remove(); it.marker = null }
-        posts.clear()
+        viewers.values.toList().forEach(::hide)
+        retirePosts()
     }
 }
