@@ -21,6 +21,7 @@ import ru.arc.paper.chunk.PaperChunkKey
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.events.config.ArcEventsConfig
+import ru.ruscrafting.events.config.PlayerStateMode
 import java.util.UUID
 import java.util.function.BooleanSupplier
 
@@ -43,6 +44,7 @@ class ArcEventsServiceCloseTest : FunSpec({
                 }
                 val work = RuntimeEventWork(io, scope, queue, host, "service-close")
                 val config = mockk<ArcEventsConfig> {
+                    every { playerStateMode } returns PlayerStateMode.PRESERVE
                     every { ui.lootDisplays } returns false
                     every { lobbyWorld } returns null
                 }

@@ -79,6 +79,10 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
   const observedSounds = observeSounds(player);
   const { bot } = player;
   const sidebar = observeFishingSidebar(bot);
+  // minecraft-data already decodes this enum to a name. Mineflayer looks it up a second time.
+  let difficulty;
+  const recordDifficulty = (packet) => { difficulty = packet.difficulty; };
+  bot._client.on('difficulty', recordDifficulty);
   const displayText = bot.registry.entitiesByName.text_display.metadataKeys.indexOf('text');
   const interactionKeys = bot.registry.entitiesByName.interaction.metadataKeys;
   const hurtEntities = new Set();
@@ -130,7 +134,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
     }
 
     assert.ok(bot.entity.position.distanceTo(dock) < .5, 'Fishing must start within casting range');
-    assert.equal(bot.game.difficulty, 'normal', 'Peaceful clients can discard the hostile catch before rendering it');
+    assert.equal(difficulty, 'normal', 'Peaceful clients can discard the hostile catch before rendering it');
     await until(() => bot.blockAt(castTarget)?.name === 'water' &&
       [-17, 9].every((x) => bot.blockAt(new Vec3(x, 86, 47))?.name === 'cobblestone_stairs'),
     'The harbour gables or their open casting water did not arrive');
@@ -269,6 +273,7 @@ test('Fishing enters through the public menu, picks up and feeds a defeated catc
   } finally {
     if (!restored && bot.entity) player.chat('/arcevents leave');
     bot.removeListener('entityUpdate', handleHint);
+    bot._client.removeListener('difficulty', recordDifficulty);
     bot._client.removeListener('set_title_text', recordTitle);
     bot._client.removeListener('set_title_subtitle', recordSubtitle);
     bot._client.removeListener('hurt_animation', markHurt);
