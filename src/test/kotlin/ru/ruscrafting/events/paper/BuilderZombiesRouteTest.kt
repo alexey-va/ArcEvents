@@ -87,7 +87,7 @@ class BuilderZombiesRouteTest : FunSpec({
                 area.contains(at.clone().add(0.0, 3.8, 0.0)) shouldBe true
                 area.atDefensePoint(at) shouldBe true
             }
-            area.contains(area.point(58, 79, -36)) shouldBe false
+            area.contains(area.point(41, 79, -36)) shouldBe false
             area.contains(area.point(80, 79, -17)) shouldBe false
             area.contains(area.point(74, 84, -17)) shouldBe false
             for (target in listOf(roof, overlook, room)) {
@@ -105,6 +105,64 @@ class BuilderZombiesRouteTest : FunSpec({
                 }
             }
             area.follow(roof, room).any { it.blockY == 74 } shouldBe true
+        }
+    }
+
+    test("the balcony and both roof wings open onto the yard without moving the rally point or the perimeter") {
+        withSurvey { area, _ ->
+            val balcony = area.point(61, 79, -32)
+            area.atDefensePoint(balcony) shouldBe true
+            for ((x, z) in listOf(60 to -32, 58 to -36, 58 to -26, 51 to -44, 51 to -20, 50 to -53)) {
+                for (y in listOf(81.2, 80.0, 79.0, 78.001, 78.0, 74.5, 70.0)) {
+                    val drop = area.point(x, 70, z).also { it.y = y }
+                    area.contains(drop) shouldBe true
+                    area.outsideTunnel(drop) shouldBe true
+                    area.atDefensePoint(drop) shouldBe false
+                    if (y > 78) {
+                        area.safePathNode(drop) shouldBe false
+                        area.allowsMove(drop, .3) shouldBe false
+                    }
+                }
+            }
+            for (p in listOf(area.point(45, 79, -44), area.point(49, 79, -53), area.point(51, 79, -54), area.point(53, 79, -12),
+                area.point(80, 79, -32), area.point(60, 84, -32), area.point(-8, 79, -32))) {
+                area.contains(p) shouldBe false
+            }
+        }
+    }
+
+    test("a falling survivor is approached on the road and a rooftop walker still has to take the stairs") {
+        withSurvey { area, _ ->
+            val road = area.point(55, 70, -32)
+            val roof = area.point(65, 79, -32)
+            val landing = area.point(59, 70, -32)
+            val party = listOf(landing.clone().add(0.0, 9.0, 0.0))
+            area.beginDefense(party)
+            area.spawnLocations(party, defense = true).isNotEmpty() shouldBe true
+            area.chasePoint(road, party.single(), 0) shouldBe landing
+            area.chasePoint(roof, party.single(), 0) shouldBe area.point(66, 79, -15)
+            // A cold search can exhaust the per-pulse probe allowance on the wave starts.
+            repeat(3) { area.refreshRoutes(party); area.hasRoute(roof) }
+            area.follow(roof, landing).any { it.blockY == 74 } shouldBe true
+            area.refreshRoutes(listOf(landing))
+            area.follow(road, landing).all { it.y == 70.0 } shouldBe true
+        }
+    }
+
+    test("walkers reach the lower shutter from the balcony and can follow a player onto the stone rim") {
+        withSurvey { area, _ ->
+            val roof = area.point(65, 79, -35)
+            val shutter = area.point(61, 78, -37)
+            val rim = area.point(63, 80, -37)
+            val halfStep = area.point(63, 79, -36).add(0.0, .5, 0.0)
+            for (target in listOf(shutter, rim, halfStep)) {
+                area.atDefensePoint(target) shouldBe false
+                area.refreshRoutes(listOf(target))
+                val route = area.follow(roof, target)
+                route.last() shouldBe target
+                route.zipWithNext().all { (a, b) -> kotlin.math.abs(a.y - b.y) <= 1.0 } shouldBe true
+                if (target == shutter) route.any { it.blockX == 62 && it.blockZ == -33 } shouldBe true
+            }
         }
     }
 
@@ -227,6 +285,11 @@ private class RouteWorld : WorldMock() {
         val type = when {
             incline && z != missingStair && y == 70 + z + 24 -> Material.POLISHED_ANDESITE_STAIRS
             incline && y < 70 + z + 24 -> Material.POLISHED_DEEPSLATE
+            x in 61..62 && z in -38..-34 && y == 78 -> Material.AIR
+            x in 61..62 && z in -38..-34 && y == 77 ->
+                if (x == 61) Material.POLISHED_TUFF_SLAB else Material.POLISHED_TUFF
+            x == 63 && z in -38..-34 && y == 79 ->
+                if (z % 2 == 0) Material.STONE_BRICK_SLAB else Material.STONE_BRICKS
             y == 78 && x in 54..79 && !(incline && z >= -22) && x to z !in blocked -> Material.GRASS_BLOCK
             y == 69 -> if (cell == 's') Material.STONE_BRICK_STAIRS else Material.BLACK_CONCRETE
             y == 70 -> when (cell) {
@@ -251,8 +314,12 @@ private class RouteWorld : WorldMock() {
                     shape = Stairs.Shape.STRAIGHT
                     isWaterlogged = false
                 }
-                if (type == Material.COBBLESTONE_SLAB) blockData = (type.createBlockData() as Slab).apply {
-                    this.type = Slab.Type.BOTTOM
+                if (type in listOf(Material.COBBLESTONE_SLAB, Material.STONE_BRICK_SLAB, Material.POLISHED_TUFF_SLAB)) {
+                    val slab = if (type == Material.POLISHED_TUFF_SLAB) Slab.Type.TOP else Slab.Type.BOTTOM
+                    blockData = (type.createBlockData() as Slab).apply {
+                        this.type = slab
+                        isWaterlogged = false
+                    }
                 }
             }
         }

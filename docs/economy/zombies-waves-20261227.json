@@ -1,0 +1,949 @@
+{
+  "version": 1,
+  "title": "Spawn private bunker waves · 2026-12-27",
+  "participants": [
+    1,
+    1,
+    1
+  ],
+  "assumptions": [
+    "Low / base / high are three alternative solo Easy sessions through waves 1 / 5 / 15. One run per day, seven for the weekly comparison. All enemies killed by the player or their turret. No missing mobs or disconnects. Scenarios, not player telemetry.",
+    "Compare wave-dependent resources and the capacity of one turret built before wave one. Each cache still grants 400 match points, one copper, two powder and one iron once per player. Assume four personal claims and 500 starting points. Four iron buys a turret, one active per player. Former capacity 24 shots total. New 18 per wave, 21 after two and 24 after five distinct clears. No shots carried over. Aim and obstruction can reduce actual use.",
+    "Each credited kill adds 1 copper and 1 powder. Assist points unchanged for teams, excluded in solo. Completion 150 + 25 per wave number. Crate once per player each clear, 3 copper, 4 powder, 2 iron, independent 70% chance of 250 points and 20% chance of a match weapon. All stage totals exclude spending. No changes to prices or individual grants.",
+    "No persistent rewards. No world items, XP, Vault, premium tokens, SELL or contracts. Points and field supplies expire. No exchange rate. Prices shown in their own units."
+  ],
+  "currencies": {
+    "vault": {
+      "minor_per_unit": 100,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "tokens": {
+      "minor_per_unit": 100,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "xp": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": []
+    },
+    "points": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "kill_W",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "100",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              7,
+              39,
+              154
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "100",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              6,
+              23,
+              52
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_R",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "125",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "125",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              3,
+              11,
+              57
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_S",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "175",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "175",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              5,
+              32
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_A",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "175",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "175",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              5,
+              27
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_B",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "150",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "150",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              4,
+              13
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_G",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              1,
+              2
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill_C",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              0
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              0,
+              0,
+              1
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "start",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              1,
+              1
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "500",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              1,
+              1
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "clears",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              175,
+              1125,
+              5250
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              175,
+              1125,
+              5250
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "cache",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "400",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "400",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "crate",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "250",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "0.7"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "250",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "0.7"
+          }
+        }
+      ]
+    },
+    "copper": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "cache",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              7,
+              39,
+              154
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              9,
+              49,
+              184
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "crate",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "3",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "3",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "powder": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "cache",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "kill",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              7,
+              39,
+              154
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              9,
+              49,
+              184
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "crate",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "4",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "4",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "iron": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "cache",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              4,
+              4,
+              4
+            ],
+            "chance": "1"
+          }
+        },
+        {
+          "id": "crate",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "2",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    },
+    "match_weapon": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "crate",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "0.2"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              1,
+              5,
+              15
+            ],
+            "chance": "0.2"
+          }
+        }
+      ]
+    },
+    "turret_rounds": {
+      "minor_per_unit": 1,
+      "disposable_per_player_day": {
+        "before": [
+          0,
+          0,
+          0
+        ],
+        "after": [
+          0,
+          0,
+          0
+        ]
+      },
+      "flows": [
+        {
+          "id": "capacity",
+          "source": "ZombiesDirector and ZombiesField on private Spawn",
+          "basis": "One solo Easy run, expires on exit",
+          "kind": "item",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              24,
+              24,
+              24
+            ],
+            "chance": "1"
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "1",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              18,
+              99,
+              339
+            ],
+            "chance": "1"
+          }
+        }
+      ]
+    }
+  },
+  "prices": [
+    {
+      "id": "wire",
+      "currency": "points",
+      "before": {
+        "value": "500",
+        "unit": "major"
+      },
+      "after": {
+        "value": "500",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "wall",
+      "currency": "points",
+      "before": {
+        "value": "800",
+        "unit": "major"
+      },
+      "after": {
+        "value": "800",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "frag_copper",
+      "currency": "copper",
+      "before": {
+        "value": "2",
+        "unit": "major"
+      },
+      "after": {
+        "value": "2",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "frag_powder",
+      "currency": "powder",
+      "before": {
+        "value": "2",
+        "unit": "major"
+      },
+      "after": {
+        "value": "2",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "turret",
+      "currency": "iron",
+      "before": {
+        "value": "4",
+        "unit": "major"
+      },
+      "after": {
+        "value": "4",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "case",
+      "currency": "points",
+      "before": {
+        "value": "650",
+        "unit": "major"
+      },
+      "after": {
+        "value": "650",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_1",
+      "currency": "points",
+      "before": {
+        "value": "1000",
+        "unit": "major"
+      },
+      "after": {
+        "value": "1000",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_2",
+      "currency": "points",
+      "before": {
+        "value": "2000",
+        "unit": "major"
+      },
+      "after": {
+        "value": "2000",
+        "unit": "major"
+      }
+    },
+    {
+      "id": "power_3",
+      "currency": "points",
+      "before": {
+        "value": "3000",
+        "unit": "major"
+      },
+      "after": {
+        "value": "3000",
+        "unit": "major"
+      }
+    }
+  ]
+}

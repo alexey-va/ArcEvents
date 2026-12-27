@@ -82,7 +82,10 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
         private set
     var wave = 0
         private set
-    val bruteWave: Boolean get() = rules.difficulty == ZombiesDifficulty.CLASSIC && wave > 0 && wave % 5 == 0
+    internal var bunkerWave: BunkerWave? = null
+        private set
+    val bruteWave: Boolean get() = if (tunnel) bunkerWave == BunkerWave.BREACH else
+        rules.difficulty == ZombiesDifficulty.CLASSIC && wave > 0 && wave % 5 == 0
     private val clearedWaves = mutableSetOf<Int>()
     val completedWaves: Int get() = clearedWaves.size
     var pending = 0
@@ -124,6 +127,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
 
     private fun startWave(number: Int) {
         wave = number
+        if (tunnel) bunkerWave = BunkerWave.forRound(number, rules.waves)
         val ramp = (wave - 1) / 2
         waveSize = when (rules.difficulty) {
             ZombiesDifficulty.CLASSIC -> 8 + (wave - 1) * 3 + teammates * 3
@@ -131,6 +135,12 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
             ZombiesDifficulty.HARD -> minOf(24, 8 + ramp) + teammates * 3
             ZombiesDifficulty.HARDCORE -> minOf(28, 9 + ramp) + teammates * 3
             ZombiesDifficulty.INSANE -> 1
+        }
+        if (tunnel) waveSize += when (rules.difficulty) {
+            ZombiesDifficulty.EASY -> 2
+            ZombiesDifficulty.HARD -> 3
+            ZombiesDifficulty.HARDCORE -> 4
+            else -> 0
         }
         pending = waveSize
         alive = 0
@@ -147,7 +157,7 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
             return kind
         }
         if (pending == 0) return null
-        val scheduled = scheduledKind()
+        val scheduled = bunkerWave?.actor(wave, spawned, rules.difficulty) ?: scheduledKind()
         spawned++
         pending--
         alive++
@@ -322,7 +332,13 @@ class ZombiesDirector(roster: Set<UUID>, val rules: ZombiesRules, now: Long, pri
 
     fun health(kind: ZombieKind): Double {
         val round = (wave - 1).coerceAtLeast(0)
-        val base = when (rules.difficulty) {
+        val base = if (tunnel && wave > 0) when (rules.difficulty) {
+            ZombiesDifficulty.EASY -> 20.0 + round * 2
+            ZombiesDifficulty.CLASSIC -> 21.0 + round * 5
+            ZombiesDifficulty.HARD -> 24.0 + round * 2.25
+            ZombiesDifficulty.HARDCORE -> minOf(98.0, 28.0 + round * 2.25)
+            ZombiesDifficulty.INSANE -> 28.0
+        } else when (rules.difficulty) {
             ZombiesDifficulty.CLASSIC -> 18.0 + round * 5
             ZombiesDifficulty.EASY -> minOf(45.0, 14.0 + round * 1.4)
             ZombiesDifficulty.HARD -> minOf(70.0, 18.0 + round * 1.8)

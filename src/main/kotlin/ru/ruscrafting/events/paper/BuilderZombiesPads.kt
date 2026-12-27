@@ -17,8 +17,11 @@ internal class BuilderZombiesPads(
     private val occupied: (Location) -> Boolean,
 ) : AutoCloseable {
     private fun pad(x: Int, y: Int, z: Int) = area.point(x, y, z).apply { yaw = 90f }
-    private val guns = listOf(pad(61, 79, -32), pad(57, 70, -37), pad(57, 70, -27))
-    private val gates = listOf(pad(61, 70, -37), pad(61, 70, -27))
+    private val guns = area.gunPads()
+    // Stagger the road centre and the flanks so the team cannot seal a whole cross-section.
+    private val gates = listOf(
+        pad(61, 70, -37), pad(61, 70, -27), pad(45, 70, -35), pad(45, 70, -29), pad(28, 70, -32),
+    )
     private val previews = mutableMapOf<UUID, Preview>()
 
     private class Preview(val kind: ZombiesGear) {

@@ -753,12 +753,25 @@ The last survivor through the entrance starts 25 seconds of preparation.
 Aim at a workbench sample to see the cost and current stock. Click to craft
 wire, a barricade, a frag grenade or a turret. Take a defence to the matching
 highlighted position and use it. Invalid placements keep the item. The
-automatic turret costs four iron and has 24 shots. The staircase leads to
-the roof emplacement. The weapon case costs 650 points. The anvil adds
+automatic turret costs four iron. Each player can place one, choosing from
+four ground positions and three on the roof. Wire and barricades share five
+positions along the road and at the gates. The turret fires three-round
+bursts at visible targets. It starts each wave with 18 rounds, rising to 21
+after two distinct waves cleared since placement and 24 after five.
+Use the stairs to reach the roof. You can jump back into the yard from the
+balcony or either wing. The weapon case costs 650 points. The anvil adds
 35% of base damage per level for 1,000 / 2,000 / 3,000 points.
 Each player may claim a landed crate once in the open yard. The sidebar
 shows personal stock. The wave title lasts five seconds after a clear.
-See the [practice balance review](docs/economy/zombies-defense-20261226.md).
+See the [practice balance review](docs/economy/zombies-defense-20261226.md)
+and [bunker wave scenarios](docs/economy/zombies-waves-20261227.json).
+
+On Spawn, orange runners, armored troops, axe carriers and acid throwers
+join the walkers even on Easy. A brute leads every fifth wave and the
+commander takes the final wave. Insane keeps its single boss. Leave the
+green circle within 1.6 seconds to evade acid. The heavy attack lands in
+the fire ring after two seconds. Solid cover can block both attacks.
+Each role wears distinct equipment that stays in the match.
 
 The practice retains the approach chunks while active. It clears temporary
 actors, drops and defences and restores each player's time, inventory and
@@ -800,7 +813,7 @@ visible to PacketEvents in the interval. Silent sends bypass it. `shots`
 counts actual muzzle events, including individual rounds of a burst. These readings alone
 cannot separate proxy, transport and client delay.
 
-Easy uses only walkers. Hard adds runners at 1.5 times walking speed and slow
+On the dedicated arena, Easy uses only walkers. Hard adds runners at 1.5 times walking speed and slow
 bloaters. Hardcore adds armored zombies that take 25% less regular damage.
 Bloaters burst in a two-block radius on defeat. The dedicated arena field workbench in
 hotbar slot five opens the local equipment menu. Aim at a clear floor tile to

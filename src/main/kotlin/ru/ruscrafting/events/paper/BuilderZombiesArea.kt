@@ -37,14 +37,32 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
             location.y !in minimum.y..maximum.y || location.z !in minimum.z..<maximum.z) return false
         val x = location.blockX - offsetX
         val z = location.blockZ - offsetZ
-        // The extra height is for jumping and aiming on the roof, not for flying over the yard.
-        if (location.y > origin.y + 8) return roof(x, z)
+        // Keep the arc of a running jump off the balcony or either wing inside the match.
+        // Nothing changes above the tunnel, the far yard or the outside walls.
+        if (location.y > origin.y + 8) return roof(x, z) || yardDrop(x, z)
         return (location.x >= origin.x + 66.5 || location.z in origin.z - 5.5..<origin.z + 6.5) &&
             (x < 63 || z in -51..-13)
     }
 
     private fun roof(x: Int, z: Int) = x in 64..79 && z in -39..-13 ||
         x in 54..79 && (z in -53..-40 || z in -23..-13) || x in 61..63 && z in -33..-31
+
+    private fun yardDrop(x: Int, z: Int) = x in 55..63 && z in -39..-24 ||
+        x in 47..54 && (z in -52..-35 || z in -29..-13) || x in 50..53 && z == -53
+
+    // The shutter ledge, stone parapet and eaves belong to the same storey in the route
+    // graph. Check their actual support and slab height in footing. Zero means open air.
+    private fun roofRise(x: Int, z: Int): Int = when {
+        x in 61..62 && (z in -38..-34 || z in -30..-26) -> ROOF - 1
+        x == 53 && (z in -53..-40 || z in -24..-13) || x in 54..63 && (z == -40 || z == -24) ||
+            x == 63 && (z in -39..-34 || z in -30..-25) -> ROOF + 1
+        roof(x, z) || x == 52 && (z in -53..-40 || z in -24..-13) ||
+            x == 51 && (z == -53 || z == -40 || z == -24) -> ROOF
+        else -> 0
+    }
+
+    private fun onCourse(at: Location) = contains(at) &&
+        (at.y <= origin.y + 8 || roofRise(at.blockX - offsetX, at.blockZ - offsetZ) > 0)
 
     // Coordinates in the surveyed build, relative to the signed entrance.
     internal fun point(x: Int, y: Int, z: Int): Location =
@@ -53,7 +71,10 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     internal fun outsideTunnel(at: Location): Boolean = contains(at) && at.x >= origin.x + 74.5
 
     internal fun atDefensePoint(at: Location): Boolean = contains(at) &&
-        (at.blockX - offsetX >= 66 && at.y in origin.y..<origin.y + 8 || at.y >= origin.y + ROOF - .5)
+        (at.blockX - offsetX >= 66 && at.y in origin.y..<origin.y + 8 ||
+            at.y >= origin.y + ROOF - .5 && roof(at.blockX - offsetX, at.blockZ - offsetZ))
+
+    internal fun gunPads() = GUNS.map { (x, y, z) -> point(x, y, z).apply { yaw = 90f } }
 
     internal fun guardPosts() = listOf(-70 to -27, -63 to -32, -55 to -31, -43 to -33,
         -36 to -32, -29 to -28, -24 to -33, -17 to -30, -10 to -32).map { (x, z) ->
@@ -96,14 +117,23 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
 
     private fun cell(at: Location): Cell {
         val stair = stairRise(at.blockX, at.blockZ)
-        val upper = at.y >= origin.y + ROOF - .5 && stair < 3
+        val upper = stair < 3 && at.y >= origin.y + ROOF - 1 &&
+            roofRise(at.blockX - offsetX, at.blockZ - offsetZ) > 0
         return Cell(at.blockX, at.blockZ, if (upper) ROOF else stair)
     }
 
     private fun Cell.shift(dx: Int, dz: Int): Cell? {
         val stair = stairRise(x + dx, z + dz)
         val next = if (rise == ROOF && stair < 3) ROOF else stair
-        return if (abs(rise - next) > 1) null else Cell(x + dx, z + dz, next)
+        if (abs(rise - next) > 1) return null
+        if (rise == ROOF && next == ROOF && dx != 0) {
+            // Cross from the low ledges at the platform or the flush ends, never up a two-block lip.
+            val edge = minOf(x, x + dx) - offsetX
+            val row = z - offsetZ
+            if (edge == 62 && roofRise(edge, row) == ROOF - 1 ||
+                edge == 52 && row != -53 && row != -40 && row != -24) return null
+        }
+        return Cell(x + dx, z + dz, next)
     }
 
     private fun Cell.distance(other: Cell): Int {
@@ -293,16 +323,24 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     private fun footing(cell: Cell, placement: Boolean = false): Double? {
         val (x, z, rise) = cell
         val y = origin.blockY + rise
-        if (!contains(cell.point()) || !world.isChunkLoaded(x shr 4, z shr 4) || reserved(x, y, z)) return null
+        if (!onCourse(cell.point()) || !world.isChunkLoaded(x shr 4, z shr 4) || reserved(x, y, z)) return null
         if (rise != 0) {
             if (placement) return null
-            val base = world.getBlockAt(x, y - 1, z)
+            val floorRise = if (rise == ROOF) roofRise(x - offsetX, z - offsetZ) else rise
+            val feet = origin.blockY + floorRise
+            val base = world.getBlockAt(x, feet - 1, z)
+            var height = origin.y + floorRise
             if (stairRise(x, z) == rise) {
                 val stairs = base.blockData as? Stairs ?: return null
                 if (stairs.half != Bisected.Half.BOTTOM || stairs.facing != BlockFace.SOUTH ||
                     stairs.shape != Stairs.Shape.STRAIGHT || stairs.isWaterlogged) return null
-            } else if (rise != ROOF || !base.type.isOccluding || base.type == Material.MAGMA_BLOCK) return null
-            return (origin.y + rise).takeIf { (0..2).all { world.getBlockAt(x, y + it, z).type.isAir } }
+            } else if (rise != ROOF || base.type == Material.MAGMA_BLOCK) return null
+            else if (!base.type.isOccluding) {
+                val slab = base.blockData as? Slab ?: return null
+                if (slab.isWaterlogged) return null
+                if (slab.type == Slab.Type.BOTTOM) height -= .5
+            }
+            return height.takeIf { (0..2).all { world.getBlockAt(x, feet + it, z).type.isAir } }
         }
         val base = world.getBlockAt(x, y - 1, z).type
         // Both kerbs and the bunker sill (x=63,65) use stone-brick stairs at floor level.
@@ -328,17 +366,18 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     private fun reserved(x: Int, y: Int, z: Int): Boolean {
         val bx = x - offsetX
         val bz = z - offsetZ
-        if (y >= origin.blockY + ROOF - 1) return bx == 61 && bz == -32 ||
-            bx in 56..57 && bz in -21..-13
-        return wrecks.occupied(x, z) || bx == 57 && (bz == -37 || bz == -27) || bx in 72..76 && bz in -14..-13 ||
+        val upper = y >= origin.blockY + ROOF - 1
+        if (GUNS.any { (gx, gy, gz) -> gx == bx && gz == bz && upper == (gy > SIGN_Y) }) return true
+        if (upper) return bx in 56..57 && bz in -21..-13
+        return wrecks.occupied(x, z) || bx in 72..76 && bz in -14..-13 ||
             bx in 73..75 && bz == -51
     }
 
-    internal fun hasRoute(from: Location): Boolean = contains(from) && route(cell(from)) != null
+    internal fun hasRoute(from: Location): Boolean = onCourse(from) && route(cell(from)) != null
 
     /** A surveyed waypoint for detours around private obstacles that the native navigator cannot see. */
     internal fun routePoint(from: Location, lookAhead: Int): Location? {
-        if (!contains(from) || lookAhead <= 0) return null
+        if (!onCourse(from) || lookAhead <= 0) return null
         var here = cell(from)
         val start = route(here) ?: return null
         if (start.distance == 0) return null
@@ -369,8 +408,7 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         }
         if (rise == 0 && x in -9..64 && (goal > 0 || tx >= 65 && tx - x > 8)) {
             val ahead = minOf(x + 18, 66)
-            // The outside lanes meet the two buildable barricades. Narrowing here would
-            // send every walker through the middle and leave those defences unused.
+            // Spread the wave across the road and both flanks of the gate.
             return point(ahead, SIGN_Y, -32 + LANES[lane.mod(LANES.size)])
         }
         if (rise == 0 && x in -9..64 && tx <= -7 && x - tx > 15) {
@@ -379,11 +417,13 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         if (rise == 0 && x < -9 && tx - x > 24) {
             return routePoint(from, 15) ?: target
         }
-        return target
+        // Native pathfinding must aim for the landing, never the survivor's position in open air.
+        return if (goal == 0 && target.y > origin.y + 1.5 && yardDrop(tx, target.blockZ - offsetZ))
+            point(tx, SIGN_Y, target.blockZ - offsetZ) else target
     }
 
     internal fun safePathNode(at: Location): Boolean {
-        if (!contains(at) || !world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4) ||
+        if (!onCourse(at) || !world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4) ||
             reserved(at.blockX, at.blockY, at.blockZ)) return false
         val stair = stairRise(at.blockX, at.blockZ)
         // Do not jump off the side of the open stairwell or use the old ladder shaft.
@@ -406,7 +446,7 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
     }
 
     internal fun allowsMove(at: Location, halfWidth: Double): Boolean {
-        if (!contains(at) || !world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
+        if (!onCourse(at) || !world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return false
         for (x in floor(at.x - halfWidth).toInt()..floor(at.x + halfWidth).toInt()) {
             for (z in floor(at.z - halfWidth).toInt()..floor(at.z + halfWidth).toInt()) {
                 if (reserved(x, at.blockY, z)) return false
@@ -433,6 +473,10 @@ class BuilderZombiesArea internal constructor(private val origin: Location, priv
         internal const val MAX_PLAYERS = 3
         private const val PROBES_PER_REFRESH = 240
         private const val ROOF = 9
+        private val GUNS = arrayOf(
+            Triple(61, 79, -32), Triple(58, 80, -40), Triple(58, 80, -24),
+            Triple(57, 70, -37), Triple(57, 70, -27), Triple(38, 70, -37), Triple(38, 70, -27),
+        )
         private val LANES = intArrayOf(-3, 2, -1, 4, -4, 1, -2, 3, 0)
         private val STEPS = listOf(1 to 0, 0 to 1, 0 to -1, -1 to 0)
         private val APPROACH = STEPS + (0 to 0)

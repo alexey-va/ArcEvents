@@ -4,6 +4,7 @@ import io.papermc.paper.event.entity.EntityMoveEvent
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.title.Title
 import net.kyori.adventure.util.TriState
+import org.bukkit.Color
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
@@ -70,6 +71,7 @@ class ZombiesAdventure(
         var slamAt: Long = 0, var ingress: ZombiesArenaGenerator.Companion.Window? = null,
         val pursuit: BuilderZombieNavigator.Pursuit? = null)
     private data class Rescue(val rescuer: UUID, val beganAt: Long)
+    private data class Spit(val mark: Location, val landsAt: Long, var nextRing: Long)
     private data class Spawn(val location: Location, val window: ZombiesArenaGenerator.Companion.Window? = null)
     val director = ZombiesDirector(roster.mapTo(linkedSetOf(), Player::getUniqueId), rules, clock(), tunnel = builderArea != null)
     val fieldGearEnabled: Boolean get() = director.fieldGearEnabled
@@ -118,6 +120,8 @@ class ZombiesAdventure(
     private var spawnCursor = 0
     private var blockedSince: Long? = null
     private var countdown = 0
+    private var spit: Spit? = null
+    private var nextSpitAt = 0L
     private var latency = builderArea?.let { ZombiesLatency(plugin.logger) }
 
     // Losing the diagnostic feed must not cancel a wave or interrupt player recovery.
@@ -177,6 +181,8 @@ class ZombiesAdventure(
             barricades?.tick(now)
             if (fieldGearEnabled) field.tick(now, heldGear)
             if (builderArea != null) {
+                spit?.let { tickSpit(it, now, builderArea) }
+                if (closed) return
                 showCountdown()
                 tunnel?.flushMasks()
                 wrecks?.tick(roster.values, particles())
@@ -237,6 +243,7 @@ class ZombiesAdventure(
                 // The opening countdown already introduced wave one and its first objective.
                 if (defending || director.wave > 1 || director.rules.difficulty == ZombiesDifficulty.INSANE) {
                     val subtitle = when {
+                        director.bunkerWave != null -> "zombies.outpost.attack-${requireNotNull(director.bunkerWave).name.lowercase()}"
                         director.rules.difficulty == ZombiesDifficulty.INSANE -> "zombies.field.boss-warning"
                         director.bruteWave -> "zombies.brute-warning"
                         else -> "zombies.wave-subtitle"
@@ -299,7 +306,8 @@ class ZombiesAdventure(
                     }
                 }
                 if (entry.ingress != null) continue
-                if (mob.location.distanceSquared(entry.lastPosition) > .16) {
+                // A survivor-built wall can hold the column longer than the blocked-route timeout.
+                if (mob.location.distanceSquared(entry.lastPosition) > .16 || field.breakingWall(mob.location)) {
                     entry.lastPosition = mob.location
                     entry.movedAt = now
                 } else if (now - entry.movedAt >= BLOCKED_MS && needsRelocation(mob, target)) {
@@ -320,6 +328,9 @@ class ZombiesAdventure(
                         entry.slam = null
                     }
                     continue
+                }
+                if (builderArea != null && (entry.kind == ZombieKind.BLOATER || entry.kind == ZombieKind.BOSS)) {
+                    trySpit(entry, target, now, builderArea)
                 }
                 if (entry.kind in HEAVIES) tickBrute(entry, survivors, target, now)
                 else if (now >= entry.attackAt && mob.location.distanceSquared(target.location) <= 3.2 && canSee(mob, target)) {
@@ -405,6 +416,8 @@ class ZombiesAdventure(
     }
 
     private fun clearTunnel() {
+        spit = null
+        nextSpitAt = 0L
         tunnel?.retirePosts()
         enemies.values.forEach { it.mob.remove() }
         enemies.clear()
@@ -477,7 +490,9 @@ class ZombiesAdventure(
             }
             zombie.getAttribute(Attribute.ATTACK_DAMAGE)?.baseValue = 0.0
             zombie.getAttribute(Attribute.MOVEMENT_SPEED)?.baseValue = movementSpeed(kind)
-            if (kind in HEAVIES || kind == ZombieKind.ARMORED) {
+            if (builderArea != null) {
+                BuilderZombieAppearance.apply(zombie, kind)
+            } else if (kind in HEAVIES || kind == ZombieKind.ARMORED) {
                 zombie.equipment.helmet = ItemStack(Material.IRON_HELMET)
                 zombie.equipment.chestplate = ItemStack(Material.IRON_CHESTPLATE)
             }
@@ -496,7 +511,8 @@ class ZombiesAdventure(
                     else -> 1.05
                 }
                 zombie.customName(locale.render(name, roster.values.first()))
-                zombie.isCustomNameVisible = true
+                // Keep the firing lane readable when a column arrives together.
+                zombie.isCustomNameVisible = builderArea == null || kind in HEAVIES
             }
         }
         // Disable native random equipment in practice so only the designated actors wear armor.
@@ -533,7 +549,14 @@ class ZombiesAdventure(
         navigator?.replan(actor.mob, requireNotNull(actor.pursuit))
     }
 
-    private fun movementSpeed(kind: ZombieKind): Double = when (kind) {
+    private fun movementSpeed(kind: ZombieKind): Double = if (director.bunkerWave != null) when (kind) {
+        ZombieKind.WALKER, ZombieKind.ARMORED -> .245
+        ZombieKind.RUNNER -> .245 * 1.5
+        ZombieKind.BRUTE -> .215
+        ZombieKind.BOSS -> .26
+        ZombieKind.STRONG -> .285
+        ZombieKind.BLOATER -> .21
+    } else when (kind) {
         ZombieKind.WALKER, ZombieKind.ARMORED -> WALKER_SPEED
         ZombieKind.RUNNER -> if (director.rules.practice) WALKER_SPEED * 1.5 else .31
         ZombieKind.BRUTE, ZombieKind.BOSS -> .18
@@ -544,15 +567,77 @@ class ZombiesAdventure(
     private fun canSee(from: LivingEntity, to: LivingEntity): Boolean =
         builderArea?.clearLine(from.eyeLocation, to.eyeLocation) ?: from.hasLineOfSight(to)
 
+    // One marked, dodgeable impact for the whole party. It never follows a moving player.
+    private fun trySpit(enemy: Enemy, target: Player, now: Long, area: BuilderZombiesArea) {
+        if (spit != null || now < nextSpitAt || !standing(target)) return
+        val source = enemy.mob.eyeLocation
+        val mark = target.location.clone().add(0.0, .15, 0.0)
+        if (source.distanceSquared(mark) !in 36.0..1024.0 ||
+            field.blockedByWall(source, mark) || !area.clearLine(source, mark)) return
+        val shot = Spit(mark, now + 1_600, now)
+        spit = shot
+        nextSpitAt = now + if (enemy.kind == ZombieKind.BOSS) 4_000 else 5_000
+        enemy.mob.swingMainHand()
+        if (sounds()) {
+            playSound(source, Sound.ENTITY_LLAMA_SPIT, .9f, .65f)
+            playSound(mark, Sound.ENTITY_CREEPER_PRIMED, .65f, 1.35f)
+        }
+        if (particles()) {
+            val trail = Particle.Trail(mark, ACID, 30)
+            for (viewer in currentViewers()) viewer.spawnParticle(Particle.TRAIL, source, 3, .04, .04, .04, .0, trail)
+        }
+        tickSpit(shot, now, area)
+    }
+
+    private fun tickSpit(shot: Spit, now: Long, area: BuilderZombiesArea) {
+        if (director.phase != ZombiesPhase.WAVE) {
+            spit = null
+            return
+        }
+        val center = shot.mark
+        if (now >= shot.landsAt) {
+            spit = null
+            if (particles()) spawnParticle(Particle.SNEEZE, center, 18, .85, .3, .85, .035)
+            if (sounds()) playSound(center, Sound.BLOCK_FIRE_EXTINGUISH, .8f, 1.25f)
+            for (player in roster.values) {
+                if (!standing(player) || !inSplash(player, center)) continue
+                if (exposed(area, center, player)) damagePlayer(player, 5.0, now)
+            }
+        } else if (now >= shot.nextRing && particles()) {
+            shot.nextRing = now + 500
+            val dust = Particle.DustOptions(ACID, 1.25f)
+            val audience = currentViewers()
+            for (i in 0 until 12) {
+                val angle = i * Math.PI / 6
+                val edge = center.clone().add(cos(angle) * SPLASH_RADIUS, .0, sin(angle) * SPLASH_RADIUS)
+                for (viewer in audience) viewer.spawnParticle(Particle.DUST, edge, 1, .0, .0, .0, .0, dust)
+            }
+        }
+    }
+
+    private fun exposed(area: BuilderZombiesArea, impact: Location, player: Player): Boolean {
+        val chest = player.location.clone().add(0.0, .85, 0.0)
+        return !field.blockedByWall(impact, chest) && area.clearLine(impact, chest)
+    }
+
+    private fun inSplash(player: Player, center: Location): Boolean {
+        val at = player.location
+        return at.world === center.world && at.distanceSquared(center) <= SPLASH_RADIUS * SPLASH_RADIUS
+    }
+
     private fun tickBrute(enemy: Enemy, survivors: List<Player>, target: Player, now: Long) {
         val warning = enemy.slam
         if (warning != null) {
             if (now >= enemy.slamAt) {
                 enemy.slam = null
-                survivors.filter { it.location.distanceSquared(warning) <= 16 && canSee(enemy.mob, it) }
-                    .forEach { damagePlayer(it, if (enemy.kind == ZombieKind.BOSS) 14.0 else 10.0, now) }
+                val impact = warning.clone().add(0.0, .15, 0.0)
+                for (player in survivors) {
+                    if (player.world !== warning.world || player.location.distanceSquared(warning) > 16) continue
+                    val hit = builderArea?.let { exposed(it, impact, player) } ?: canSee(enemy.mob, player)
+                    if (hit) damagePlayer(player, if (enemy.kind == ZombieKind.BOSS) 14.0 else 10.0, now)
+                }
                 if (sounds()) playSound(warning, Sound.ENTITY_GENERIC_EXPLODE, .65f, .8f)
-            } else for (i in 0..15) spawnParticle(Particle.FLAME,
+            } else if (particles()) for (i in 0..15) spawnParticle(Particle.FLAME,
                 warning.clone().add(cos(i * Math.PI / 8) * 4, .12, sin(i * Math.PI / 8) * 4), 1, 0.0, 0.0, 0.0, 0.0)
         } else if (now >= enemy.attackAt && enemy.mob.location.distanceSquared(target.location) <= 25) {
             enemy.slam = enemy.mob.location.clone()
@@ -741,6 +826,7 @@ class ZombiesAdventure(
         director.removeEnemy(kind, killer, now)
         if (killer != null) roster[killer]?.let { pack?.refresh(it) }
         if (director.phase == ZombiesPhase.WAVE) return
+        spit = null
         if (director.phase == ZombiesPhase.INTERMISSION) supply()
         if (fieldGearEnabled) {
             field.waveCleared()
@@ -757,7 +843,7 @@ class ZombiesAdventure(
             val at = player.location.add(0.0, .75, 0.0)
             val delta = at.toVector().subtract(center.toVector())
             val distance = delta.length()
-            if (distance <= 2 && (builderArea?.clearLine(center, at) ?: (distance < .03 ||
+            if (distance <= 2 && !field.blockedByWall(center, at) && (builderArea?.clearLine(center, at) ?: (distance < .03 ||
                     world.rayTraceBlocks(center, delta.normalize(), distance, FluidCollisionMode.NEVER, true) == null))) {
                 damagePlayer(player, 7.0, now)
             }
@@ -949,6 +1035,7 @@ class ZombiesAdventure(
         }
         defending && director.wave == 0 -> "zombies.outpost.prepare"
         director.phase == ZombiesPhase.INTERMISSION -> "zombies.hud-intermission"
+        spit?.let { inSplash(player, it.mark) } == true -> "zombies.outpost.dodge"
         defending -> "zombies.outpost.wave"
         else -> "zombies.hud-wave"
     }, player, values(player) + ZombiesHudIcons.waveValues)
@@ -1057,6 +1144,8 @@ class ZombiesAdventure(
     companion object {
         private const val TAG = "arcevents-zombies"
         private const val WALKER_SPEED = .22
+        private const val SPLASH_RADIUS = 2.25
+        private val ACID = Color.fromRGB(0xB4FF21)
         private const val BLOCKED_MS = 12_000L
         private val HEAVIES = setOf(ZombieKind.BRUTE, ZombieKind.BOSS)
         private const val RESCUE_DISTANCE_SQUARED = 6.25

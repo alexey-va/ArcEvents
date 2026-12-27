@@ -51,7 +51,53 @@ class ZombiesDirectorTest : StringSpec({
         shouldThrow<IllegalArgumentException> { ZombiesRules(maximumAlive = 33).validated() }
     }
 
-    "practice teams face only the advertised enemies through the final wave of each difficulty" {
+    "bunker waves mix threats from the start, rotate escorts and end with one commander" {
+        for (difficulty in ZombiesDifficulty.entries) for (count in 1..3) {
+            val team = List(count) { UUID.randomUUID() }
+            val game = ZombiesDirector(team.toSet(), ZombiesRules.forDifficulty(difficulty), 0, tunnel = true)
+            game.bunkerWave shouldBe null
+            game.reachCourtyard(0) shouldBe true
+            val seen = mutableSetOf<ZombieKind>()
+            for (wave in 1..game.rules.waves) {
+                val actors = clearWave(game, team.first())
+                seen += actors
+                actors.size shouldBe game.waveSize
+                actors.count { it == ZombieKind.BOSS } shouldBe if (wave == game.rules.waves) 1 else 0
+                actors.count { it == ZombieKind.BRUTE } shouldBe if (wave % 5 == 0 && wave < game.rules.waves) 1 else 0
+                if (difficulty == ZombiesDifficulty.INSANE) actors shouldBe listOf(ZombieKind.BOSS)
+                else (actors.toSet().size >= 2) shouldBe true
+                if (wave == 1 && difficulty == ZombiesDifficulty.EASY) {
+                    actors.size shouldBe 9 + (count - 1) * 2
+                    actors.toSet() shouldBe setOf(ZombieKind.WALKER, ZombieKind.RUNNER)
+                    game.health(ZombieKind.WALKER) shouldBe 20.0 * (1 + .15 * (count - 1))
+                }
+                if (difficulty == ZombiesDifficulty.EASY && wave == 15 && count == 1) {
+                    game.health(ZombieKind.WALKER) shouldBe 48.0
+                    val player = game.players.getValue(team.first())
+                    player.copper shouldBe 184
+                    player.points shouldBe 500 + 27100 + (1..15).sumOf { 150 + 25 * it }
+                }
+            }
+            game.phase shouldBe ZombiesPhase.WON
+            if (difficulty != ZombiesDifficulty.INSANE) seen shouldBe ZombieKind.entries.toSet()
+        }
+    }
+
+    "a manual bunker actor never consumes the commander or changes the escort" {
+        val game = ZombiesDirector(setOf(first), ZombiesRules.forDifficulty(ZombiesDifficulty.EASY), 0, tunnel = true)
+        game.reachCourtyard(0)
+        game.jumpToWave(15, 0) shouldBe true
+        game.spawn(ZombieKind.STRONG) shouldBe ZombieKind.STRONG
+        game.spawn() shouldBe ZombieKind.BOSS
+        repeat(14) { (game.spawn() != null) shouldBe true }
+        game.alive shouldBe game.rules.maximumAlive
+        game.spawn() shouldBe null
+        game.jumpToWave(5, 0) shouldBe true
+        game.spawn() shouldBe ZombieKind.BRUTE
+        game.bruteWave shouldBe true
+    }
+
+    "dedicated practice teams face only the advertised enemies through the final wave of each difficulty" {
         val easy = setOf(ZombieKind.WALKER)
         val hard = easy + ZombieKind.RUNNER + ZombieKind.BLOATER
         val hardcore = hard + ZombieKind.ARMORED

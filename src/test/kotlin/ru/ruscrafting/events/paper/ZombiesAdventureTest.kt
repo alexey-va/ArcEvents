@@ -186,6 +186,23 @@ class ZombiesAdventureTest : StringSpec({
         }
     }
 
+    "one shooter can carry every material from a three-player Hardcore run without replacing equipment" {
+        withZombieController(builder = true) { f ->
+            f.game.start()
+            f.at = requireNotNull(f.builderArea).point(74, 70, -15)
+            f.game.tick()
+            val reserved = (0..5) + (9..12)
+            val before = reserved.map { f.inventory[it]?.clone() }
+            f.game.director.grantSupplies(f.player.uniqueId, copper = 1_043, powder = 1_080, iron = 70) shouldBe true
+            f.game.debugGrant(f.player) shouldBe true
+            fun total(material: Material) = f.inventory.values.filterNotNull().filter { it.type == material }.sumOf { it.amount }
+            total(Material.COPPER_INGOT) shouldBe 1_067
+            total(Material.GUNPOWDER) shouldBe 1_110
+            total(Material.IRON_INGOT) shouldBe 78
+            reserved.map { f.inventory[it] } shouldBe before
+        }
+    }
+
     "the bunker bench spends once, fills the hotbar and keeps an unplaceable barrier" {
         withZombieController(builder = true) { f ->
             val area = requireNotNull(f.builderArea)
@@ -499,11 +516,13 @@ class ZombiesAdventureTest : StringSpec({
         }
     }
 
-    "builder pursuit, visible armor and death bursts follow the scheduled hardcore actors" {
+    "builder pursuit, uniforms, armor and death bursts follow each combat role" {
         withZombieController(builder = true) { f ->
-            f.startWave()
-            repeat(2) { f.game.tick() }
-            val (walker, runner, armored, _, bloater) = f.mobs
+            f.game.start()
+            f.game.debugWave(1) shouldBe true
+            for (kind in listOf(ZombieKind.WALKER, ZombieKind.RUNNER, ZombieKind.ARMORED, ZombieKind.BLOATER))
+                f.game.debugSpawn(kind) shouldBe true
+            val (walker, runner, armored, bloater) = f.mobs
             repeat(2) { f.game.tickEffects() }
             fun speed(mob: Zombie) = requireNotNull(mob.getAttribute(Attribute.MOVEMENT_SPEED)).baseValue
             (speed(walker) > 0) shouldBe true
@@ -512,18 +531,18 @@ class ZombiesAdventureTest : StringSpec({
             speed(armored) shouldBe (speed(walker) plusOrMinus 1e-8)
             for (mob in f.mobs) verify { mob.pathfinder.moveTo(any<Pathfinder.PathResult>(), 1.0) }
 
-            armored.equipment.helmet?.type shouldBe Material.IRON_HELMET
-            armored.equipment.chestplate?.type shouldBe Material.IRON_CHESTPLATE
+            armored.equipment.helmet.type shouldBe Material.IRON_HELMET
+            armored.equipment.chestplate.type shouldBe Material.IRON_CHESTPLATE
             verify(exactly = 1) { f.player.showEntity(any(), armored) }
-            for (mob in f.mobs - armored) {
-                mob.equipment.armorContents.none { it != null && !it.isEmpty } shouldBe true
-            }
+            walker.equipment.chestplate.type shouldBe Material.CHAINMAIL_CHESTPLATE
+            runner.equipment.boots.type shouldBe Material.LEATHER_BOOTS
+            bloater.equipment.chestplate.type shouldBe Material.LEATHER_CHESTPLATE
             fun hit(mob: Zombie, amount: Double) = f.game.hitByFirearm(f.player, mob,
                 FirearmHit(mob.location.toVector(), false), amount, f.match.toString())
-            hit(walker, 22.0) shouldBe true
+            hit(walker, 28.0) shouldBe true
             f.game.ownsBuilderMob(walker) shouldBe false
-            // Both start with 22 HP. A 29-point hit leaves the armored zombie with 0.25 HP.
-            hit(armored, 29.0) shouldBe true
+            // Both start with 28 HP. A 37-point hit leaves the armored zombie with 0.25 HP.
+            hit(armored, 37.0) shouldBe true
             f.game.ownsBuilderMob(armored) shouldBe true
             hit(armored, 1.0 / 3) shouldBe true
             f.game.ownsBuilderMob(armored) shouldBe false
@@ -534,6 +553,82 @@ class ZombiesAdventureTest : StringSpec({
             hit(bloater, 100.0) shouldBe true
             hit(bloater, 100.0) shouldBe false
             f.hits shouldBe listOf(f.player to 7.0)
+            f.blockWrites shouldBe 0
+        }
+    }
+
+    "a brute slam checks ground cover at the marked spot even if the brute has already rounded the corner" {
+        withZombieController(builder = true) { f ->
+            f.game.start()
+            val warning = f.at.clone().add(3.0, .0, .0)
+            var covered = true
+            every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } answers {
+                if (covered && firstArg<Location>() == warning.clone().add(.0, .15, .0))
+                    RayTraceResult(warning.toVector()) else null
+            }
+            fun slam() {
+                f.game.debugWave(2) shouldBe true
+                f.game.debugSpawn(ZombieKind.BRUTE) shouldBe true
+                val mob = f.mobs.last()
+                mob.teleport(warning)
+                f.game.tick()
+                mob.teleport(f.at.clone().add(.0, .0, 2.0))
+                f.now += 2_000
+                f.game.tick()
+            }
+            slam()
+            f.hits shouldBe emptyList()
+            covered = false
+            slam()
+            f.hits shouldBe listOf(f.player to 10.0)
+        }
+    }
+
+    "acid marks one fixed spot, rewards a dodge and cannot splash through cover or into another wave" {
+        withZombieController(builder = true) { f ->
+            val game = f.game
+            game.start()
+            val origin = f.at.clone()
+            val line = { blocked: Boolean ->
+                every { f.world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } returns
+                    if (blocked) RayTraceResult(origin.toVector()) else null
+            }
+            fun fire() {
+                line(false)
+                f.at = origin.clone()
+                game.debugWave(3) shouldBe true
+                repeat(2) {
+                    game.debugSpawn(ZombieKind.BLOATER) shouldBe true
+                    f.mobs.last().teleport(origin.clone().add(9.0, .0, it * 2.0))
+                }
+                game.tick()
+                f.now += 1_599
+                game.tickEffects()
+                f.hits shouldBe emptyList()
+            }
+            fire()
+            // The HUD may refresh in the one tick before leaving another world is acknowledged.
+            f.at = Location(mockk<World>(relaxed = true), .5, 65.0, .5)
+            game.hud(f.player)
+            f.at = origin.clone()
+            f.at.z += 3
+            f.now++
+            game.tickEffects()
+            f.hits shouldBe emptyList()
+            fire()
+            line(true)
+            f.now++
+            game.tickEffects()
+            f.hits shouldBe emptyList()
+            fire()
+            game.debugWave(4) shouldBe true
+            f.now++
+            game.tickEffects()
+            f.hits shouldBe emptyList()
+            fire()
+            f.now++
+            repeat(3) { game.tickEffects() }
+            f.hits shouldBe listOf(f.player to 5.0)
             f.blockWrites shouldBe 0
         }
     }

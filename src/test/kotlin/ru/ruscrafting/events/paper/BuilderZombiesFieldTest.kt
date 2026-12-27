@@ -11,6 +11,7 @@ import org.bukkit.HeightMap
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.Player
@@ -56,7 +57,8 @@ class BuilderZombiesFieldTest : StringSpec({
             f.aim(roof)
             f.field.tick(0) { if (it === f.owner) ZombiesGear.TURRET else null }
             val ghosts = f.blocks.toList()
-            ghosts.size shouldBe 12
+            ghosts.size shouldBe f.area.gunPads().size * 4
+            ghosts.count { it.location.blockX == roof.blockX && it.location.blockZ == roof.blockZ } shouldBe 4
             val owner = f.owner.uniqueId
             val guest = f.guest.uniqueId
             for (part in ghosts) {
@@ -73,7 +75,9 @@ class BuilderZombiesFieldTest : StringSpec({
             place(f.owner) shouldBe false
             f.blockRay = { false }
             f.field.tick(200) { ZombiesGear.TURRET }
-            val sharedRoof = f.blocks.drop(ghosts.size).filter { it.location.blockY == 79 }
+            val sharedRoof = f.blocks.drop(ghosts.size).filter {
+                it.location.blockX == roof.blockX && it.location.blockY == roof.blockY && it.location.blockZ == roof.blockZ
+            }
             sharedRoof.size shouldBe 8
             f.field.perform(f.owner, ZombiesGear.TURRET, 200) { false } shouldBe false
             place(f.owner) shouldBe true
@@ -87,36 +91,157 @@ class BuilderZombiesFieldTest : StringSpec({
         }
     }
 
-    "automatic roof fire scans past cover, respects cooldown and consumes its last round only once" {
+    "roof fire leads with the mount, recoils down the live sight line and spaces all three rounds" {
         withField { f ->
-            f.aim(f.area.point(61, 79, -32))
+            val roof = f.area.point(61, 79, -32)
+            f.aim(roof)
             f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
             f.particles = true
+            f.sounds = true
             for (x in 52..56) f.mob(x, -32)
             val exposed = f.mob(43, -32)
             f.mob(23, -32)
             f.blockRay = { distance -> distance < 15 }
             f.field.tick(0)
+            f.field.tick(250)
+            f.hits.isEmpty() shouldBe true
+            val pivot = roof.clone().add(0.0, ZombiesGearVisual.MUZZLE_HEIGHT, 0.0)
+            val axis = exposed.eyeLocation.toVector().subtract(pivot.toVector()).normalize()
+            val barrel = f.blocks.last()
+            (barrel.location.direction.dot(axis) > .99999) shouldBe true
+            (barrel.location.pitch > 20f) shouldBe true
+            f.field.tick(349)
             f.hits.isEmpty() shouldBe true
             f.field.tick(350)
             f.hits.single() shouldBe exposed
+            (barrel.location.distance(pivot.clone().subtract(axis.clone().multiply(.25))) < .0001) shouldBe true
+            f.blocks.takeLast(4).take(2).forEach { it.location.pitch shouldBe 0f }
+            f.field.tick(450)
+            (barrel.location.distance(pivot) < .0001) shouldBe true
+            f.field.tick(549)
+            f.hits.size shouldBe 1
+            f.field.tick(550)
+            f.field.tick(750)
             f.field.tick(2_149)
-            f.hits.size shouldBe 1
-            f.alive.remove(f.owner)
-            f.field.tick(2_150)
-            f.hits.size shouldBe 1
-            f.alive.add(f.owner)
-            repeat(23) { f.field.tick(2_150L + it * 1_800) }
-            f.field.tick(60_000)
-            f.hits shouldBe List(24) { exposed }
-            f.field.isPlaced(f.owner.uniqueId, ZombiesGear.TURRET) shouldBe false
-            verify(exactly = 1) { f.locale.render("zombies.field.turret-empty", f.owner, any()) }
-            verify(exactly = 0) { f.locale.render("zombies.field.turret-empty", f.guest, any()) }
-            verify(exactly = 24) {
+            f.hits shouldBe List(3) { exposed }
+            val muzzle = pivot.clone().add(axis.clone().multiply(ZombiesGearVisual.BARREL_LENGTH))
+            val flash = muzzle.clone().add(axis.multiply(.125))
+            verify(exactly = 3) {
+                f.owner.spawnParticle(Particle.FLAME, match<Location> { it.distance(flash) < .0001 }, 3, .035, .035, .035, .012)
+            }
+            for (viewer in listOf(f.owner, f.guest)) verify(exactly = 3) {
+                viewer.playSound(match<Location> { it.distance(muzzle) < .0001 }, "arc:weapon_rpl_20_fire",
+                    SoundCategory.PLAYERS, 2.5f, any<Float>())
+            }
+            verify(exactly = 3) {
                 f.guest.spawnParticle(Particle.TRAIL, any<Location>(), 1, .0, .0, .0, .0, any<Particle.Trail>())
             }
+            val impact = exposed.eyeLocation
+            verify(exactly = 3) { f.owner.spawnParticle(Particle.CRIT, impact, 4, .11, .13, .11, .12) }
+            verify(exactly = 0) { f.world.playSound(any<Location>(), any<String>(), any<Float>(), any<Float>()) }
+            f.field.tick(2_150)
+            f.hits.size shouldBe 4
+        }
+    }
+
+    "a low shot stops at a private wall, and a distant teammate receives no muzzle effects" {
+        withField { f ->
+            f.aim(f.area.point(57, 70, -37))
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            f.aim(f.area.point(61, 70, -37))
+            f.field.perform(f.guest, ZombiesGear.WALL, 0) { true } shouldBe true
+            val base = f.area.point(61, 70, -37)
+            val shooter = base.clone().add(-8.0, 1.8, .0)
+            val feet = base.clone().add(.8, .15, .0)
+            val blast = base.clone().add(-.8, .75, .0)
+            f.field.blockedByWall(shooter, feet) shouldBe true
+            f.field.blockedByWall(blast, feet.clone().add(.0, .7, .0)) shouldBe true
+            f.field.blockedByWall(shooter, feet.clone().add(.0, 1.5, .0)) shouldBe false
+            f.particles = true
+            f.sounds = true
+            every { f.guest.location } returns f.area.point(3, 70, -32)
+            val behind = f.mob(73, -37)
+            f.field.tick(0)
+            f.field.tick(100)
+            f.hits.isEmpty() shouldBe true
+            val open = f.mob(47, -38)
+            f.field.tick(350)
+            f.field.tick(450)
+            f.hits shouldBe listOf(open)
+            f.field.disconnect(f.guest)
+            f.field.blockedByWall(shooter, feet) shouldBe false
+            f.enemies.remove(open)
+            f.field.tick(550)
+            f.field.tick(650)
+            f.hits shouldBe listOf(open, behind)
+            verify(exactly = 0) {
+                f.guest.playSound(any<Location>(), any<String>(), SoundCategory.PLAYERS, any<Float>(), any<Float>())
+            }
+            verify(exactly = 0) {
+                f.guest.spawnParticle(Particle.TRAIL, any<Location>(), 1, .0, .0, .0, .0, any<Particle.Trail>())
+            }
+        }
+    }
+
+    "a lost sight line, absent owner or changed target cannot release a stale burst" {
+        withField { f ->
+            f.aim(f.area.point(61, 79, -32))
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            val near = f.mob(53, -32)
+            val far = f.mob(43, -32)
+            f.field.tick(0)
+            f.field.tick(100)
+            f.hits shouldBe listOf(near)
+            f.blockRay = { true }
+            f.field.tick(300)
+            f.blockRay = { distance -> distance < 15 }
+            f.field.tick(650)
+            f.alive.remove(f.owner)
+            f.field.tick(750)
+            f.alive += f.owner
+            f.field.tick(850)
+            f.hits shouldBe listOf(near)
+            f.field.tick(950)
+            f.hits shouldBe listOf(near, far)
+            f.unloaded += 3 to -2
+            f.field.tick(1_150)
+            f.hits.size shouldBe 2
             f.blockRay = { false }
-            f.field.perform(f.owner, ZombiesGear.TURRET, 60_000) { true } shouldBe true
+            f.field.disconnect(f.owner)
+            f.field.tick(2_000)
+            f.hits.size shouldBe 2
+            f.blocks.forEach { verify(exactly = 1) { it.remove() } }
+        }
+    }
+
+    "each new wave supplies one magazine at the earned level and keeps the same private mount" {
+        withField { f ->
+            f.aim(f.area.point(61, 79, -32))
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            val mount = f.blocks.toList()
+            f.mob(43, -32)
+            for (wave in 1..6) {
+                val start = wave * 20_000L
+                if (wave > 1) f.director.jumpToWave(wave, start) shouldBe true
+                val level = when (wave) {
+                    1, 2 -> TurretLevel.I
+                    3, 4, 5 -> TurretLevel.II
+                    else -> TurretLevel.III
+                }
+                f.field.turretProgress(f.owner.uniqueId) shouldBe TurretProgress(level, wave - 1)
+                val before = f.damage.size
+                for (time in start..start + 13_000 step 100) f.field.tick(time)
+                val count = listOf(18, 21, 24)[level.ordinal]
+                f.damage.drop(before) shouldBe List(count) { listOf(9.0, 12.0, 14.0)[level.ordinal] }
+                f.field.isPlaced(f.owner.uniqueId, ZombiesGear.TURRET) shouldBe true
+                f.field.perform(f.owner, ZombiesGear.TURRET, start) { error("No second purchase") } shouldBe false
+                while (f.director.pending > 0) f.director.removeEnemy(requireNotNull(f.director.spawn()), null, start + 14_000)
+                f.field.waveCleared()
+            }
+            f.blocks shouldBe mount
+            verify(exactly = 6) { f.locale.render("zombies.field.turret-reload", f.owner, any()) }
+            verify(exactly = 0) { f.locale.render("zombies.field.turret-reload", f.guest, any()) }
+            verify(exactly = 2) { f.locale.render("zombies.field.turret-upgraded", f.owner, any()) }
         }
     }
 
@@ -131,13 +256,17 @@ class BuilderZombiesFieldTest : StringSpec({
             for (z in listOf(-39, -35, -32, -27)) across(z) shouldBe false
             f.field.blocksStep(f.area.point(60, 79, -37), f.area.point(62, 79, -37)) shouldBe false
             val mob = f.mob(60, -38)
+            f.field.breakingWall(mob.location) shouldBe true
+            f.field.breakingWall(f.area.point(60, 79, -38)) shouldBe false
             repeat(24) { f.field.tick(it * 1_000L) }
             across(-37) shouldBe true
             f.field.tick(24_000)
             across(-37) shouldBe false
+            f.field.breakingWall(mob.location) shouldBe false
             f.field.perform(f.guest, ZombiesGear.WIRE, 24_000) { true } shouldBe true
             f.field.tick(24_000)
             across(-37) shouldBe false
+            f.field.breakingWall(mob.location) shouldBe false
             verify(exactly = 1) { mob.addPotionEffect(any()) }
             f.field.disconnect(f.guest)
             f.field.isPlaced(f.guest.uniqueId, ZombiesGear.WIRE) shouldBe false
@@ -240,12 +369,14 @@ private class FieldFixture(builder: Boolean) {
     val labels = mutableListOf<PacketTextDisplay>()
     val claims = mutableListOf<Player>()
     val hits = mutableListOf<Zombie>()
+    val damage = mutableListOf<Double>()
     val ceiling = mutableSetOf<Pair<Int, Int>>()
     val unloaded = mutableSetOf<Pair<Int, Int>>()
-    private val enemies = mutableListOf<Zombie>()
+    val enemies = mutableListOf<Zombie>()
     var at = Location(world, 63.5, 70.0, -31.5)
     var rejectClaim = false
     var particles = false
+    var sounds = false
     var blockRay: (Double) -> Boolean = { false }
 
     init {
@@ -264,7 +395,7 @@ private class FieldFixture(builder: Boolean) {
             val y = secondArg<Int>()
             val z = thirdArg<Int>()
             check((x shr 4) to (z shr 4) !in unloaded)
-            if (y == 69 || y == 78) floor else air
+            if (y == 69 || y == 78 || y == 79 && x == 58 && (z == -40 || z == -24)) floor else air
         }
         every { world.rayTraceBlocks(any(), any(), any<Double>(), FluidCollisionMode.NEVER, true) } answers {
             if (blockRay(thirdArg())) RayTraceResult(firstArg<Location>().toVector()) else null
@@ -279,9 +410,10 @@ private class FieldFixture(builder: Boolean) {
         every { locale.text(any()) } answers { Component.text(firstArg<Any>().toString()) }
         val displays = mockk<PaperPacketDisplays>(relaxed = true)
         every { displays.spawnBlock(any(), any()) } answers {
-            val point = firstArg<Location>().clone()
+            var point = firstArg<Location>().clone()
             mockk<PacketBlockDisplay>(relaxed = true).also { display ->
                 every { display.location } answers { point.clone() }
+                every { display.teleport(any()) } answers { point = firstArg<Location>().clone() }
                 blocks += display
             }
         }
@@ -294,10 +426,11 @@ private class FieldFixture(builder: Boolean) {
         field = ZombiesField(world, UUID.randomUUID(), director, displays, locale, alive::contains,
             { listOf(owner, guest) }, { enemies.toList() },
             { player, mob, amount, piercing ->
-                check(player === owner && amount == 14.0 && !piercing)
+                check(player === owner && !piercing)
                 hits += mob
+                damage += amount
             },
-            { if (!rejectClaim) claims += it; !rejectClaim }, { false }, { particles }, area.takeIf { builder })
+            { if (!rejectClaim) claims += it; !rejectClaim }, { sounds }, { particles }, area.takeIf { builder })
     }
 
     fun aim(target: Location) {

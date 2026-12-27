@@ -27,6 +27,7 @@ internal class ZombiesGearVisual(
     private val turretHead = mutableListOf<PacketBlockDisplay>()
     private val turretBarrel = mutableListOf<PacketBlockDisplay>()
     private val turretAccents = mutableListOf<PacketBlockDisplay>()
+    private var barrelAtRest: Location? = null
     private var audience = emptySet<UUID>()
     private var highlighted = false
 
@@ -53,6 +54,7 @@ internal class ZombiesGearVisual(
                 part.brightness = Display.Brightness(15, 15)
             } else if (model == GearModel.FIELD) {
                 part.brightness = Display.Brightness(10, 0)
+                if (mount != null) part.teleportDuration = 2
             }
             return part
         }
@@ -118,8 +120,13 @@ internal class ZombiesGearVisual(
                     block(Material.POLISHED_DEEPSLATE, 0, 8, 0, 8, 4, 8)
                     block(Material.GREEN_TERRACOTTA, 0, -1, -1, 12, 6, 12, mount = turretHead)
                     turretAccents += block(TurretLevel.I.accent, -2, 3, -2, 6, 2, 6, mount = turretHead)
-                    block(Material.POLISHED_ANDESITE, 0, 0, 7, 3, 3, 10, mount = turretBarrel)
-                    block(Material.POLISHED_BLACKSTONE, 0, 0, 12, 4, 4, 2, mount = turretBarrel)
+                    if (model == GearModel.FIELD) {
+                        block(Material.POLISHED_ANDESITE, 0, 0, 9, 3, 3, 14, mount = turretBarrel)
+                        block(Material.POLISHED_BLACKSTONE, 0, 0, 16, 5, 5, 2, mount = turretBarrel)
+                    } else {
+                        block(Material.POLISHED_ANDESITE, 0, 0, 7, 3, 3, 10, mount = turretBarrel)
+                        block(Material.POLISHED_BLACKSTONE, 0, 0, 12, 4, 4, 2, mount = turretBarrel)
+                    }
                 }
                 else -> throw IllegalArgumentException("No placed visual for $gear")
             }
@@ -140,13 +147,24 @@ internal class ZombiesGearVisual(
         turretAccents.forEach { it.blockData = accent }
     }
 
-    fun faceShot(direction: Vector) {
+    fun faceShot(direction: Vector, recoil: Boolean = false) {
         val pivot = turretHead.firstOrNull()?.location ?: return
         if (direction.lengthSquared() == 0.0) return
         pivot.direction = direction
-        turretBarrel.forEach { it.teleport(pivot) }
+        val barrel = if (recoil) {
+            barrelAtRest = pivot.clone()
+            pivot.clone().subtract(direction.clone().multiply(.25))
+        } else pivot
+        turretBarrel.forEach { it.teleport(barrel) }
         pivot.pitch = 0f
         turretHead.forEach { it.teleport(pivot) }
+    }
+
+    /** The next two-tick field pulse completes the stroke even if the target or wave is gone. */
+    fun settleBarrel() {
+        val pivot = barrelAtRest ?: return
+        barrelAtRest = null
+        turretBarrel.forEach { it.teleport(pivot) }
     }
 
     fun showTo(viewers: Collection<Player>) {
@@ -168,11 +186,13 @@ internal class ZombiesGearVisual(
         turretHead.clear()
         turretBarrel.clear()
         turretAccents.clear()
+        barrelAtRest = null
         audience = emptySet()
     }
 
     companion object {
         const val MUZZLE_HEIGHT = .85
+        const val BARREL_LENGTH = 17.0 / 16.0
         private val AVAILABLE = Color.fromRGB(0x64D9F0)
         private val AIMED = Color.fromRGB(0xA6F568)
     }

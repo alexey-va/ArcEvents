@@ -51,7 +51,12 @@ class BuilderZombiesPracticeTest : FunSpec({
                 val area = requireNotNull(BuilderZombiesArea.create(world, 1))
                 area.anchor shouldBe Location(world, -80.5, 70.0, -32.5, -90f, 0f)
                 air shouldBe original
-                area.contains(air) shouldBe false
+                // This point is now on the falling arc outside the balcony. It is not a rally point.
+                area.contains(air) shouldBe true
+                area.atDefensePoint(air) shouldBe false
+                val far = air.clone().apply { x = 25.5 }
+                area.contains(far) shouldBe false
+                area.canEnter(far) shouldBe true
                 area.canEnter(air) shouldBe true
                 world.getBlockAt(58, 69, -36).type shouldBe Material.GRASS_BLOCK
             }
