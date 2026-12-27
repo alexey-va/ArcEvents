@@ -30,6 +30,8 @@ internal object ZombiesHudIcons {
     val right = icon("🂡", Style.DEFAULT_FONT)
     val reload = icon("\uE5B5", Style.DEFAULT_FONT)
     val shift = icon("\uE53D", Style.DEFAULT_FONT)
+    val turretControls = mapOf("left" to left, "right" to right, "shift" to shift,
+        "jump" to icon("\uE5B7", Style.DEFAULT_FONT), "belt" to magazine)
 
     val waveValues = mapOf("wave_icon" to wave, "enemy_icon" to enemy,
         "left" to left, "right" to right, "shift" to shift)

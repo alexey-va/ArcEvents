@@ -1385,7 +1385,7 @@ class ArcEventsService(
             valid = { settings().weapons.enabled && player.isOnline && !player.isDead && player.world.uid == worldId &&
                 activeMatchId() == matchId && phase() == MatchPhase.ACTIVE && isAlive(player.uniqueId) &&
                 arcade.current?.breach?.round == breachRound && !arcade.breachPaused() &&
-                hasSelectedFishingFirearm(player, state.id, matchId) },
+                canUseSelectedFirearm(player, state.id, matchId) },
             target = { entity -> eventFirearmTarget(player, entity, matchId) },
             headshotMultiplier = settings().gameplay.headshotMultiplier,
             withLoaded = { item, rounds -> firearms.updateLoaded(item, player, rounds) },
@@ -1443,7 +1443,7 @@ class ArcEventsService(
                 if (!player.isOnline || player.isDead || player.gameMode == GameMode.CREATIVE || liveId != matchId ||
                     player.world.uid != worldId || player.inventory.heldItemSlot != slot || held != snapshot || latest != state ||
                     phase() != MatchPhase.ACTIVE || !isAlive(player.uniqueId) ||
-                    !hasSelectedFishingFirearm(player, state.id, matchId)
+                    !canUseSelectedFirearm(player, state.id, matchId)
                 ) return@runLater
                 val needed = spec.magazineSize - latest.loaded
                 val consumed = firearms.consumeReserve(player, latest.matchId, needed)
@@ -1477,7 +1477,7 @@ class ArcEventsService(
         val held = player.inventory.itemInMainHand
         if (held.amount != 1) return null
         val state = firearms.state(held) ?: return null
-        if (state.matchId != activeMatchId() || !hasSelectedFishingFirearm(player, state.id, state.matchId)) return null
+        if (state.matchId != activeMatchId() || !canUseSelectedFirearm(player, state.id, state.matchId)) return null
         val spec = firearms.spec(state.id)
         val reloading = player.uniqueId in reloadTasks || scopes?.isReloading(player.uniqueId) == true
         return FirearmAmmoHudState(
@@ -1497,7 +1497,7 @@ class ArcEventsService(
         val state = firearms.state(player.inventory.itemInMainHand)
         if (!settings().weapons.enabled || player.gameMode == GameMode.SPECTATOR || phase() != MatchPhase.ACTIVE || !isAlive(player.uniqueId) ||
             currentMode() == EventMode.DISASTERS || arcade.breachPaused() || state == null || state.matchId != matchId ||
-            !hasSelectedFishingFirearm(player, state.id, state.matchId)
+            !canUseSelectedFirearm(player, state.id, state.matchId)
         ) {
             clearFirearmScope(player.uniqueId)
             return null
@@ -3284,7 +3284,8 @@ class ArcEventsService(
         return cleaned
     }
 
-    private fun hasSelectedFishingFirearm(player: Player, firearmId: FirearmId, expectedMatchId: String): Boolean {
+    private fun canUseSelectedFirearm(player: Player, firearmId: FirearmId, expectedMatchId: String): Boolean {
+        if (arcade.current?.mode == EventMode.ZOMBIES && zombiesAdventure(player)?.isGunner(player) == true) return false
         if (arcade.current?.mode != EventMode.FISHING) return true
         if (activeMatchId() != expectedMatchId) return false
         return fishingAdventure(player)?.snapshot()?.equippedGear?.firearmId == firearmId

@@ -758,6 +758,16 @@ four ground positions and three on the roof. Wire and barricades share five
 positions along the road and at the gates. The turret fires three-round
 bursts at visible targets. It starts each wave with 18 rounds, rising to 21
 after two distinct waves cleared since placement and 24 after five.
+
+Right-click your own turret to sit down and aim with the mouse. Left-click
+for one three-round burst or hold the jump key for sustained fire. Stop
+holding jump to stop continuous fire. The sight selects the first enemy on
+the crosshair. Cover can also block the barrel below the camera. Manual
+fire uses its own 18, 21 or 24-round belt and takes three seconds to reload.
+Dismount with Shift to resume automatic defence with its remaining rounds.
+Switching seats or modes never replenishes either supply. You can still be
+hurt while seated. Your personal firearm stays in the inventory.
+
 Use the stairs to reach the roof. You can jump back into the yard from the
 balcony or either wing. The weapon case costs 650 points. The anvil adds
 35% of base damage per level for 1,000 / 2,000 / 3,000 points.

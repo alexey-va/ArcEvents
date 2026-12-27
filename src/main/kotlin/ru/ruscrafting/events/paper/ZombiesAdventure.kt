@@ -96,7 +96,7 @@ class ZombiesAdventure(
         this.roster.values, director, displays, ::standing, ::belongsTo, ::receiveWeapon, sounds) else null
     private val currentViewers = { this.roster.values.filter(::belongsTo) }
     internal val practiceViewers = currentViewers.takeIf { builderArea != null }
-    private val field = ZombiesField(world, matchId, director, displays, locale, ::standing,
+    private val field = ZombiesField(plugin, world, matchId, director, displays, locale, ::standing,
         currentViewers,
         { enemies.values.map(Enemy::mob).filter(::enemyPresent) },
         ::hitFromGear, ::claimAirdrop, sounds, particles, builderArea)
@@ -656,6 +656,7 @@ class ZombiesAdventure(
 
     fun down(player: Player) {
         if (!belongsTo(player) || !director.down(player.uniqueId, clock())) return
+        field.dismount(player)
         stopRescuing(player.uniqueId)
         clearWeaponState(player.uniqueId)
         downLocations[player.uniqueId] = player.location.clone()
@@ -917,6 +918,21 @@ class ZombiesAdventure(
         return true
     }
 
+    internal fun isGunner(player: Player) = field.isGunner(player)
+
+    internal fun boardTurret(player: Player, entity: Entity): Boolean {
+        if (!field.board(player, entity, clock())) return false
+        clearWeaponState(player.uniqueId)
+        stopRescuing(player.uniqueId)
+        return true
+    }
+
+    internal fun gunnerInput(player: Player, fire: Boolean): Boolean {
+        if (!isGunner(player)) return false
+        if (fire) field.trigger(player, clock())
+        return true
+    }
+
     internal fun interactTarget(player: Player, entity: Entity): Boolean {
         if (bench?.owns(entity) != true && tunnel?.owns(entity) != true && arsenal?.owns(entity) != true) return false
         interact(player, null, worldTargetOnly = true)
@@ -926,6 +942,7 @@ class ZombiesAdventure(
     /** Both buttons select a world target. Throwing a grenade requires an intentional use. */
     fun interact(player: Player, location: Location?, worldTargetOnly: Boolean = false): Boolean {
         if (!belongsTo(player)) return false
+        if (gunnerInput(player, fire = worldTargetOnly)) return true
         if (builderArea != null && standing(player)) {
             if (bench?.click(player, clock()) == true) return true
             if (arsenal?.click(player, clock()) == true) return true

@@ -185,6 +185,7 @@ class ArcEventsLocale(
             "zombies.field.boss", "zombies.field.boss-warning", "zombies.field.drop-incoming", "zombies.field.drop-ready",
             "zombies.field.drop-claimed", "zombies.field.drop-points",
             "zombies.field.turret-reload", "zombies.field.drop-yard", "zombies.field.drop-marker",
+            "zombies.field.turret-mount", "zombies.field.turret-controls", "zombies.field.turret-belt",
             "zombies.arsenal.case", "zombies.arsenal.power", "zombies.arsenal.top", "zombies.arsenal.cost", "zombies.arsenal.short",
             "arcade.preparing", "arcade.countdown", "arcade.started", "arcade.hud", "arcade.gungame-hud", "arcade.disasters-hud", "arcade.fishing-hud", "arcade.result",
             "arcade.eliminated", "arcade.respawn", "arcade.disaster-warning", "arcade.hazard-meteors",

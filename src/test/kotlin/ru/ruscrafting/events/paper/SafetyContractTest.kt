@@ -372,6 +372,28 @@ class SafetyContractTest : StringSpec({
         verify(exactly = 0) { unrelatedModel.isCancelled = true }
     }
 
+    "a mounted gunner consumes nearby attacks and the swap key before handheld weapon input" {
+        val service = mockk<ArcEventsGameplayBoundary>(relaxed = true)
+        val player = mockk<Player>(relaxed = true)
+        val game = mockk<ZombiesAdventure>()
+        every { player.uniqueId } returns UUID.randomUUID()
+        every { service.isBuilderZombiesParticipant(player.uniqueId) } returns true
+        every { service.zombiesAdventure(player) } returns game
+        every { game.gunnerInput(player, true) } returns true
+        every { game.isGunner(player) } returns true
+        val listener = ArcEventsListener(service, mockk(), mockk(), openShortcut = { error("Mounted") })
+        val attack = PrePlayerAttackEntityEvent(player, mockk(), true)
+        listener.onFirearmAttack(attack)
+        attack.isCancelled shouldBe true
+        val swap = mockk<PlayerSwapHandItemsEvent>(relaxed = true)
+        every { swap.player } returns player
+        listener.onSwap(swap)
+        verify(exactly = 1) { swap.isCancelled = true }
+        verify(exactly = 1) { game.gunnerInput(player, true) }
+        verify(exactly = 0) { service.useFirearm(player) }
+        verify(exactly = 0) { service.reloadFirearm(player) }
+    }
+
     "admin participants reload instead of swapping hands" {
         val service = mockk<ArcEventsGameplayBoundary>()
         val player = mockk<Player>()
@@ -381,6 +403,7 @@ class SafetyContractTest : StringSpec({
         every { player.isSneaking } returns false
         every { player.hasPermission(ArcEventsListener.ADMIN_BYPASS_PERMISSION) } returns true
         every { service.isParticipant(playerId) } returns true
+        every { service.isBuilderZombiesParticipant(playerId) } returns false
         every { service.phase() } returns MatchPhase.ACTIVE
         every { service.reloadFirearm(player) } returns true
         val event = mockk<PlayerSwapHandItemsEvent>(relaxed = true)
@@ -396,6 +419,7 @@ class SafetyContractTest : StringSpec({
         MockBukkitTestRuntime.open().use { paper ->
             val player = paper.addPlayer("event-shortcut")
             val service = mockk<ArcEventsGameplayBoundary> {
+                every { isBuilderZombiesParticipant(player.uniqueId) } returns false
                 every { isParticipant(player.uniqueId) } returns true
                 every { phase() } returns MatchPhase.ACTIVE
                 every { reloadFirearm(player) } returns true
@@ -430,6 +454,7 @@ class SafetyContractTest : StringSpec({
             val player = paper.addPlayer("firearm-state-lock")
             val plugin = paper.createSimplePlugin("event-state-lock")
             val service = mockk<ArcEventsGameplayBoundary> {
+                every { isBuilderZombiesParticipant(player.uniqueId) } returns false
                 every { isParticipant(player.uniqueId) } returns true
                 every { phase() } returns MatchPhase.ACTIVE
                 every { reloadFirearm(player) } returns true

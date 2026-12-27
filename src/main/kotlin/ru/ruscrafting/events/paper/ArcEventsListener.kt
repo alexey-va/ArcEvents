@@ -435,6 +435,11 @@ class ArcEventsListener(
     // Attacking a nearby entity does not emit PlayerInteractEvent's left-click route.
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onFirearmAttack(event: PrePlayerAttackEntityEvent) {
+        if (service.isBuilderZombiesParticipant(event.player.uniqueId) &&
+            service.zombiesAdventure(event.player)?.gunnerInput(event.player, fire = true) == true) {
+            event.isCancelled = true
+            return
+        }
         if (service.fishingAdventure(event.player)?.melee(event.player, event.attacked) == true) {
             event.isCancelled = true
             return
@@ -493,7 +498,9 @@ class ArcEventsListener(
         if (service.isBuilderZombiesParticipant(event.player.uniqueId) || service.ownsBuilderZombiesMob(event.rightClicked)) {
             event.isCancelled = true
             if (event.hand == EquipmentSlot.HAND && event.rightClicked is org.bukkit.entity.Interaction) {
-                service.zombiesAdventure(event.player)?.interactTarget(event.player, event.rightClicked)
+                val game = service.zombiesAdventure(event.player) ?: return
+                if (!game.isGunner(event.player) && !game.boardTurret(event.player, event.rightClicked))
+                    game.interactTarget(event.player, event.rightClicked)
             }
             return
         }
@@ -597,6 +604,11 @@ class ArcEventsListener(
         }
     }
     @EventHandler(ignoreCancelled = true) fun onSwap(event: PlayerSwapHandItemsEvent) {
+        if (service.isBuilderZombiesParticipant(event.player.uniqueId) &&
+            service.zombiesAdventure(event.player)?.isGunner(event.player) == true) {
+            event.isCancelled = true
+            return
+        }
         if (event.player.isSneaking && openShortcut(event.player)) {
             event.isCancelled = true
             return

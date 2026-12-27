@@ -993,7 +993,10 @@ private class ZombieControllerFixture(private val paper: MockBukkitTestRuntime, 
             inventory[slot] = secondArg<ItemStack?>()?.clone()
         }
         every { world.spawn(any<Location>(), Interaction::class.java, any<Consumer<Interaction>>()) } answers {
-            mockk<Interaction>(relaxed = true).also { lastArg<Consumer<Interaction>>().accept(it) }
+            mockk<Interaction>(relaxed = true).also { input ->
+                every { input.isValid } returns true
+                lastArg<Consumer<Interaction>>().accept(input)
+            }
         }
         every { world.spawn(any<Location>(), Zombie::class.java, any<Consumer<Zombie>>()) } answers {
             spawnMob(firstArg(), lastArg())

@@ -14,8 +14,11 @@ import org.bukkit.Particle
 import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.block.BlockFace
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.entity.Zombie
+import org.bukkit.plugin.Plugin
+import org.bukkit.util.BoundingBox
 import org.bukkit.util.RayTraceResult
 import org.bukkit.util.Vector
 import org.mockbukkit.mockbukkit.block.BlockMock
@@ -29,6 +32,7 @@ import ru.ruscrafting.events.domain.ZombiesDirector
 import ru.ruscrafting.events.domain.ZombiesGear
 import ru.ruscrafting.events.domain.ZombiesRules
 import java.util.UUID
+import java.util.function.Consumer
 
 class BuilderZombiesFieldTest : StringSpec({
     "only the four outdoor pads with clear sky across the full chute are candidates" {
@@ -88,6 +92,118 @@ class BuilderZombiesFieldTest : StringSpec({
             f.field.disconnect(f.owner)
             place(f.guest) shouldBe true
             consumed shouldBe 2
+        }
+    }
+
+    "rejected seat creation costs nothing and a removed seat is replaced without a second purchase" {
+        withField { f ->
+            f.aim(f.area.point(61, 79, -32))
+            f.rejectSeat = true
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { error("Rejected mount") } shouldBe false
+            f.field.isPlaced(f.owner.uniqueId, ZombiesGear.TURRET) shouldBe false
+            f.rejectSeat = false
+            f.field.perform(f.owner, ZombiesGear.TURRET, 100) { true } shouldBe true
+            val removed = f.seats.last()
+            every { removed.isValid } returns false
+            f.field.tick(200)
+            f.seats.size shouldBe 3
+            f.field.board(f.owner, removed, 300) shouldBe false
+            f.field.board(f.owner, f.seats.last(), 300) shouldBe true
+        }
+    }
+
+    "a failed first-person display creation rolls back the native mount and keeps auto fire available" {
+        withField { f ->
+            f.aim(f.area.point(61, 79, -32))
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            f.rejectDisplay = true
+            f.field.board(f.owner, f.seats.single(), 0) shouldBe false
+            f.riding shouldBe null
+            f.field.isGunner(f.owner) shouldBe false
+            val enemy = f.mob(43, -32)
+            f.field.tick(200)
+            f.field.tick(300)
+            f.hits shouldBe listOf(enemy)
+        }
+    }
+
+    "only the owner can mount a visible turret and the machine gun follows aim, trigger and dismount" {
+        withField { f ->
+            val roof = f.area.point(61, 79, -32)
+            f.aim(roof)
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            val seat = f.seats.single()
+            f.field.board(f.guest, seat, 0) shouldBe false
+            f.field.board(f.owner, mockk<Interaction>(), 0) shouldBe false
+            f.blockRay = { true }
+            f.field.board(f.owner, seat, 0) shouldBe false
+            f.blockRay = { false }
+            f.field.board(f.owner, seat, 0) shouldBe true
+            f.field.isGunner(f.owner) shouldBe true
+            f.field.isGunner(f.guest) shouldBe false
+            f.at = roof.clone().add(.0, .4, .0)
+            val enemy = f.mob(43, -32)
+            fun aim() { f.at.direction = enemy.eyeLocation.toVector().subtract(f.owner.eyeLocation.toVector()) }
+            aim()
+            for (now in 0L..1000L step 100) f.field.tick(now)
+            f.hits.isEmpty() shouldBe true
+            f.field.trigger(f.guest, 1050)
+            repeat(2) { f.field.trigger(f.owner, 1100) }
+            for (now in 1100L..1800L step 100) f.field.tick(now)
+            f.hits shouldBe List(3) { enemy }
+            f.at.pitch = -40f
+            f.jump = true
+            f.field.tick(1900)
+            f.hits.size shouldBe 3
+            aim()
+            f.field.tick(2000)
+            f.field.tick(2001)
+            f.field.tick(2100)
+            f.hits.size shouldBe 5
+            f.jump = false
+            f.field.tick(2600)
+            f.hits.size shouldBe 5
+            f.riding = null
+            f.field.tick(2700)
+            f.field.tick(2800)
+            f.hits.size shouldBe 6
+            f.field.isGunner(f.owner) shouldBe false
+            f.field.disconnect(f.owner)
+            verify(exactly = 1) { seat.remove() }
+        }
+    }
+
+    "dismount cannot refill a manual belt and a downed gunner loses control without a parting shot" {
+        withField { f ->
+            val pad = f.area.point(57, 70, -37)
+            f.aim(pad)
+            f.field.perform(f.owner, ZombiesGear.TURRET, 0) { true } shouldBe true
+            val seat = f.seats.single()
+            val enemy = f.mob(46, -37)
+            fun board(now: Long) {
+                f.aim(pad)
+                f.field.board(f.owner, seat, now) shouldBe true
+                f.at = pad.clone().add(.0, .4, .0)
+                f.at.direction = enemy.eyeLocation.toVector().subtract(f.owner.eyeLocation.toVector())
+            }
+            board(0)
+            f.jump = true
+            for (now in 200L..2000L step 100) f.field.tick(now)
+            f.hits.size shouldBe 18
+            f.field.dismount(f.owner)
+            f.riding shouldBe null
+            board(2100)
+            f.field.tick(4899)
+            f.hits.size shouldBe 18
+            // The first click after a completed reload can arrive before that pulse.
+            f.jump = false
+            f.field.trigger(f.owner, 4900)
+            f.field.tick(4900)
+            f.hits.size shouldBe 19
+            f.alive.remove(f.owner)
+            f.field.tick(5000)
+            f.hits.size shouldBe 19
+            f.riding shouldBe null
         }
     }
 
@@ -373,6 +489,11 @@ private class FieldFixture(builder: Boolean) {
     val ceiling = mutableSetOf<Pair<Int, Int>>()
     val unloaded = mutableSetOf<Pair<Int, Int>>()
     val enemies = mutableListOf<Zombie>()
+    val seats = mutableListOf<Interaction>()
+    var rejectSeat = false
+    var rejectDisplay = false
+    var riding: Interaction? = null
+    var jump = false
     var at = Location(world, 63.5, 70.0, -31.5)
     var rejectClaim = false
     var particles = false
@@ -380,6 +501,18 @@ private class FieldFixture(builder: Boolean) {
     var blockRay: (Double) -> Boolean = { false }
 
     init {
+        every { owner.vehicle } answers { riding }
+        every { owner.isInsideVehicle } answers { riding != null }
+        every { owner.currentInput.isJump } answers { jump }
+        every { world.spawn(any<Location>(), Interaction::class.java, any<Consumer<Interaction>>()) } answers {
+            mockk<Interaction>(relaxed = true).also { seat ->
+                lastArg<Consumer<Interaction>>().accept(seat)
+                every { seat.isValid } returns !rejectSeat
+                every { seat.addPassenger(owner) } answers { riding = seat; true }
+                every { seat.removePassenger(owner) } answers { riding = null; true }
+                seats += seat
+            }
+        }
         every { world.name } returns "builder_flat"
         every { world.isChunkLoaded(any<Int>(), any<Int>()) } answers { firstArg<Int>() to secondArg<Int>() !in unloaded }
         every { world.getHighestBlockYAt(any<Int>(), any<Int>(), HeightMap.WORLD_SURFACE) } answers {
@@ -410,6 +543,7 @@ private class FieldFixture(builder: Boolean) {
         every { locale.text(any()) } answers { Component.text(firstArg<Any>().toString()) }
         val displays = mockk<PaperPacketDisplays>(relaxed = true)
         every { displays.spawnBlock(any(), any()) } answers {
+            check(!rejectDisplay) { "Synthetic display failure" }
             var point = firstArg<Location>().clone()
             mockk<PacketBlockDisplay>(relaxed = true).also { display ->
                 every { display.location } answers { point.clone() }
@@ -423,7 +557,7 @@ private class FieldFixture(builder: Boolean) {
         area = BuilderZombiesArea(Location(world, -80.5, 70.0, -32.5))
         director = ZombiesDirector(setOf(owner.uniqueId, guest.uniqueId), ZombiesRules.forDifficulty(ZombiesDifficulty.EASY), 0)
         check(director.jumpToWave(1, 0))
-        field = ZombiesField(world, UUID.randomUUID(), director, displays, locale, alive::contains,
+        field = ZombiesField(mockk<Plugin>(relaxed = true), world, UUID.randomUUID(), director, displays, locale, alive::contains,
             { listOf(owner, guest) }, { enemies.toList() },
             { player, mob, amount, piercing ->
                 check(player === owner && !piercing)
@@ -440,6 +574,9 @@ private class FieldFixture(builder: Boolean) {
 
     fun mob(x: Int, z: Int): Zombie = mockk<Zombie>(relaxed = true).also { mob ->
         val point = area.point(x, 70, z)
+        every { mob.world } returns world
+        every { mob.isValid } returns true
+        every { mob.boundingBox } answers { BoundingBox.of(point.clone().add(.0, .975, .0), .3, .975, .3) }
         every { mob.uniqueId } returns UUID.randomUUID()
         every { mob.location } answers { point.clone() }
         every { mob.eyeLocation } answers { point.clone().add(0.0, 1.6, 0.0) }

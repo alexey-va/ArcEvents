@@ -9,8 +9,10 @@ import org.bukkit.Sound
 import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.entity.Display
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
 import org.bukkit.entity.Zombie
+import org.bukkit.plugin.Plugin
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.BoundingBox
@@ -42,6 +44,7 @@ internal data class TurretProgress(val level: TurretLevel, val waves: Int)
 
 /** Temporary supplies, actors and effects inside the existing Zombies arena lease. */
 internal class ZombiesField(
+    private val plugin: Plugin,
     private val world: World,
     private val matchId: UUID,
     private val director: ZombiesDirector,
@@ -79,6 +82,7 @@ internal class ZombiesField(
         var scanFrom: Int = 0,
         var target: UUID? = null,
         var loadedWave: Int = 0,
+        val seat: BuilderTurretSeat? = null,
     ) {
         // The private three-block wall has no native collision shape for rayTraceBlocks.
         val cover = if (kind == ZombiesGear.WALL) {
@@ -133,7 +137,8 @@ internal class ZombiesField(
     }
 
     fun status() = "airdrop=${drops.count { it.expiresAt != Long.MAX_VALUE }}/${drops.size} " +
-        "barriers=${barriers.size} turrets=${turrets.size} smoke=${clouds.size}"
+        "barriers=${barriers.size} turrets=${turrets.size} smoke=${clouds.size} " +
+        "gunners=${viewers().count(::isGunner)}"
 
     fun drop(now: Long, manual: Boolean = false): Boolean {
         if (manual && hasPendingDrop()) return false
@@ -236,7 +241,10 @@ internal class ZombiesField(
         val point = (if (pads == null) arenaPlacement(player) else pads.target(player, kind)) ?: return false
         val model = if (pads == null) GearModel.ARENA else GearModel.FIELD
         val visual = ZombiesGearVisual(displays, point, kind, model)
-        if (!spend()) {
+        val seat = if (builderArea != null && kind == ZombiesGear.TURRET)
+            BuilderTurretSeat(plugin, player, point, visual, locale, viewers()) else null
+        if (seat?.valid == false || !spend()) {
+            seat?.close()
             visual.close()
             return false
         }
@@ -245,9 +253,10 @@ internal class ZombiesField(
             ZombiesGear.WIRE -> 12
             else -> 24
         }
-        placements[owner] = Placement(kind, point, visual, durability, director.completedWaves)
+        placements[owner] = Placement(kind, point, visual, durability, director.completedWaves, seat = seat)
         pads?.installed(owner, point)
         visual.showTo(viewers())
+        if (seat != null) player.sendEventActionBar(locale.render("zombies.field.turret-mount", player, ZombiesHudIcons.turretControls))
         if (pads != null && sounds()) playSound(point, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, .55f, 1.15f)
         return true
     }
@@ -324,10 +333,61 @@ internal class ZombiesField(
         return true
     }
 
-    private fun tickAutoFire(now: Long, audience: List<Player>, area: BuilderZombiesArea) {
+    fun isGunner(player: Player) = turrets[player.uniqueId]?.seat?.occupiedBy(player) == true
+
+    fun board(player: Player, entity: Entity, now: Long): Boolean {
+        val area = builderArea ?: return false
+        val turret = turrets[player.uniqueId] ?: return false
+        val seat = turret.seat ?: return false
+        if (!seat.owns(entity) || !standing(player) || !canMount() || blockedByWall(player.eyeLocation, turret.location.clone().add(.0, .5, .0)) ||
+            !seat.enter(player, area, now)) return false
+        turret.target = null
+        return true
+    }
+
+    private fun canMount() = director.phase == ZombiesPhase.WAVE || director.phase == ZombiesPhase.INTERMISSION ||
+        director.phase == ZombiesPhase.TUNNEL
+
+    fun trigger(player: Player, now: Long) {
+        if (director.phase == ZombiesPhase.WAVE && standing(player)) turrets[player.uniqueId]?.seat?.trigger(player, now)
+    }
+
+    fun dismount(player: Player) {
+        turrets[player.uniqueId]?.seat?.release()
+    }
+
+    private fun tickGunner(now: Long, player: Player, turret: Placement, audience: List<Player>, area: BuilderZombiesArea) {
+        val eye = player.eyeLocation
+        val direction = eye.direction
+        val round = requireNotNull(turret.seat).round(now, turret.level, director.phase == ZombiesPhase.WAVE)
+        if (round == null) {
+            turret.visual.faceShot(direction)
+            return
+        }
+        val pivot = ZombiesGearVisual.gunPivot(turret.location, direction)
+        val hit = BuilderTurretAim.trace(area, eye, pivot, mobs(), barriers.values.mapNotNull { it.cover }, TURRET_RANGE)
+            ?: return
+        val shot = hit.impact.toVector().subtract(pivot.toVector())
+        val distance = shot.length()
+        if (distance > .03) shot.multiply(1.0 / distance)
+        turret.visual.faceShot(if (distance > .03) shot else direction, recoil = true)
+        showRound(audience, pivot, shot, distance, hit.impact, round, hit.target != null, player)
+        turret.nextUseAt = now + ROUND_MS
+        hit.target?.let { damage(player, it, turret.level.shotDamage, false) }
+    }
+
+    private fun tickTurrets(now: Long, audience: List<Player>, area: BuilderZombiesArea) {
         // A hit can remove the last enemy, clear the wave and even finish the match synchronously.
         for ((owner, turret) in turrets.toList()) {
-            if (director.phase != ZombiesPhase.WAVE || turrets[owner] !== turret) continue
+            if (turrets[owner] !== turret) continue
+            val player = audience.firstOrNull { it.uniqueId == owner && standing(it) }
+            if (player != null) turret.seat?.maintain(now, audience)
+            if (player == null || !canMount() || turret.seat?.occupiedBy(player) != true) turret.seat?.release()
+            else {
+                tickGunner(now, player, turret, audience, area)
+                continue
+            }
+            if (director.phase != ZombiesPhase.WAVE) continue
             if (turret.loadedWave != director.wave) {
                 turret.loadedWave = director.wave
                 turret.durability = turret.level.magazine
@@ -336,7 +396,6 @@ internal class ZombiesField(
                 turret.scanFrom = 0
             }
             if (turret.durability == 0 || now + AIM_MS < turret.nextUseAt) continue
-            val player = audience.firstOrNull { it.uniqueId == owner && standing(it) }
             if (player == null) {
                 turret.target = null
                 continue
@@ -365,20 +424,21 @@ internal class ZombiesField(
             turret.nextUseAt = now + if (round == BURST - 1) turret.level.cooldownMs - round * ROUND_MS else ROUND_MS
             turret.durability--
             turret.visual.faceShot(direction, recoil = true)
-            // Show the flame just beyond the dark muzzle cap, never beyond a point-blank hit.
-            fun alongBarrel(offset: Double) = pivot.clone().add(direction.clone().multiply(minOf(offset, distance - .03)))
-            val muzzle = alongBarrel(ZombiesGearVisual.BARREL_LENGTH)
-            val flash = alongBarrel(ZombiesGearVisual.BARREL_LENGTH + .125)
-            shotEffects(audience, muzzle, flash, impact, round)
+            showRound(audience, pivot, direction, distance, impact, round, true)
             damage(player, mob, turret.level.shotDamage, false)
             if (turret.durability == 0 && director.phase == ZombiesPhase.WAVE && turrets[owner] === turret) {
-                player.sendEventMessage(locale.render("zombies.field.turret-reload", player))
+                player.sendEventMessage(locale.render("zombies.field.turret-reload", player, ZombiesHudIcons.turretControls))
             }
         }
     }
 
-    private fun shotEffects(audience: List<Player>, muzzle: Location, flash: Location, impact: Location, round: Int) {
-        val tracer = if (particles()) Particle.Trail(impact, TRACER, 2) else null
+    private fun showRound(audience: List<Player>, pivot: Location, direction: Vector, distance: Double, impact: Location,
+                          round: Int, hit: Boolean, pilot: Player? = null) {
+        // Show the flame just beyond the dark muzzle cap, never beyond a point-blank hit.
+        fun alongBarrel(offset: Double) = pivot.clone().add(direction.clone().multiply(minOf(offset, (distance - .03).coerceAtLeast(.0))))
+        val muzzle = alongBarrel(ZombiesGearVisual.BARREL_LENGTH)
+        val flash = alongBarrel(ZombiesGearVisual.BARREL_LENGTH + .125)
+        val tracer = if (particles() && distance > .03) Particle.Trail(impact, TRACER, 2) else null
         val audible = sounds()
         for (viewer in audience) {
             val at = viewer.location
@@ -389,10 +449,11 @@ internal class ZombiesField(
             }
             if (tracer == null) continue
             if (distance < 32.0 * 32.0) {
-                viewer.spawnParticle(Particle.FLAME, flash, 3, .035, .035, .035, .012)
-                viewer.spawnParticle(Particle.TRAIL, muzzle, 1, .0, .0, .0, .0, tracer)
+                val local = if (viewer === pilot) ZombiesGearVisual.gunnerMuzzle(viewer.eyeLocation, impact) else null
+                viewer.spawnParticle(Particle.FLAME, local ?: flash, 3, .035, .035, .035, .012)
+                viewer.spawnParticle(Particle.TRAIL, local ?: muzzle, 1, .0, .0, .0, .0, tracer)
             }
-            if (at.distanceSquared(impact) < 32.0 * 32.0) {
+            if (hit && at.distanceSquared(impact) < 32.0 * 32.0) {
                 viewer.spawnParticle(Particle.CRIT, impact, 4, .11, .13, .11, .12)
             }
         }
@@ -443,7 +504,7 @@ internal class ZombiesField(
     fun tick(now: Long, heldGear: ((Player) -> ZombiesGear?)? = null) {
         val audience = viewers()
         pads?.tick(audience) { player ->
-            if (standing(player) && (director.phase == ZombiesPhase.WAVE || director.phase == ZombiesPhase.INTERMISSION))
+            if (standing(player) && !isGunner(player) && (director.phase == ZombiesPhase.WAVE || director.phase == ZombiesPhase.INTERMISSION))
                 heldGear?.invoke(player)?.takeUnless { isPlaced(player.uniqueId, it) }
             else null
         }
@@ -453,8 +514,8 @@ internal class ZombiesField(
             it.visual.settleBarrel()
             it.visual.showTo(audience)
         }
-        if (builderArea != null && director.phase == ZombiesPhase.WAVE && turrets.isNotEmpty()) {
-            tickAutoFire(now, audience, builderArea)
+        if (builderArea != null && turrets.isNotEmpty()) {
+            tickTurrets(now, audience, builderArea)
         }
         val fired = charges.values.filter { now >= it.fuseAt }.toList()
         fired.forEach { charges.remove(it.player.uniqueId) }
@@ -614,7 +675,11 @@ internal class ZombiesField(
         }
         pads?.forget(player.uniqueId)
         barriers.remove(player.uniqueId)?.visual?.close()
-        turrets.remove(player.uniqueId)?.visual?.close()
+        turrets.values.forEach { it.seat?.forget(player) }
+        turrets.remove(player.uniqueId)?.let {
+            it.seat?.close()
+            it.visual.close()
+        }
         charges.remove(player.uniqueId)
     }
 
@@ -626,7 +691,10 @@ internal class ZombiesField(
         queuedDrops.clear()
         guides.values.forEach(ZombiesDropGuide::close)
         guides.clear()
-        (barriers.values + turrets.values).forEach { it.visual.close() }
+        (barriers.values + turrets.values).forEach {
+            it.seat?.close()
+            it.visual.close()
+        }
         barriers.clear()
         turrets.clear()
         charges.clear()
