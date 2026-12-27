@@ -5,6 +5,9 @@ import com.github.retrooper.packetevents.protocol.nbt.NBTInt
 import com.github.retrooper.packetevents.protocol.nbt.NBTString
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
+import io.mockk.verify
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -83,6 +86,35 @@ class ScopePreviewItemsTest : StringSpec({
         listOf("" to "gold_g36", "gold_guns" to "", "other" to "gold_g36",
             "gold_guns" to "missing", "GOLD_GUNS" to "gold_g36", "gold_guns" to " gold_g36",
         ).forEach { (namespace, id) -> nativeScopePreviewItemIdentity(itemsAdderCustomData(namespace, id)) shouldBe null }
+    }
+
+    "preview reads the stack PDC without copying item metadata" {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ScopePreviewReads")
+            var metaReads = 0
+            fun tracked(item: ItemStack) = spyk(item) {
+                every { itemMeta } answers {
+                    metaReads++
+                    callOriginal()
+                }
+            }
+            val ordinary = tracked(ItemStack.of(Material.PAPER))
+            val empty = tracked(ItemStack.empty())
+            val native = tracked(ItemStack.of(Material.PAPER).also { item ->
+                item.editMeta { meta ->
+                    meta.persistentDataContainer.set(org.bukkit.NamespacedKey(plugin, "world_firearm"),
+                        org.bukkit.persistence.PersistentDataType.STRING, FirearmId.G36.name)
+                }
+            })
+            val identity = scopePreviewItemIdentity(plugin) { null }
+            identity(ordinary) shouldBe null
+            identity(empty) shouldBe null
+            identity(native) shouldBe "arcevents:world_g36"
+            scopePreviewItemIdentity(plugin) { itemsAdderCustomData("retired", "old_item") }(native) shouldBe null
+            metaReads shouldBe 0
+            verify(exactly = 1) { ordinary.persistentDataContainer }
+            verify(exactly = 2) { native.persistentDataContainer }
+        }
     }
 
     "optional ItemsAdder absence uses native identity and leaves listener discovery usable" {

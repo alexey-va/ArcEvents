@@ -26,7 +26,7 @@ internal fun scopePreviewItemIdentity(
     val apiIdentity = if (present) ItemsAdderScopeIdentity()::identity else null
     val nativeGunKey = NamespacedKey(plugin, "world_firearm")
     return { item ->
-        val native = item.itemMeta?.persistentDataContainer?.get(nativeGunKey, PersistentDataType.STRING)
+        val native = item.persistentDataContainer.get(nativeGunKey, PersistentDataType.STRING)
             ?.let { "arcevents:world_${it.lowercase()}" }?.takeIf { it in packedFirearms }
         // Loaded vendor items also carry world_firearm. A retired vendor must not become a native item.
         if (native == null && apiIdentity != null && plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) {

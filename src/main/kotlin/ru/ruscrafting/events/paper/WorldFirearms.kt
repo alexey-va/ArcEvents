@@ -193,7 +193,7 @@ class WorldFirearms(
     }
 
     private fun firearmId(item: ItemStack?): FirearmId? {
-        if (item == null || item.isEmpty || item.itemMeta.persistentDataContainer.has(eventItemKey)) return null
+        if (item == null || item.isEmpty || item.persistentDataContainer.has(eventItemKey)) return null
         return scopePreviewFirearm(itemIdentity(item))
     }
 

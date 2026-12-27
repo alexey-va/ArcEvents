@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import io.papermc.paper.event.player.PlayerArmSwingEvent
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
@@ -610,6 +611,19 @@ class WorldFirearmsTest : FunSpec({
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
             f.vanillaReserve() shouldBe 0
+        }
+    }
+
+    test("world preview rejects event weapons without copying item metadata") {
+        WorldFirearmFixture().use { f ->
+            val tagged = spyk(f.gun(loaded = 6).also { item ->
+                item.editMeta { meta ->
+                    meta.persistentDataContainer.set(f.eventItemKey, PersistentDataType.STRING, EventItemKind.FIREARM.name)
+                }
+            })
+            f.runtime.state(tagged) shouldBe null
+            verify(exactly = 0) { tagged.itemMeta }
+            verify(exactly = 1) { tagged.persistentDataContainer }
         }
     }
 
