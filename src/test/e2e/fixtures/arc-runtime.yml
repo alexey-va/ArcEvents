@@ -1,2 +1,2 @@
-# ArcEvents needs ARC's shared sidebar service while avoiding the full profile.
-profile: slimefun
+# ARC's full profile provides the shared sidebar used by ArcEvents.
+profile: full

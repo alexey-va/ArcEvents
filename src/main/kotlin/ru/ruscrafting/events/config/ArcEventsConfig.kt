@@ -399,7 +399,7 @@ class ArcEventsConfig(private val config: Config) {
     val network: NetworkSettings
         get() = NetworkSettings(
             enabled = config.bool("network.enabled", true),
-            allowedOrigins = config.stringList("network.allowed-origins", listOf("spawn", "survival", "parkour", "slimefun"))
+            allowedOrigins = config.stringList("network.allowed-origins", listOf("spawn", "survival", "parkour"))
                 .map(String::lowercase).toSet(),
             queueEntrySeconds = config.int("network.queue-entry-seconds", 300),
             reservationSeconds = config.int("network.reservation-seconds", 45),

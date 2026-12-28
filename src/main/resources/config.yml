@@ -13,7 +13,7 @@ player-state:
 
 network:
   enabled: true
-  allowed-origins: [spawn, survival, parkour, slimefun]
+  allowed-origins: [spawn, survival, parkour]
   queue-entry-seconds: 300
   reservation-seconds: 45
   heartbeat-seconds: 5

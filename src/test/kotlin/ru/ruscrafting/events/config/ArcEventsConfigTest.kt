@@ -685,34 +685,36 @@ class ArcEventsConfigTest : StringSpec({
         }
     }
 
-    "Slimefun relay profile preserves its identity and disabled arena when defaults merge" {
-        val root = Files.createTempDirectory("arcevents-slimefun-profile-")
+    "an existing relay without an allowlist receives the current production origins" {
+        val root = Files.createTempDirectory("arcevents-relay-origins-")
         try {
-            Files.copy(opsRoot().resolve("slimefun/configuration/plugins/ArcEvents/config.yml"), root.resolve("config.yml"))
+            Files.writeString(root.resolve("config.yml"), "server-id: survival\narena:\n  enabled: false\n")
             listOf(ArcEventsConfig.inspect(root), ArcEventsConfig.load(root)).forEach { config ->
-                config.serverId shouldBe "slimefun"
+                config.serverId shouldBe "survival"
                 config.hostServer shouldBe "parkour"
                 config.nodeMode shouldBe NodeMode.RELAY
                 config.playerStateMode shouldBe PlayerStateMode.PRESERVE
-                config.network.allowedOrigins shouldBe setOf("spawn", "survival", "parkour", "slimefun")
+                config.network.allowedOrigins shouldBe setOf("spawn", "survival", "parkour")
                 config.arenas.any { it.enabled } shouldBe false
-                config.packetChatIsolationEnabled shouldBe false
-                config.ui.lootDisplays shouldBe false
             }
         } finally {
             root.toFile().deleteRecursively()
         }
     }
 
-    "the host accepts every production relay as an origin for entry and return" {
+    "the host and production relays agree on the origins for entry and return" {
         val host = inspectProfile(opsRoot().resolve("parkour/plugins/ArcEvents"))
-        val relays = listOf("classic/plugins", "classic_survival/plugins", "slimefun/configuration/plugins")
-        for (path in relays) {
+        val relays = mapOf("classic/plugins" to "spawn", "classic_survival/plugins" to "survival")
+        val origins = setOf("spawn", "survival", "parkour")
+        host.serverId shouldBe "parkour"
+        host.network.allowedOrigins shouldBe origins
+        for ((path, serverId) in relays) {
             val relay = inspectProfile(opsRoot().resolve("$path/ArcEvents"))
+            relay.serverId shouldBe serverId
             relay.zombiesArenaEnabled shouldBe false
             relay.builderZombiesWorld shouldBe if (relay.serverId == "spawn") "builder_flat" else null
             relay.hostServer shouldBe host.serverId
-            (relay.serverId in host.network.allowedOrigins) shouldBe true
+            relay.network.allowedOrigins shouldBe origins
         }
     }
 
