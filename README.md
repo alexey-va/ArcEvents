@@ -883,6 +883,9 @@ with the pinned RedisEconomy provider. Run the relay with `build/plugwright`
 and the host with `ARC_EVENTS_E2E_HOST=1` and `build/plugwright-host`.
 Use the disposable Redis settings in [CI](.github/workflows/ci.yml). The
 host fixture defaults to port 16379 locally and uses 6379 in CI.
+For local runs, start `REDISCLI_AUTH=e2e-secret sh src/test/e2e/fixtures/arc-chat-glyph-catalog.sh`
+against the disposable ARC Redis on port 6379. The fixture keeps the glyph
+catalog available to ARC's full runtime profile throughout the suite.
 
 The three production locale mirrors are governed by the durable `arcevents`
 translation profile:

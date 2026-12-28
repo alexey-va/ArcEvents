@@ -114,8 +114,14 @@ jobs:
       - uses: alexey-va/arc-core/.github/actions/paper-e2e@8b0d13b7e1bfc5701f69816399229337054e17e1
         with:
           redis-economy: 'true'
-      - name: Configure disposable Redis credentials
-        run: docker exec "${{ job.services.redis.id }}" redis-cli CONFIG SET requirepass e2e-secret
+      - name: Configure disposable Redis and seed the ARC glyph catalog
+        env:
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: |
+          docker exec "$REDIS_CONTAINER" redis-cli CONFIG SET requirepass e2e-secret
+          docker cp src/test/e2e/fixtures/arc-chat-glyph-catalog.sh "$REDIS_CONTAINER:/tmp/arc-chat-glyph-catalog.sh"
+          docker exec -e REDISCLI_AUTH=e2e-secret "$REDIS_CONTAINER" sh /tmp/arc-chat-glyph-catalog.sh --once
+          docker exec -d -e REDISCLI_AUTH=e2e-secret "$REDIS_CONTAINER" sh /tmp/arc-chat-glyph-catalog.sh
       - name: Test ArcEvents on real Paper
         if: matrix.profile == 'standard'
         shell: bash
