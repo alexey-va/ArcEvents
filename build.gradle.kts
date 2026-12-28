@@ -144,16 +144,37 @@ val e2eArcJar = providers.gradleProperty("e2eArcJar").map { file(it) }
     .orElse(rootProject.file("build/paper-e2e/ARC.jar"))
 val e2eArcCoreJar = providers.gradleProperty("e2eArcCoreJar").map { file(it) }
     .orElse(rootProject.file("build/paper-e2e/ArcCore.jar"))
+val e2eCitizensJar = layout.buildDirectory.file("paper-e2e/Citizens-2.0.45-b4287.jar")
+val e2eCitizensSha256 = "35cbb4c4e987c149f7db4b38ef56452cf3887081d0475f275ac217e79555c3ce"
+
+fun File.sha256(): String =
+    MessageDigest.getInstance("SHA-256").digest(readBytes()).joinToString("") { "%02x".format(it) }
+
+// The pinned ARC full profile links its item lore listener to Citizens.
+val prepareE2eCitizens = tasks.register<Exec>("prepareE2eCitizens") {
+    val source = "https://ci.citizensnpcs.co/job/Citizens2/4287/artifact/dist/target/Citizens-2.0.45-b4287.jar"
+    val jar = e2eCitizensJar.get().asFile
+    inputs.property("source", source)
+    outputs.file(e2eCitizensJar)
+    onlyIf { !jar.isFile || jar.sha256() != e2eCitizensSha256 }
+    commandLine(
+        "curl", "-fsSL", "--retry", "3", "--connect-timeout", "15", "--max-time", "120",
+        "--create-dirs", "--remove-on-error", "--output", jar.absolutePath, source,
+    )
+}
 val e2eRedisEconomyJar = providers.gradleProperty("e2eRedisEconomyJar").map { file(it) }
 val verifyE2eProvider = tasks.register("verifyE2eProvider") {
-    description = "Verifies the standalone provider used by the isolated Paper fixture."
-    inputs.file(e2eArcCoreJar)
+    description = "Verifies the pinned providers used by the isolated Paper fixture."
+    dependsOn(prepareE2eCitizens)
+    inputs.files(e2eArcCoreJar, e2eCitizensJar)
     doLast {
-        val provider = e2eArcCoreJar.get()
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(provider.readBytes()).joinToString("") { "%02x".format(it) }
-        require(digest == "d1498779d74425d7569772d890e737e5f1139813effca7ad1693aba7d3984657") {
-            "ArcCore 0.1.33 fixture checksum mismatch: $digest"
+        val checksums = listOf(
+            e2eArcCoreJar.get() to "d1498779d74425d7569772d890e737e5f1139813effca7ad1693aba7d3984657",
+            e2eCitizensJar.get().asFile to e2eCitizensSha256,
+        )
+        for ((provider, expected) in checksums) {
+            val digest = provider.sha256()
+            require(digest == expected) { "${provider.name} fixture checksum mismatch: $digest" }
         }
     }
 }
@@ -189,6 +210,7 @@ plugwright {
         file("plugins/PacketEvents.jar", rootProject.file("build/paper-e2e/PacketEvents.jar"))
         file("plugins/ARC.jar", e2eArcJar.get())
         file("plugins/ArcCore.jar", e2eArcCoreJar.get())
+        file("plugins/Citizens.jar", e2eCitizensJar.get().asFile)
         e2eRedisEconomyJar.orNull?.let { file("plugins/rediseconomy-4.5.12.jar", it) }
         file("plugins/ARC/modules/runtime.yml", projectDir.resolve("src/test/e2e/fixtures/arc-runtime.yml"))
         file("plugins/ARC/modules/ops-http.yml", projectDir.resolve("src/test/e2e/fixtures/arc-ops-http.yml"))
