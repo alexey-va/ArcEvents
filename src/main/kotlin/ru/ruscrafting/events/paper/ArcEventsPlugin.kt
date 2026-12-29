@@ -286,6 +286,9 @@ open class ArcEventsPlugin : JavaPlugin() {
             network = coordinator
             lifecycle.own(coordinator)
             val markerRuntime = FirearmHitMarkers(lifecycle.tasks, logger).also { hitMarkers = it }
+            val protectedArena: (org.bukkit.Location) -> Boolean = { activeService.withinProtectedArena(it) }
+            val rockets = WorldRockets(rocketTerrain(this, settings.serverId, protectedArena), protectedArena)
+            server.pluginManager.registerEvents(rockets, this)
             val shotRuntime = FirearmShots(packetDisplays, { settings.ui.particles }, { settings.ui.sounds },
                 scopedModel = scopeRuntime::hasViewmodel, scopeZoom = scopeRuntime::projectedZoom,
                 soundPreset = coordinator::firearmSoundPreset,
@@ -298,7 +301,8 @@ open class ArcEventsPlugin : JavaPlugin() {
                 coverRange = { player, origin, direction, distance ->
                     activeService.zombiesAdventure(player)?.coverRange(origin, direction, distance) ?: distance
                 },
-                eventFeedback = { player -> activeService.isParticipant(player.uniqueId) || apocalypse?.isPlaying(player.uniqueId) == true })
+                worldRocket = rockets::detonate,
+                inEvent = { player -> activeService.isParticipant(player.uniqueId) || apocalypse?.isPlaying(player.uniqueId) == true })
             val nameplateRuntime = lifecycle.own(TttNameplateRuntime(
                 locale = locale,
                 statistics = coordinator::stats,

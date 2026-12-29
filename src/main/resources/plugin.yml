@@ -5,7 +5,7 @@ api-version: '1.21.11'
 authors: [RusCrafting]
 description: Cross-server custom events for RusCrafting
 depend: [ARC, packetevents]
-softdepend: [LuckPerms, WorldEdit, WorldGuard, ViaVersion, ItemsAdder]
+softdepend: [LuckPerms, WorldEdit, WorldGuard, Lands, Rebar, ViaVersion, ItemsAdder]
 commands:
   arcevents:
     description: RusCrafting events

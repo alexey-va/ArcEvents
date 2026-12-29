@@ -514,8 +514,22 @@ completing one turn every 40 blocks. Each four-block tick uses the same
 segment for collisions, the model and the fiery trail. An obstacle on a turn
 can catch the rocket even if the centre line is clear. On impact,
 native explosion particles bloom on the exposed surface alongside fire and smoke.
-The effect leaves blocks intact. The RPG explosion sounds at the point of
+The RPG explosion sounds at the point of
 impact with a 160-block falloff, so it remains audible at the 100-block flight limit.
+
+**RPG jump.** Fire the ordinary RPG-7 at the ground under your feet for a
+vertical launch (about 13.6 blocks in open air). Aim a block behind you to
+travel forward. A nearby exposed shooter takes up to one heart of direct
+damage outside Creative. The launch adds no fall distance above the takeoff
+point. A drop below it still counts. Walls block the impulse.
+
+On Survival the RPG also cuts a small crater in unclaimed terrain. The
+controller checks Lands by chunk, optional WorldGuard regions, protected
+features and the explosion event before changing blocks. A claim stays
+intact even for its owner. Missing protection stops terrain damage. The
+crater has no loot or XP. The shooter and other targets use separate damage
+paths, both evaluated against intact cover. Arena rounds, practice, grenades
+and other servers leave terrain intact.
 
 **Ordinary equipment.** The ItemsAdder category `gold_guns` includes the
 world supplies and melee items alongside the modern models. The two ammo

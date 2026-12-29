@@ -72,18 +72,19 @@ class FirearmShots(
     private val scopedModel: (UUID) -> Boolean = { false },
     private val scopeZoom: (UUID) -> Float? = { null },
     private val soundPreset: () -> FirearmSoundPreset = { FirearmSoundPreset.ORIGINAL },
-    private val eventFeedback: (Player) -> Boolean = { true },
+    private val inEvent: (Player) -> Boolean = { true },
     private val coverRange: (Player, Location, Vector, Double) -> Double = { _, _, _, distance -> distance },
     private val showHitMarker: (Player, Boolean, Boolean) -> Unit = { _, _, _ -> },
     private val animateShot: (Player, FirearmId) -> Unit = { _, _ -> },
     private val practiceViewers: (Player) -> (() -> List<Player>)? = { null },
+    private val worldRocket: (Player, Location) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private class Shot(
         val shooter: Player,
         val spec: FirearmSpec,
         val aiming: () -> Boolean,
         val soundKey: String,
-        val eventFeedback: Boolean,
+        val inEvent: Boolean,
         val viewers: (() -> List<Player>)?,
         val valid: () -> Boolean,
         val target: (Entity) -> Boolean,
@@ -184,7 +185,7 @@ class FirearmShots(
         if (reserved + count > MAX_BULLETS) return false
         val eye = shooter.eyeLocation
         if (!eye.world.isChunkLoaded(eye.blockX shr 4, eye.blockZ shr 4)) return false
-        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec), eventFeedback(shooter), practiceViewers(shooter),
+        val shot = Shot(shooter, spec, aiming, soundPreset().soundKey(spec), inEvent(shooter), practiceViewers(shooter),
             valid, target, headshotMultiplier, hit, afterFiring, if (burst == null) pattern.size else 1,
             tick + MAX_LIFETIME_TICKS + (burst?.let { (it.size - 1) * it.intervalTicks } ?: 0), burst)
         // Start the scheduler before accepting anything, so a scheduling failure cannot debit ammo.
@@ -241,7 +242,7 @@ class FirearmShots(
         while (blasts.isNotEmpty() && work < MAX_STEPS_PER_TICK && System.nanoTime() < deadline) {
             val blast = blasts.removeFirst()
             work++
-            val keep = try { authorized(blast.round.shot) && stepBlast(blast) } catch (failure: Exception) {
+            val keep = try { advanceBlast(blast) } catch (failure: Exception) {
                 fail(blast.round.shot, "blast", failure)
                 false
             }
@@ -458,7 +459,7 @@ class FirearmShots(
         direction.multiply(distance).add(orbit(travelled + distance)).subtract(orbit(travelled)).normalize()
     }
 
-    /** Controller-owned blast: no native explosion, terrain mutation, fire or protection bypass. */
+    /** One damage pass. A second native explosion would also hit protected entities and the shooter. */
     private fun detonate(round: Round, center: Vector) {
         val shot = round.shot
         val rocket = shot.spec.projectile == FirearmProjectile.ROCKET
@@ -478,6 +479,18 @@ class FirearmShots(
         round.blastReservations++
         reserved++
         blasts += Blast(round, center, radius, targets)
+    }
+
+    private fun advanceBlast(blast: Blast): Boolean {
+        val shot = blast.round.shot
+        if (!authorized(shot)) return false
+        if (stepBlast(blast)) return true
+        // Finish exposure rays against intact cover, including the empty-target case.
+        if (shot.spec.projectile == FirearmProjectile.ROCKET && shot.viewers == null &&
+            !shot.inEvent && !inEvent(shot.shooter)) {
+            worldRocket(shot.shooter, blast.center.toLocation(shot.world))
+        }
+        return false
     }
 
     private fun stepBlast(blast: Blast): Boolean {
@@ -650,7 +663,7 @@ class FirearmShots(
             val pitch = if (rapidRepeat) shot.profile.pitch * Random.nextDouble(.97, 1.03).toFloat() else shot.profile.pitch
             // Only the shooter should carry the sound away from the muzzle. Other clients may
             // be within earshot but too far away to track the entity.
-            val volume = if (shot.eventFeedback) shot.profile.muzzle.eventSoundRange / 16f else shot.profile.volume
+            val volume = if (shot.inEvent) shot.profile.muzzle.eventSoundRange / 16f else shot.profile.volume
             shot.shooter.playSound(shot.shooter, shot.soundKey, SoundCategory.PLAYERS, volume, pitch)
             val range = 16.0 * volume
             for (listener in viewers ?: shot.world.players) {

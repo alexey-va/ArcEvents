@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.14.44"
+version = "0.14.45"
 description = "Cross-server custom events for RusCrafting"
 
 val packetEventsVersion = "2.15.1"
@@ -24,7 +24,10 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://maven.enginehub.org/repo/")
     maven("https://repo.codemc.io/repository/maven-public/")
-    maven("https://jitpack.io") { content { includeModule("com.github.LoneDev6", "api-itemsadder") } }
+    maven("https://jitpack.io") { content {
+        includeModule("com.github.LoneDev6", "api-itemsadder")
+        includeModule("com.github.angeschossen", "LandsAPI")
+    } }
 }
 
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
@@ -51,6 +54,8 @@ dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
     compileOnly("com.sk89q.worldedit:worldedit-bukkit:$worldEditVersion")
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.16")
+    compileOnly("com.github.angeschossen:LandsAPI:7.25.4")
+    compileOnly("io.github.pylonmc:rebar:0.48.0-26.3") { isTransitive = false }
     compileOnly("com.github.retrooper:packetevents-spigot:$packetEventsVersion") { exclude(group = "io.netty") }
     compileOnly("net.luckperms:api:5.5")
     compileOnly("com.github.LoneDev6:api-itemsadder:3.6.1") { isTransitive = false }
@@ -59,6 +64,7 @@ dependencies {
     testImplementation("io.kotest:kotest-assertions-core:6.0.7")
     testImplementation("io.mockk:mockk:1.14.7")
     testImplementation("com.sk89q.worldedit:worldedit-core:7.4.6")
+    testImplementation("com.github.angeschossen:LandsAPI:7.25.4")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:$arcCoreVersion")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-api:$arcCoreVersion")
     testImplementation(dungeonsApi)

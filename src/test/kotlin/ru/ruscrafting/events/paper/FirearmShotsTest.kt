@@ -83,6 +83,25 @@ class FirearmShotsTest : StringSpec({
         }
     }
 
+    "only an ordinary RPG applies a world blast, once, even with no other targets" {
+        for (case in listOf("feet", "match", "practice", "expired", "grenade", "new-event")) withShotFixture { f ->
+            val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
+            val rocket = packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)
+            every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
+            val floor = mockk<Block>(relaxed = true)
+            f.aimAtPlane(f.player.location.toVector(), BlockFace.UP) { RayTraceResult(it, floor, BlockFace.UP) }
+            if (case == "practice") f.practiceViewers = { listOf(f.player) }
+            f.eventFeedback = case == "match"
+            f.fire(if (case == "grenade") rocket.copy(projectile = FirearmProjectile.GRENADE) else rocket) shouldBe true
+            if (case == "expired") f.valid = false
+            f.eventFeedback = case == "new-event"
+            f.until { f.scheduler.timerCount() == 0 }
+            f.rockets.size shouldBe if (case == "feet") 1 else 0
+            if (case == "feet") (f.rockets.single().distance(f.player.location) < .1) shouldBe true
+            f.hits.size shouldBe 0
+        }
+    }
+
     "the packed rocket leaves its wake and detonates once on the exposed wall or ground face" {
         for ((face, z) in listOf(BlockFace.NORTH to 19.0, BlockFace.UP to 14.0, BlockFace.NORTH to 80.0)) withShotFixture { f ->
             f.enableVisuals()
@@ -1548,10 +1567,11 @@ private class ShotFixture(val scheduler: TestTaskScheduler) : AutoCloseable {
     private var mockedBukkit = false
     val animations = mutableListOf<Pair<Int, FirearmId>>()
     val markers = mutableListOf<Triple<Player, Boolean, Boolean>>()
+    val rockets = mutableListOf<Location>()
     val shots = FirearmShots(displays, { particlesEnabled }, { soundsEnabled }, { scopedViewmodel }, { zoom }, { preset }, { eventFeedback },
         showHitMarker = { player, critical, lethal -> markers += Triple(player, critical, lethal) },
         animateShot = { _, id -> animations += tick to id },
-        practiceViewers = { practiceViewers })
+        practiceViewers = { practiceViewers }, worldRocket = { _, at -> rockets.add(at) })
     val spec: FirearmSpec = TttFirearmCatalog.specs.getValue(FirearmId.VSS_VINTOREZ).copy(spreadDegrees = 0.0)
     var eye = Location(world, 0.0, 64.0, 0.0)
     var valid = true
