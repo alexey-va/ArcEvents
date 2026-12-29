@@ -243,7 +243,7 @@ async function sourceContainer(admin,player,marker) {
   await teleport(admin,player,marker.x+.5,marker.y+1,marker.z+.5);
   const at=new Vec3(marker.x,marker.y,marker.z);
   await until(()=>['chest','barrel','trapped_chest'].includes(player.bot.blockAt(at)?.name),'Source loot container block did not arrive');
-  return player.bot.openContainer(player.bot.blockAt(at));
+  return openAfterSourceCheckpoint(player,player.bot.blockAt(at));
 }
 async function openAfterSourceCheckpoint(player,block) {
   const {bot}=player;
