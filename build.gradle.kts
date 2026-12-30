@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.14.45"
+version = "0.14.46"
 description = "Cross-server custom events for RusCrafting"
 
 val packetEventsVersion = "2.15.1"

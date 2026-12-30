@@ -22,16 +22,17 @@ import java.util.UUID
 class WorldRocketsTest : FunSpec({
     test("aim at feet for height, behind for travel, with falloff and a horizontal speed cap") {
         val direct = requireNotNull(rocketImpulse(Vector(0.0, -.06, 0.0), Vector()))
-        direct shouldBe Vector(0.0, 1.6, 0.0)
+        direct shouldBe Vector(0.0, 2.39, 0.0)
         var height = 0.0
         var velocity = direct.y
         while (velocity > 0) {
             height += velocity
             velocity = (velocity - .08) * .98
         }
-        height shouldBe (13.59 plusOrMinus .01)
+        height shouldBe (27.14 plusOrMinus .01)
         val angled = requireNotNull(rocketImpulse(Vector(0, 0, 1), Vector(0.0, -.4, .2)))
-        (angled.z > 1 && angled.y in 1.2..1.4) shouldBe true
+        angled.z shouldBe (1.224 plusOrMinus .001)
+        angled.y shouldBe (direct.y * .8 plusOrMinus .001)
         rocketImpulse(Vector(1, 0, 0), Vector(10, 0, 0))!!.x shouldBe (1.55 plusOrMinus .001)
         rocketImpulse(Vector(0, -1, 0), Vector()) shouldBe null
         rocketImpulse(Vector(0, 0, 3), Vector()) shouldBe null
@@ -58,13 +59,15 @@ class WorldRocketsTest : FunSpec({
         val rockets = WorldRockets({ _, _ -> craters++ }, { false })
         rockets.detonate(player, feet.clone().add(0.0, .06, 0.0))
         verify(exactly = 1) { player.damage(2.0) }
-        verify(exactly = 1) { player.velocity = Vector(0.0, 1.6, 0.0) }
+        verify(exactly = 1) { player.velocity = Vector(0.0, 2.39, 0.0) }
         craters shouldBe 1
         fun descend(from: Double): Float {
             falls = 12f
             rockets.move(PlayerMoveEvent(player, Location(world, .5, from, .5), Location(world, .5, from - .6, .5)))
             return falls
         }
+        // A full-height jump crosses takeoff level on tick 53.
+        every { player.ticksLived } returns 153
         descend(65.5) shouldBe 0f
         descend(59.0) shouldBe 6f
         rockets.teleport(PlayerTeleportEvent(player, feet, feet.clone().add(0.0, 8.0, 0.0)))

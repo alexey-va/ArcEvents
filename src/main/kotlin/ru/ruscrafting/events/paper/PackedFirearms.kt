@@ -48,7 +48,8 @@ internal val packedFirearms: Map<String, PackedFirearm> = buildMap {
     gold("gold_vsk", PackedFirearm(FirearmId.VSS_VINTOREZ, magazine = 20, damage = 7.0, range = 70.0, cooldown = 7))
     gold("gold_m79", PackedFirearm(FirearmId.HAND_CANNON, magazine = 1, range = 64.0, reload = 54, projectile = FirearmProjectile.GRENADE))
     gold("gold_rg_6", PackedFirearm(FirearmId.HAND_CANNON, magazine = 6, damage = 12.0, range = 55.0, cooldown = 24, reload = 70, projectile = FirearmProjectile.GRENADE))
-    gold("gold_rpg_7", PackedFirearm(FirearmId.HAND_CANNON, magazine = 1, damage = 20.0, range = 100.0, cooldown = 40, reload = 80, projectile = FirearmProjectile.ROCKET))
+    gold("gold_rpg_7", PackedFirearm(FirearmId.HAND_CANNON, magazine = 1, damage = 20.0, range = 100.0,
+        cooldown = 40, reload = 40, projectile = FirearmProjectile.ROCKET))
 }
 
 internal fun packedScopeTarget(identity: String, slot: Int): FirearmScopeTarget? = packedFirearms[identity]?.let {

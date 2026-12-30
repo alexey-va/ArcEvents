@@ -518,8 +518,9 @@ The RPG explosion sounds at the point of
 impact with a 160-block falloff, so it remains audible at the 100-block flight limit.
 
 **RPG jump.** Fire the ordinary RPG-7 at the ground under your feet for a
-vertical launch (about 13.6 blocks in open air). Aim a block behind you to
-travel forward. A nearby exposed shooter takes up to one heart of direct
+vertical launch (about 27 blocks in open air). Aim a block behind you to
+travel forward. Both manual and automatic reloads take 40 ticks (two seconds
+at 20 TPS). A nearby exposed shooter takes up to one heart of direct
 damage outside Creative. The launch adds no fall distance above the takeoff
 point. A drop below it still counts. Walls block the impulse.
 

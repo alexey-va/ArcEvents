@@ -82,5 +82,6 @@ internal fun rocketImpulse(offset: Vector, movement: Vector): Vector? {
     val vx = movement.x + offset.x * horizontal
     val vz = movement.z + offset.z * horizontal
     val scale = 1.55 / maxOf(1.55, hypot(vx, vz))
-    return Vector(vx * scale, maxOf(movement.y, 1.6 * force), vz * scale)
+    // At vanilla gravity and drag, 2.39 blocks/tick reaches a 27-block apex.
+    return Vector(vx * scale, maxOf(movement.y, 2.39 * force), vz * scale)
 }

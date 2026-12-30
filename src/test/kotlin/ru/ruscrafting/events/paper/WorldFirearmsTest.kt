@@ -291,6 +291,33 @@ class WorldFirearmsTest : FunSpec({
         }
     }
 
+    for ((identity, reloadTicks) in listOf("gold_guns:gold_rpg_7" to 40L, "gold_guns:gold_m79" to 54L)) {
+        test("$identity can fire again on automatic reload tick $reloadTicks") {
+            WorldFirearmFixture().use { f ->
+                val inventory = f.player.inventory
+                inventory.setItemInMainHand(f.gun(identity, 1))
+                inventory.setItem(10, f.firearms.worldAmmunition(f.player, 1))
+                f.click() shouldBe true
+                f.accepted.single().afterFiring(true)
+
+                f.advance(reloadTicks - 1)
+                f.runtime.ammoHudState(f.player)?.reloading shouldBe true
+                f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
+                inventory.getItem(10)?.amount shouldBe 1
+                f.click() shouldBe true
+                f.accepted.size shouldBe 1
+
+                f.advance(1)
+                f.runtime.ammoHudState(f.player)?.reloading shouldBe false
+                f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 1
+                inventory.getItem(10) shouldBe null
+                f.click() shouldBe true
+                f.accepted.size shouldBe 2
+                f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
+            }
+        }
+    }
+
     test("textured rounds and legacy nuggets combine while match reserve and renamed paper stay isolated") {
         WorldFirearmFixture().use { f ->
             f.player.inventory.setItemInMainHand(f.gun(loaded = 0))

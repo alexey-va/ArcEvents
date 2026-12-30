@@ -87,6 +87,7 @@ class FirearmShotsTest : StringSpec({
         for (case in listOf("feet", "match", "practice", "expired", "grenade", "new-event")) withShotFixture { f ->
             val packed = packedFirearms.getValue("gold_guns:gold_rpg_7")
             val rocket = packed.spec(TttFirearmCatalog.specs.getValue(packed.profile)).copy(spreadDegrees = 0.0)
+            rocket.damagePerPellet shouldBe 20.0
             every { f.world.getNearbyEntities(any<Location>(), any<Double>(), any<Double>(), any<Double>()) } returns emptyList()
             val floor = mockk<Block>(relaxed = true)
             f.aimAtPlane(f.player.location.toVector(), BlockFace.UP) { RayTraceResult(it, floor, BlockFace.UP) }
