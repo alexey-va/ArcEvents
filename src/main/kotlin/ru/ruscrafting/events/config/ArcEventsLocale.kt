@@ -137,6 +137,9 @@ class ArcEventsLocale(
             "weapon.sound-selection", "weapon.sound-usage",
             "weapon.ammo-hud-count", "weapon.ammo-hud-reserve", "weapon.ammo-hud-creative",
             "weapon.ammo-hud-controls", "weapon.ammo-hud-reload", "weapon.ammo-hud-empty",
+            "weapon.box-light", "weapon.box-heavy", "weapon.box-launcher", "weapon.box-space",
+            "weapon.need-box-light", "weapon.need-box-heavy", "weapon.need-box-launcher",
+            "weapon.expedition-no-ammo", "weapon.expedition-ammo-name",
             "roster.status.alive", "roster.status.missing", "roster.status.confirmed_dead", "roster.role-hidden",
             "report.item-name", "report.ready", "report.unavailable", "report.winner-innocents",
             "shop.bought", "shop.insufficient", "shop.unavailable", "team.message",
@@ -245,6 +248,7 @@ class ArcEventsLocale(
         } + FirearmRarity.entries.map { rarity -> "weapon.rarity.${rarity.name.lowercase()}" }
 
         val REQUIRED_LISTS = setOf(
+            "weapon.box-lore", "weapon.expedition-ammo-lore",
             "zombies.builder-guide.admin", "zombies.builder-guide.join", "zombies.builder-guide.ready",
             "zombies.builder-guide.resources",
             "zombies.field.kit-lore",

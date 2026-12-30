@@ -486,10 +486,24 @@ the full added offset on release, preserving independent mouse movement.
 Older clients omit camera recoil. Native armour and hurt immunity remain.
 
 Ordinary-world guns use LMB to fire, RMB to aim and F to reload. A new
-magazine starts empty. Craft one ordinary iron nugget into one textured cartridge;
-one cartridge loads one round. Legacy plain nuggets remain accepted1:1. Match ammo
-and custom nuggets do not qualify. The recipe uses an exact vanilla ingredient,
-and is removed with the plugin generation. Real gun items use Minecraft's native
+magazine starts empty. Automatic and manual reload draw from compatible
+boxes in the inventory. Each round transferred costs one charge. The three
+shapeless recipes take exact vanilla iron ingredients.
+
+| Box | Rounds | Ingredients | Weapons |
+| --- | ---: | --- | --- |
+| Light | 24 | 2 ingots and 6 nuggets | Five-seveN, G36, AEK-971, RPL-20 |
+| Heavy | 12 | 1 ingot and 3 nuggets | ARX200, G3A3, M1 Garand, McMillan, VSS, VSK, TOZ-34, Vepr-12 |
+| Launcher | 6 | 6 nuggets | RPG-7, RG-6, M79 |
+
+Full boxes stack. An opened box occupies one slot and shows its remaining
+charges in the lore and durability bar. Reload spends smaller reserves first
+and leaves the inventory and magazine unchanged if the remainder cannot fit.
+Empty boxes disappear. Previously issued cartridges retain one light round
+each. Plain nuggets cannot reload an ordinary gun. Expeditions keep their
+own supply rules. Match inventories stay separate.
+
+Real gun items use Minecraft's native
 maximum stack size of one. Previously issued stacks are split into available
 storage slots, preserving each item's metadata and magazine. If inventory is
 full, remaining legacy guns stay in their original stack until space is freed;
@@ -505,7 +519,7 @@ Returning to Survival or Adventure restores the unchanged magazine rules.
 In Creative, F may play a cosmetic reload; LMB interrupts it immediately and
 fires without spending ammunition. It does not impose a reload requirement.
 
-ArcEvents recognizes 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. Publish the sight models and the two ammunition textures with the plugin. Ordinary cartridges use `PAPER/24801`. Match reserve uses `PAPER/24802`.
+ArcEvents recognizes 15 `gold_guns` items. Their identities and class profiles come from `PackedFirearms`. The event catalog contains twelve models. GunGame and Crown Hunt share a rotation of nine. The box models use `PAPER/24802`, `24813` and `24814`. Keep `24801` for legacy cartridges. Match reserves share the light box artwork and carry their own event identity.
 
 Accepted hits briefly show a white marker, or an orange marker for a critical
 hit with a bonus. The world rocket flies straight for eight blocks and then spirals around
@@ -533,9 +547,9 @@ paths, both evaluated against intact cover. Arena rounds, practice, grenades
 and other servers leave terrain intact.
 
 **Ordinary equipment.** The ItemsAdder category `gold_guns` includes the
-world supplies and melee items alongside the modern models. The two ammo
-items are separate from match reserves. Use a box to unpack 24 ordinary
-rounds. Right-click with a comet, crystal, smoke or frag grenade or fishing
+world supplies and melee items alongside the modern models. Ammo boxes
+stay in the inventory during reload. Right-click with a comet, crystal,
+smoke or frag grenade or fishing
 dynamite. Each kind has at most one active scene per player. Creative keeps
 the gadget. Other game modes spend one after a successful start. The
 five-second smoke cloud is visual. Other effects respect arena isolation,

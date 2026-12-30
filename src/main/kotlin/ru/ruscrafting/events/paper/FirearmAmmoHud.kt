@@ -17,6 +17,7 @@ internal data class FirearmAmmoHudState(
     val zoom: Float = 1f,
     val burstSize: Int? = null,
     val reloadProgress: Double? = null,
+    val ammoBox: AmmoBox? = null,
 ) {
     init {
         require(capacity in 1..64 && loaded in 0..capacity)
@@ -63,7 +64,7 @@ internal fun firearmAmmoHudText(
             output.append(Component.text("■".repeat(RELOAD_STEPS - filled), TextColor.color(0x61778B)))
         }
         !state.creative && state.loaded == 0 && state.reserve == 0 ->
-            output.append(localized("weapon.ammo-hud-empty", emptyMap()))
+            output.append(localized(state.ammoBox?.let { "weapon.need-box-${it.key}" } ?: "weapon.ammo-hud-empty", emptyMap()))
         else -> {
             val burst = state.burstSize?.let {
                 localized("weapon.settings.hud-count", mapOf("rounds" to Component.text(it)))

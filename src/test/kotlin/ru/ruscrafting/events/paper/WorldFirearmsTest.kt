@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import io.papermc.paper.datacomponent.DataComponentTypes
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -25,6 +26,8 @@ import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.RecipeChoice
+import org.bukkit.inventory.meta.Damageable
 import org.bukkit.persistence.PersistentDataType
 import ru.arc.config.ConfigManager
 import ru.arc.core.PaperArcRuntime
@@ -41,62 +44,49 @@ import java.nio.file.Files
 import java.util.UUID
 
 class WorldFirearmsTest : FunSpec({
-    test("ordinary catalog boxes unpack in hand and event boxes cannot be redeemed") {
+    test("right clicks leave catalog ammo box stacks intact in either hand") {
         WorldFirearmFixture().use { f ->
-            val box = f.supply("arc:firearm_ammo_box")
-            f.player.inventory.setItemInMainHand(box)
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR, EquipmentSlot.OFF_HAND)) shouldBe false
-            f.actionsAllowed = false
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
-            f.player.inventory.itemInMainHand shouldBe box
-            f.actionsAllowed = true
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
-            f.firearms.isWorldAmmunition(f.player.inventory.itemInMainHand) shouldBe true
-            f.player.inventory.itemInMainHand.amount shouldBe 24
-            val tagged = box.clone().also { it.editMeta { meta ->
-                meta.persistentDataContainer.set(f.eventItemKey, PersistentDataType.STRING, EventItemKind.AMMUNITION.name)
-            } }
-            f.player.inventory.setItemInMainHand(tagged)
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe false
-            f.player.inventory.itemInMainHand shouldBe tagged
+            val inventory = f.player.inventory
+            for (catalogBox in AMMO_BOXES.values) {
+                val box = f.supply(catalogBox.identity, 2)
+                inventory.setItemInMainHand(box.clone())
+                inventory.setItemInOffHand(box.clone())
+                for (hand in listOf(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND)) {
+                    f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR, hand)) shouldBe false
+                }
+                inventory.itemInMainHand shouldBe box
+                inventory.itemInOffHand shouldBe box
+                inventory.storageContents.filterNotNull().filterNot { it.isEmpty } shouldBe listOf(box)
+            }
         }
     }
 
-    test("a full bag keeps a stacked box and an empty slot accepts one unpacked box") {
+    test("splitting stacked ammo boxes keeps both boxes and the magazine intact until there is room") {
         WorldFirearmFixture().use { f ->
             val inventory = f.player.inventory
             inventory.storageContents = Array(36) { ItemStack.of(Material.STONE) }
-            val boxes = f.supply("arc:firearm_ammo_box", 2)
-            inventory.setItemInMainHand(boxes)
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
-            inventory.itemInMainHand.amount shouldBe 2
+            val boxes = f.supply("arc:firearm_ammo_box_heavy", 2)
+            inventory.setItemInMainHand(f.gun(loaded = 2))
+            inventory.setItem(9, boxes.clone())
+            val before = inventory.storageContents.map { it?.clone() }
+
+            f.reload() shouldBe true
+            f.advance(f.reloadTicks)
+            inventory.storageContents.toList() shouldBe before
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 24
+
             inventory.clear(11)
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR)) shouldBe true
-            inventory.itemInMainHand.amount shouldBe 1
-            f.firearms.isWorldAmmunition(inventory.getItem(11)!!) shouldBe true
-            inventory.getItem(11)!!.amount shouldBe 24
-        }
-    }
-
-    test("an ammo box fills compatible slots atomically and creative keeps the box") {
-        WorldFirearmFixture().use { f ->
-            val inventory = f.player.inventory
-            inventory.storageContents = Array(36) { ItemStack.of(Material.STONE) }
-            inventory.setItemInMainHand(f.supply("arc:firearm_ammo_box", 2))
-            inventory.setItem(9, f.firearms.worldAmmunition(f.player, 41))
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
-            inventory.itemInMainHand.amount shouldBe 2
-            inventory.getItem(9)!!.amount shouldBe 41
-            inventory.setItem(10, f.firearms.worldAmmunition(f.player, 63))
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
-            inventory.itemInMainHand.amount shouldBe 1
-            inventory.getItem(9)!!.amount shouldBe 64
-            inventory.getItem(10)!!.amount shouldBe 64
-            f.player.gameMode = GameMode.CREATIVE
-            inventory.setItem(9, f.firearms.worldAmmunition(f.player, 40))
-            f.runtime.interact(f.interaction(Action.RIGHT_CLICK_AIR))
-            inventory.itemInMainHand.amount shouldBe 1
-            inventory.getItem(9)!!.amount shouldBe 64
+            f.reload() shouldBe true
+            f.advance(f.reloadTicks)
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 6
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 20
+            val full = boxes.asOne()
+            val remainingBoxes = listOfNotNull(inventory.getItem(9), inventory.getItem(11))
+            remainingBoxes.size shouldBe 2
+            remainingBoxes.count { it == full } shouldBe 1
+            val partial = remainingBoxes.single { it != full }
+            partial.amount shouldBe 1
+            f.firearms.boxRounds(partial) shouldBe 8
         }
     }
 
@@ -228,14 +218,14 @@ class WorldFirearmsTest : FunSpec({
             val base = f.firearms.spec(FirearmId.RPL_20)
             f.player.gameMode = GameMode.CREATIVE
             f.player.inventory.setItemInMainHand(f.firearms.setBurst(f.gun(WORLD_GUN_IDS.getValue(base.id), 0), base, 48))
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 12))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.LIGHT, 12))
             f.click()
             val (_, burst, complete) = f.bursts.single()
             burst.size shouldBe 48
             repeat(48) { burst.takeRound() shouldBe true }
             complete(true)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-            f.vanillaReserve() shouldBe 12
+            f.nativeBoxReserve() shouldBe 12
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
         }
     }
@@ -246,46 +236,70 @@ class WorldFirearmsTest : FunSpec({
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 1
             f.click() shouldBe true
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-            f.player.inventory.setItem(10, f.firearms.worldAmmunition(f.player, 6))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.LIGHT, 6))
             f.reload() shouldBe true
             f.advance(f.firearms.spec(FirearmId.FIVE_SEVEN).reloadTicks.toLong())
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
         }
     }
-    test("ammunition recipe exchanges one plain nugget and is removed with its generation") {
+    test("the three ammo box recipes use exact iron ingredients and are removed with their generation") {
         WorldFirearmFixture().use { f ->
-            val key = f.ammoRecipe().use { recipe ->
-                recipe.recipe.result.amount shouldBe 1
-                f.firearms.isWorldAmmunition(recipe.recipe.result) shouldBe true
-                val ingredient = recipe.recipe.choiceList.single()
-                ingredient.test(ItemStack.of(Material.IRON_NUGGET)) shouldBe true
-                ingredient.test(f.firearms.worldAmmunition(f.player, 1)) shouldBe false
-                ingredient.test(ItemStack.of(Material.IRON_NUGGET).also { item ->
-                    item.editMeta { it.displayName(Component.text("Custom nugget")) }
-                }) shouldBe false
-                recipe.recipe.key
+            val ingredientsByCapacity = mapOf(
+                24 to mapOf(Material.IRON_INGOT to 2, Material.IRON_NUGGET to 6),
+                12 to mapOf(Material.IRON_INGOT to 1, Material.IRON_NUGGET to 3),
+                6 to mapOf(Material.IRON_NUGGET to 6),
+            )
+            val keys = f.ammoRecipe().use { generation ->
+                generation.recipes.size shouldBe ingredientsByCapacity.size
+                generation.recipes.map { f.firearms.boxRounds(it.result) }.toSet() shouldBe ingredientsByCapacity.keys
+                generation.recipes.map { recipe ->
+                    recipe.result.amount shouldBe 1
+                    val capacity = requireNotNull(f.firearms.boxRounds(recipe.result))
+                    val ingredients = recipe.choiceList.map { choice ->
+                        val material = (choice as RecipeChoice.ExactChoice).choices.single().type
+                        choice.test(ItemStack.of(material)) shouldBe true
+                        choice.test(ItemStack.of(material).also { item ->
+                            item.editMeta { it.displayName(Component.text("Custom iron")) }
+                        }) shouldBe false
+                        material
+                    }.groupingBy { it }.eachCount()
+                    ingredients shouldBe ingredientsByCapacity.getValue(capacity)
+                    f.paper.server.getRecipe(recipe.key)?.result shouldBe recipe.result
+                    recipe.key
+                }
             }
-            f.paper.server.getRecipe(key) shouldBe null
+            keys.forEach { f.paper.server.getRecipe(it) shouldBe null }
         }
     }
 
-    test("every packed firearm reloads its own magazine and retains its vendor identity") {
+    test("every packed firearm uses its own box type and retains its vendor identity") {
         WorldFirearmFixture().use { f ->
+            packedFirearms.keys shouldBe AMMO_KIND_BY_WEAPON.keys
+            val inventory = f.player.inventory
+            val boxSlots = AMMO_BOXES.keys.withIndex().associate { (index, kind) -> kind to (10 + index) }
             for ((identity, gun) in packedFirearms) {
+                val ammoKind = AMMO_KIND_BY_WEAPON.getValue(identity)
                 f.runtime.forget(f.player.uniqueId)
-                f.player.inventory.clear()
-                f.player.inventory.setItemInMainHand(f.gun(identity, 0))
-                f.player.inventory.setItem(10, f.firearms.worldAmmunition(f.player, 64))
+                inventory.clear()
+                inventory.setItemInMainHand(f.gun(identity, 0))
+                for ((kind, box) in AMMO_BOXES) {
+                    inventory.setItem(boxSlots.getValue(kind), f.supply(box.identity, 4))
+                }
+                val reserve = AMMO_BOXES.getValue(ammoKind).capacity * 4
+                f.runtime.ammoHudState(f.player)?.reserve shouldBe reserve
                 val spec = gun.spec(f.firearms.spec(gun.profile))
                 f.reload() shouldBe true
                 f.advance(spec.reloadTicks.toLong())
-                f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe spec.magazineSize
-                f.runtime.ammoHudState(f.player)?.reserve shouldBe 64 - spec.magazineSize
+                f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe spec.magazineSize
+                f.runtime.ammoHudState(f.player)?.reserve shouldBe reserve - spec.magazineSize
+                for ((kind, box) in AMMO_BOXES) {
+                    if (kind != ammoKind) inventory.getItem(boxSlots.getValue(kind)) shouldBe f.supply(box.identity, 4)
+                }
                 val before = f.accepted.size
                 f.click() shouldBe true
                 f.accepted.size shouldBe before + 1
                 f.accepted.last().spec shouldBe spec
-                f.player.inventory.itemInMainHand.itemMeta.persistentDataContainer
+                inventory.itemInMainHand.itemMeta.persistentDataContainer
                     .get(f.identityKey, PersistentDataType.STRING) shouldBe identity
             }
         }
@@ -296,21 +310,35 @@ class WorldFirearmsTest : FunSpec({
             WorldFirearmFixture().use { f ->
                 val inventory = f.player.inventory
                 inventory.setItemInMainHand(f.gun(identity, 1))
-                inventory.setItem(10, f.firearms.worldAmmunition(f.player, 1))
+                val boxes = f.supply("arc:firearm_ammo_box_launcher", 2)
+                inventory.setItem(10, boxes.clone())
                 f.click() shouldBe true
                 f.accepted.single().afterFiring(true)
 
                 f.advance(reloadTicks - 1)
                 f.runtime.ammoHudState(f.player)?.reloading shouldBe true
                 f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
-                inventory.getItem(10)?.amount shouldBe 1
+                inventory.getItem(10) shouldBe boxes
+                f.runtime.ammoHudState(f.player)?.reserve shouldBe 12
                 f.click() shouldBe true
                 f.accepted.size shouldBe 1
 
                 f.advance(1)
                 f.runtime.ammoHudState(f.player)?.reloading shouldBe false
                 f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 1
-                inventory.getItem(10) shouldBe null
+                f.runtime.ammoHudState(f.player)?.reserve shouldBe 11
+                val remainingBoxes = inventory.storageContents.filterIndexed { slot, item ->
+                    slot != inventory.heldItemSlot && item != null && !item.isEmpty
+                }
+                val full = boxes.asOne()
+                remainingBoxes.size shouldBe 2
+                remainingBoxes.count { it == full } shouldBe 1
+                val partial = requireNotNull(remainingBoxes.single { it != full })
+                f.firearms.boxRounds(partial) shouldBe 5
+                partial.amount shouldBe 1
+                partial.maxStackSize shouldBe 1
+                val durability = partial.itemMeta as Damageable
+                durability.maxDamage shouldBe 6
                 f.click() shouldBe true
                 f.accepted.size shouldBe 2
                 f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
@@ -318,21 +346,93 @@ class WorldFirearmsTest : FunSpec({
         }
     }
 
-    test("textured rounds and legacy nuggets combine while match reserve and renamed paper stay isolated") {
+    test("expedition supplies stay separate and changing inventory owners cancels a pending reload") {
         WorldFirearmFixture().use { f ->
-            f.player.inventory.setItemInMainHand(f.gun(loaded = 0))
-            f.player.inventory.setItem(10, f.firearms.worldAmmunition(f.player, 3))
-            f.player.inventory.setItem(11, ItemStack.of(Material.IRON_NUGGET, 2))
-            f.player.inventory.setItem(12, f.firearms.ammunition(f.player, "other-match", 64))
-            f.player.inventory.setItem(13, ItemStack.of(Material.PAPER, 64))
+            val inventory = f.player.inventory
+            inventory.setItemInMainHand(f.gun(loaded = 0))
+            inventory.setItem(10, f.firearms.worldAmmunition(f.player, 3))
+            inventory.setItem(11, ItemStack.of(Material.IRON_NUGGET, 2))
+            inventory.setItem(12, f.ammoBox(AmmoBox.HEAVY, 8))
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 8
+            f.reload()
+            f.expedition = true
+            f.advance(f.reloadTicks)
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 5
+            f.reload()
+            f.advance(f.reloadTicks)
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 5
+            f.nativeBoxReserve() shouldBe 8
+        }
+    }
+
+    test("each missing charge adds one point of visible damage to an opened box") {
+        WorldFirearmFixture().use { f ->
+            // MockBukkit drops custom data components on inventory copies. Check the original stack.
+            for (box in AmmoBox.entries) {
+                for (rounds in 1 until box.capacity) {
+                    val opened = f.ammoBox(box, rounds)
+                    opened.getData(DataComponentTypes.DAMAGE) shouldBe box.capacity - rounds
+                    (opened.itemMeta as Damageable).maxDamage shouldBe box.capacity
+                    f.firearms.boxRounds(opened) shouldBe rounds
+                }
+            }
+        }
+    }
+
+    test("a partially used launcher box runs out after exactly its remaining shots") {
+        WorldFirearmFixture().use { f ->
+            val inventory = f.player.inventory
+            inventory.setItemInMainHand(f.gun("gold_guns:gold_rpg_7", 0))
+            inventory.setItem(10, f.ammoBox(AmmoBox.LAUNCHER, 2))
+            inventory.setItem(11, f.ammoBox(AmmoBox.HEAVY, 5))
+            f.reload()
+            f.advance(40)
+            val last = requireNotNull(inventory.getItem(10))
+            (last.itemMeta as Damageable).maxDamage shouldBe 6
+            f.firearms.boxRounds(last) shouldBe 1
+            f.click()
+            f.accepted.single().afterFiring(true)
+            f.advance(40)
+            inventory.getItem(10) shouldBe null
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 0
+            f.nativeBoxReserve() shouldBe 5
+        }
+    }
+
+    test("legacy ammunition counts one to one for light weapons and ignores nuggets and tagged ammo") {
+        WorldFirearmFixture().use { f ->
+            val inventory = f.player.inventory
+            val ignored = mapOf(
+                12 to f.firearms.ammunition(f.player, "other-match", 64),
+                13 to ItemStack.of(Material.IRON_NUGGET, 2),
+                14 to ItemStack.of(Material.PAPER, 64),
+                15 to f.supply("arc:firearm_ammo_box").also { item ->
+                    item.editMeta { meta ->
+                        meta.persistentDataContainer.set(f.eventItemKey, PersistentDataType.STRING, EventItemKind.AMMUNITION.name)
+                    }
+                },
+            )
+            inventory.setItem(10, f.legacyAmmo(3))
+            inventory.setItem(11, f.supply("arc:firearm_ammo", 2))
+            ignored.forEach { (slot, item) -> inventory.setItem(slot, item.clone()) }
+
+            for (identity in listOf("gold_guns:gold_beretta_arx200", "gold_guns:gold_rpg_7")) {
+                inventory.setItemInMainHand(f.gun(identity, 0))
+                f.runtime.ammoHudState(f.player)?.reserve shouldBe 0
+                f.reload() shouldBe true
+                f.runtime.ammoHudState(f.player)?.reloading shouldBe false
+            }
+
+            val lightGun = FirearmId.FIVE_SEVEN
+            inventory.setItemInMainHand(f.gun(WORLD_GUN_IDS.getValue(lightGun), 0))
             f.runtime.ammoHudState(f.player)?.reserve shouldBe 5
             f.reload() shouldBe true
-            f.advance(f.reloadTicks)
-            f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 5
-            f.player.inventory.getItem(10) shouldBe null
-            f.player.inventory.getItem(11) shouldBe null
-            f.player.inventory.getItem(12)?.amount shouldBe 64
-            f.player.inventory.getItem(13)?.amount shouldBe 64
+            f.advance(f.firearms.spec(lightGun).reloadTicks.toLong())
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 5
+            inventory.getItem(10) shouldBe null
+            inventory.getItem(11) shouldBe null
+            ignored.forEach { (slot, item) -> inventory.getItem(slot) shouldBe item }
         }
     }
 
@@ -351,7 +451,7 @@ class WorldFirearmsTest : FunSpec({
                     f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe loaded
                     repeat(loaded) { f.bursts.last().second.takeRound() shouldBe true }
                     f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-                    f.vanillaReserve() shouldBe 0
+                    f.nativeBoxReserve() shouldBe 0
                 }
             }
             f.runtime.forget(f.player.uniqueId)
@@ -371,7 +471,7 @@ class WorldFirearmsTest : FunSpec({
             }
             try {
                 f.player.inventory.setItemInMainHand(f.gun(loaded = 1))
-                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 5))
+                f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 5))
                 f.reload() shouldBe true
                 f.reload() shouldBe true
                 f.click() shouldBe true
@@ -390,19 +490,19 @@ class WorldFirearmsTest : FunSpec({
         }
     }
 
-    test("an empty trigger starts one ordinary reload when vanilla reserve exists") {
+    test("an empty trigger starts one ordinary reload when a compatible ammo box is present") {
         WorldFirearmFixture().use { f ->
             f.player.inventory.setItemInMainHand(f.gun(loaded = 0))
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 8))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 8))
             f.click() shouldBe true
             f.runtime.ammoHudState(f.player)?.reloading shouldBe true
             f.click() shouldBe true
             f.accepted.size shouldBe 0
-            f.vanillaReserve() shouldBe 8
+            f.nativeBoxReserve() shouldBe 8
             verify(exactly = 1) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 2
+            f.nativeBoxReserve() shouldBe 2
         }
     }
 
@@ -410,22 +510,22 @@ class WorldFirearmsTest : FunSpec({
         WorldFirearmFixture().use { f ->
             val id = FirearmId.G36
             f.player.inventory.setItemInMainHand(f.gun(WORLD_GUN_IDS.getValue(id), 2))
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 7))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.LIGHT, 7))
             f.click() shouldBe true
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 2
             repeat(2) { f.bursts.single().second.takeRound() shouldBe true }
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-            f.vanillaReserve() shouldBe 7
+            f.nativeBoxReserve() shouldBe 7
             f.click() shouldBe true
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.accepted.single().afterFiring(true)
             f.accepted.single().afterFiring(true)
             verify(exactly = 0) { f.scopes.clear(f.player.uniqueId) }
             verify(exactly = 1) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
-            f.vanillaReserve() shouldBe 7
+            f.nativeBoxReserve() shouldBe 7
             f.advance(f.firearms.spec(id).reloadTicks.toLong())
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 7
-            f.vanillaReserve() shouldBe 0
+            f.nativeBoxReserve() shouldBe 0
         }
     }
 
@@ -448,14 +548,14 @@ class WorldFirearmsTest : FunSpec({
                 f.player.inventory.clear()
                 f.player.inventory.heldItemSlot = 0
                 f.player.inventory.setItemInMainHand(f.gun(loaded = 1))
-                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+                f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 6))
                 f.click() shouldBe true
                 val shot = f.accepted.last()
                 change()
                 shot.afterFiring(true)
                 f.advance(f.reloadTicks)
                 f.runtime.state(f.player.inventory.getItem(0))?.loaded shouldBe 0
-                f.vanillaReserve() shouldBe 6
+                f.nativeBoxReserve() shouldBe 6
             }
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.runtime.forget(f.player.uniqueId)
@@ -465,22 +565,22 @@ class WorldFirearmsTest : FunSpec({
             f.click() shouldBe true
             f.accepted.last().afterFiring(false)
             f.advance(f.reloadTicks)
-            f.vanillaReserve() shouldBe 6
+            f.nativeBoxReserve() shouldBe 6
             f.click() shouldBe true
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 0
+            f.nativeBoxReserve() shouldBe 0
         }
     }
 
     test("manual reload replaces a deferred auto reload and rejected admission never starts one") {
         WorldFirearmFixture().use { f ->
             f.player.inventory.setItemInMainHand(f.gun(loaded = 1))
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 8))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 8))
             f.admission = false
             f.click() shouldBe true
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 1
-            f.vanillaReserve() shouldBe 8
+            f.nativeBoxReserve() shouldBe 8
             f.accepted.size shouldBe 0
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
             f.admission = true
@@ -493,7 +593,7 @@ class WorldFirearmsTest : FunSpec({
             f.accepted.single().afterFiring(true)
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-            f.vanillaReserve() shouldBe 8
+            f.nativeBoxReserve() shouldBe 8
         }
     }
 
@@ -501,14 +601,14 @@ class WorldFirearmsTest : FunSpec({
         WorldFirearmFixture().use { f ->
             val gun = f.gun(WORLD_GUN_IDS.getValue(FirearmId.G36), 0)
             f.player.inventory.setItemInMainHand(gun)
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.LIGHT, 6))
             f.player.gameMode = GameMode.CREATIVE
             f.click() shouldBe true
             f.accepted.single().spec shouldBe f.firearms.spec(FirearmId.G36)
             f.accepted.single().afterFiring(true)
             f.advance(100)
             f.player.inventory.itemInMainHand shouldBe gun
-            f.vanillaReserve() shouldBe 6
+            f.nativeBoxReserve() shouldBe 6
             verify(exactly = 0) { f.scopes.animateReload(any(), any(), any(), any(), any()) }
         }
     }
@@ -518,22 +618,22 @@ class WorldFirearmsTest : FunSpec({
             val gun = f.gun(identity = WORLD_GUN_IDS.getValue(FirearmId.G36)).also { it.type = Material.PAPER }
             gun.maxStackSize shouldBe 64
             f.player.inventory.setItemInMainHand(gun)
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 4))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.LIGHT, 4))
             f.reload() shouldBe true
             f.player.inventory.itemInMainHand.maxStackSize shouldBe 1
             f.advance(f.firearms.spec(FirearmId.G36).reloadTicks.toLong())
             f.runtime.state(f.player.inventory.itemInMainHand) shouldBe WorldFirearmState(FirearmId.G36, 4)
-            f.vanillaReserve() shouldBe 0
+            f.nativeBoxReserve() shouldBe 0
         }
     }
 
     test("world hologram reads magazine authority and hides when firearm use is unavailable") {
         WorldFirearmFixture().use { f ->
             f.player.inventory.setItemInMainHand(f.gun(loaded = 3))
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 8))
-            f.runtime.ammoHudState(f.player) shouldBe FirearmAmmoHudState(3, 6, 8)
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 8))
+            f.runtime.ammoHudState(f.player) shouldBe FirearmAmmoHudState(3, 6, 8, ammoBox = AmmoBox.HEAVY)
             f.player.gameMode = GameMode.CREATIVE
-            f.runtime.ammoHudState(f.player) shouldBe FirearmAmmoHudState(3, 6, 8, creative = true)
+            f.runtime.ammoHudState(f.player) shouldBe FirearmAmmoHudState(3, 6, 8, creative = true, ammoBox = AmmoBox.HEAVY)
             f.actionsAllowed = false
             f.runtime.ammoHudState(f.player) shouldBe null
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 3
@@ -570,30 +670,36 @@ class WorldFirearmsTest : FunSpec({
         }
     }
 
-    test("reload spends only vanilla nuggets once and preserves the original IA metadata") {
+    test("reload takes started boxes before full boxes once and preserves the gun metadata") {
         WorldFirearmFixture().use { f ->
             val original = f.gun()
-            f.player.inventory.setItemInMainHand(original)
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 4))
-            f.player.inventory.setItem(12, ItemStack.of(Material.IRON_NUGGET, 4))
+            val inventory = f.player.inventory
+            val full = f.supply("arc:firearm_ammo_box_heavy")
+            inventory.setItemInMainHand(original)
+            inventory.setItem(9, full.clone())
+            inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 4))
+            inventory.setItem(12, f.ammoBox(AmmoBox.HEAVY, 4))
             val eventAmmo = f.firearms.ammunition(f.player, "event-match", 9)
             val renamed = ItemStack.of(Material.IRON_NUGGET, 64).also {
                 it.editMeta { meta -> meta.displayName(Component.text("Ammunition")) }
             }
-            f.player.inventory.setItem(11, eventAmmo)
-            f.player.inventory.setItem(13, renamed)
+            inventory.setItem(11, eventAmmo)
+            inventory.setItem(13, renamed)
 
             f.reload() shouldBe true
             f.reload() shouldBe true
-            f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-            f.vanillaReserve() shouldBe 8
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 0
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 20
             f.advance(f.reloadTicks)
 
-            f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 2
-            f.player.inventory.getItem(11) shouldBe eventAmmo
-            f.player.inventory.getItem(13) shouldBe renamed
-            val restored = f.player.inventory.itemInMainHand.clone().also { item ->
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 6
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 14
+            inventory.getItem(9) shouldBe full
+            val partial = listOfNotNull(inventory.getItem(10), inventory.getItem(12)).single()
+            f.firearms.boxRounds(partial) shouldBe 2
+            inventory.getItem(11) shouldBe eventAmmo
+            inventory.getItem(13) shouldBe renamed
+            val restored = inventory.itemInMainHand.clone().also { item ->
                 item.editMeta { meta ->
                     meta.persistentDataContainer.remove(f.firearmKey)
                     meta.persistentDataContainer.remove(f.loadedKey)
@@ -603,8 +709,8 @@ class WorldFirearmsTest : FunSpec({
             f.runtime.state(original)?.loaded shouldBe 0
             f.reload() shouldBe true
             f.advance(f.reloadTicks * 2)
-            f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 2
+            f.runtime.state(inventory.itemInMainHand)?.loaded shouldBe 6
+            f.runtime.ammoHudState(f.player)?.reserve shouldBe 14
         }
     }
 
@@ -624,12 +730,12 @@ class WorldFirearmsTest : FunSpec({
                 f.player.inventory.clear()
                 f.player.inventory.heldItemSlot = 0
                 f.player.inventory.setItemInMainHand(f.gun())
-                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+                f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 6))
                 f.reload() shouldBe true
                 change()
                 f.advance(f.reloadTicks)
                 f.runtime.state(f.player.inventory.getItem(0))?.loaded shouldBe 0
-                f.vanillaReserve() shouldBe 6
+                f.nativeBoxReserve() shouldBe 6
             }
             f.actionsAllowed = true
             f.player.teleport(Location(f.world, 0.0, 64.0, 0.0))
@@ -637,7 +743,7 @@ class WorldFirearmsTest : FunSpec({
             f.reload() shouldBe true
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 0
+            f.nativeBoxReserve() shouldBe 0
         }
     }
 
@@ -656,7 +762,7 @@ class WorldFirearmsTest : FunSpec({
 
     test("stacked event-tagged or malformed guns cannot fire or load and event ammo is never reserve") {
         WorldFirearmFixture().use { f ->
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 32))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 12))
             val invalid = listOf(
                 f.gun(loaded = 6).also { it.amount = 2 },
                 f.gun(loaded = 6).also { gun -> gun.editMeta { meta ->
@@ -680,7 +786,7 @@ class WorldFirearmsTest : FunSpec({
                 f.reload()
                 f.advance(f.reloadTicks)
                 f.player.inventory.itemInMainHand shouldBe gun
-                f.vanillaReserve() shouldBe 32
+                f.nativeBoxReserve() shouldBe 12
             }
             f.accepted.size shouldBe 0
             f.player.inventory.clear()
@@ -844,7 +950,7 @@ class WorldFirearmsTest : FunSpec({
                 f.click() shouldBe true
                 f.accepted.size shouldBe before + 1
                 f.player.inventory.itemInMainHand shouldBe original
-                f.vanillaReserve() shouldBe 0
+                f.nativeBoxReserve() shouldBe 0
                 f.reload() shouldBe true
                 f.advance(f.reloadTicks)
                 f.player.inventory.itemInMainHand shouldBe original
@@ -856,7 +962,7 @@ class WorldFirearmsTest : FunSpec({
 
             val original = f.gun(loaded = 2)
             f.player.inventory.setItemInMainHand(original)
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 4))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 4))
             f.player.gameMode = GameMode.CREATIVE
             f.advance(f.reloadTicks)
             f.click() shouldBe true
@@ -864,12 +970,12 @@ class WorldFirearmsTest : FunSpec({
             f.reload() shouldBe true
             f.advance(f.reloadTicks)
             f.player.inventory.itemInMainHand shouldBe original
-            f.vanillaReserve() shouldBe 4
+            f.nativeBoxReserve() shouldBe 4
             f.player.gameMode = GameMode.ADVENTURE
             f.click() shouldBe true
             f.accepted.size shouldBe 4
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 1
-            f.vanillaReserve() shouldBe 4
+            f.nativeBoxReserve() shouldBe 4
         }
     }
 
@@ -893,12 +999,12 @@ class WorldFirearmsTest : FunSpec({
             transitions.forEach { transition ->
                 f.player.gameMode = GameMode.SURVIVAL
                 f.player.inventory.setItemInMainHand(f.gun())
-                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+                f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 6))
                 f.reload() shouldBe true
                 transition()
                 f.advance(f.reloadTicks)
                 f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 0
-                f.vanillaReserve() shouldBe 6
+                f.nativeBoxReserve() shouldBe 6
             }
         }
     }
@@ -912,10 +1018,10 @@ class WorldFirearmsTest : FunSpec({
                 AutoCloseable { closes++ }
             }
             f.player.inventory.setItemInMainHand(f.gun())
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 6))
             f.reload() shouldBe true
             stillCurrent() shouldBe true
-            f.vanillaReserve() shouldBe 6
+            f.nativeBoxReserve() shouldBe 6
             f.reload() shouldBe true
             closes shouldBe 0
             stillCurrent() shouldBe true
@@ -923,10 +1029,10 @@ class WorldFirearmsTest : FunSpec({
             stillCurrent() shouldBe false
             closes shouldBe 1
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 6
-            f.vanillaReserve() shouldBe 0
+            f.nativeBoxReserve() shouldBe 0
 
             f.player.inventory.setItemInMainHand(f.gun())
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 6))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 6))
             f.reload() shouldBe true
             stillCurrent() shouldBe true
             f.player.inventory.setItemInMainHand(ItemStack.of(Material.STONE))
@@ -934,7 +1040,7 @@ class WorldFirearmsTest : FunSpec({
             f.runtime.cancel(f.player.uniqueId)
             f.advance(f.reloadTicks)
             closes shouldBe 2
-            f.vanillaReserve() shouldBe 6
+            f.nativeBoxReserve() shouldBe 6
             f.player.inventory.itemInMainHand.type shouldBe Material.STONE
         }
     }
@@ -945,21 +1051,21 @@ class WorldFirearmsTest : FunSpec({
                 f.player.gameMode = mode
                 f.player.inventory.clear()
                 f.player.inventory.setItemInMainHand(f.gun())
-                f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 2))
+                f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 2))
                 f.reload() shouldBe true
                 f.advance(f.reloadTicks)
                 f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 2
-                f.vanillaReserve() shouldBe 0
+                f.nativeBoxReserve() shouldBe 0
                 f.click() shouldBe true
                 f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 1
             }
             val shot = f.accepted.last()
-            f.player.inventory.setItem(10, ItemStack.of(Material.IRON_NUGGET, 3))
+            f.player.inventory.setItem(10, f.ammoBox(AmmoBox.HEAVY, 3))
             f.reload() shouldBe true
             f.runtime.close()
             f.advance(f.reloadTicks)
             f.runtime.state(f.player.inventory.itemInMainHand)?.loaded shouldBe 1
-            f.vanillaReserve() shouldBe 3
+            f.nativeBoxReserve() shouldBe 3
             shot.valid() shouldBe false
             f.click() shouldBe false
         }
@@ -984,7 +1090,7 @@ private class WorldFirearmFixture : AutoCloseable {
     val firearmKey = NamespacedKey(plugin, "world_firearm")
     val loadedKey = NamespacedKey(plugin, "world_loaded_rounds")
     val eventItemKey = NamespacedKey(plugin, "event_item")
-    private val vanillaAmmunition = ItemStack.of(Material.IRON_NUGGET)
+    private val legacyAmmoKey = NamespacedKey(plugin, "world_ammunition")
     val settings: ArcEventsConfig
     val firearms: TttFirearms
     val runtime: WorldFirearms
@@ -993,6 +1099,7 @@ private class WorldFirearmFixture : AutoCloseable {
     val displays = mockk<ru.arc.paper.display.PaperPacketDisplays>(relaxed = true)
     val scopes = mockk<TttScopes>(relaxed = true)
     var actionsAllowed = true
+    var expedition = false
     var targetsAllowed = true
     var admission = true
     private var now = 0L
@@ -1031,7 +1138,7 @@ private class WorldFirearmFixture : AutoCloseable {
         runtime = WorldFirearms(plugin, firearms, locale, scopes,
             { it.itemMeta.persistentDataContainer.get(identityKey, PersistentDataType.STRING) ?: nativeIdentity(it) },
             { actionsAllowed }, { _, _ -> targetsAllowed }, shots,
-            displays, { settings.ui }, { false }, { now })
+            displays, { settings.ui }, { false }, { now }, inExpedition = { expedition })
         player.teleport(Location(world, 0.0, 64.0, 0.0))
         player.gameMode = GameMode.SURVIVAL
         world.pvp = true
@@ -1055,10 +1162,18 @@ private class WorldFirearmFixture : AutoCloseable {
         item.editMeta { it.persistentDataContainer.set(identityKey, PersistentDataType.STRING, identity) }
     }
 
+    fun ammoBox(kind: AmmoBox, rounds: Int) = firearms.ammoBox(player, kind, rounds)
+
+    fun legacyAmmo(rounds: Int) = ItemStack.of(Material.PAPER, rounds).also { item ->
+        item.editMeta { meta -> meta.persistentDataContainer.set(legacyAmmoKey, PersistentDataType.BYTE, 1.toByte()) }
+    }
+
     fun ammoRecipe() = FirearmAmmoRecipe(plugin, firearms)
 
-    fun interaction(action: Action = Action.LEFT_CLICK_AIR, hand: EquipmentSlot = EquipmentSlot.HAND) =
-        PlayerInteractEvent(player, action, player.inventory.itemInMainHand, null, BlockFace.SELF, hand)
+    fun interaction(action: Action = Action.LEFT_CLICK_AIR, hand: EquipmentSlot = EquipmentSlot.HAND): PlayerInteractEvent {
+        val held = if (hand == EquipmentSlot.OFF_HAND) player.inventory.itemInOffHand else player.inventory.itemInMainHand
+        return PlayerInteractEvent(player, action, held, null, BlockFace.SELF, hand)
+    }
 
     fun click() = runtime.interact(interaction())
 
@@ -1069,8 +1184,8 @@ private class WorldFirearmFixture : AutoCloseable {
         paper.performTicks(ticks)
     }
 
-    fun vanillaReserve() = player.inventory.storageContents.sumOf {
-        if (it != null && it.isSimilar(vanillaAmmunition)) it.amount else 0
+    fun nativeBoxReserve() = player.inventory.storageContents.sumOf { item ->
+        if (item == null) 0 else (firearms.boxRounds(item) ?: 0) * item.amount
     }
 
     override fun close() {
@@ -1084,6 +1199,29 @@ private class WorldFirearmFixture : AutoCloseable {
         }
     }
 }
+
+private data class CatalogAmmoBox(val identity: String, val capacity: Int)
+
+private val AMMO_BOXES = mapOf(
+    AmmoBox.LIGHT to CatalogAmmoBox("arc:firearm_ammo_box", 24),
+    AmmoBox.HEAVY to CatalogAmmoBox("arc:firearm_ammo_box_heavy", 12),
+    AmmoBox.LAUNCHER to CatalogAmmoBox("arc:firearm_ammo_box_launcher", 6),
+)
+
+private val AMMO_KIND_BY_WEAPON = mapOf(
+    AmmoBox.LIGHT to listOf(
+        "arcevents:world_five_seven",
+        "arcevents:world_g36", "arcevents:world_aek_971", "arcevents:world_rpl_20",
+        "gold_guns:gold_five_seven", "gold_guns:gold_g36", "gold_guns:gold_aek_971", "gold_guns:gold_rpl20",
+    ),
+    AmmoBox.HEAVY to listOf(
+        "arcevents:world_flintlock", "arcevents:world_revolver", "arcevents:world_m1_garand", "arcevents:world_double_barrel",
+        "arcevents:world_vepr_12", "arcevents:world_vss_vintorez", "arcevents:world_mcmillan",
+        "gold_guns:gold_vepr_12", "gold_guns:gold_m1_garand", "gold_guns:gold_vss_vintorez", "gold_guns:gold_mcmillan_new",
+        "gold_guns:gold_beretta_arx200", "gold_guns:gold_g3a3", "gold_guns:gold_toz_34", "gold_guns:gold_vsk",
+    ),
+    AmmoBox.LAUNCHER to listOf("arcevents:world_hand_cannon", "gold_guns:gold_m79", "gold_guns:gold_rg_6", "gold_guns:gold_rpg_7"),
+).flatMap { (kind, identities) -> identities.map { it to kind } }.toMap()
 
 private val WORLD_GUN_IDS = mapOf(
     FirearmId.FLINTLOCK to "arcevents:world_flintlock",

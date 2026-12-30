@@ -397,6 +397,7 @@ open class ArcEventsPlugin : JavaPlugin() {
                 shots = shotRuntime,
                 displays = packetDisplays, ui = { settings.ui }, protectedArena = activeService::withinProtectedArena,
                 reloadSounds = { settings.ui.sounds },
+                inExpedition = { apocalypseRuntime.isPlaying(it.uniqueId) },
             )
             lifecycle.own(worldFirearms)
             activeService.worldScopeTarget = worldFirearms::scopeTarget

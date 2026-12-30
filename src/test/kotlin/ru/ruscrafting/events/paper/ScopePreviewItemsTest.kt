@@ -53,8 +53,11 @@ class ScopePreviewItemsTest : StringSpec({
     }
 
     "catalog supplies retain their exact identity without becoming scoped guns" {
-        for (id in listOf("firearm_ammo", "firearm_ammo_box", "crown_grenade", "crown_mine",
-                "smoke_grenade", "frag_grenade", "fishing_dynamite")) {
+        val supplies = listOf(
+            "firearm_ammo", "firearm_ammo_box", "firearm_ammo_box_heavy", "firearm_ammo_box_launcher",
+            "crown_grenade", "crown_mine", "smoke_grenade", "frag_grenade", "fishing_dynamite",
+        )
+        for (id in supplies) {
             nativeScopePreviewItemIdentity(itemsAdderCustomData("arc", id)) shouldBe "arc:$id"
             nativeScopePreviewItemIdentity(itemsAdderCustomData("other", id)) shouldBe null
             scopePreviewFirearm("arc:$id") shouldBe null

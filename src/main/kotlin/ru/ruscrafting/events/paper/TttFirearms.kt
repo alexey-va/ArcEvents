@@ -1,11 +1,13 @@
 package ru.ruscrafting.events.paper
 
+import io.papermc.paper.datacomponent.DataComponentTypes
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.Damageable
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import ru.ruscrafting.events.config.ArcEventsConfig
@@ -29,6 +31,8 @@ class TttFirearms(
     private val firearmKey = NamespacedKey(plugin, "firearm")
     private val loadedKey = NamespacedKey(plugin, "loaded_rounds")
     private val worldAmmoKey = NamespacedKey(plugin, "world_ammunition")
+    internal val boxKey = NamespacedKey(plugin, "ammo_box")
+    private val boxRoundsKey = NamespacedKey(plugin, "ammo_box_rounds")
     private val worldLoadedKey = NamespacedKey(plugin, "world_loaded_rounds")
     private val burstKey = NamespacedKey(plugin, "burst_size")
     private val damageKey = NamespacedKey(plugin, "item_damage")
@@ -111,12 +115,43 @@ class TttFirearms(
         }
     }
 
-    /** One item is one round; the normal crafting recipe exchanges one ordinary iron nugget. */
+    /** Expedition materials keep their original count and source identity for the workbench. */
     fun worldAmmunition(player: Player?, amount: Int): ItemStack = ammoVisual(24801, amount).also { item ->
         item.editMeta { meta ->
-            meta.displayName(TttItems.nonItalic(locale.render("weapon.world-ammunition-name", player)))
-            meta.lore(locale.lore("weapon.world-ammunition-lore", player).map(TttItems::nonItalic))
+            meta.displayName(TttItems.nonItalic(locale.render("weapon.expedition-ammo-name", player)))
+            meta.lore(locale.lore("weapon.expedition-ammo-lore", player).map(TttItems::nonItalic))
             meta.persistentDataContainer.set(worldAmmoKey, PersistentDataType.BYTE, 1.toByte())
+        }
+    }
+
+    internal fun ammoBox(player: Player?, kind: AmmoBox, rounds: Int = kind.capacity): ItemStack {
+        require(rounds in 1..kind.capacity)
+        val values = mapOf("rounds" to locale.text(rounds), "capacity" to locale.text(kind.capacity))
+        return ammoVisual(kind.modelId, 1).also { item ->
+            item.editMeta { meta ->
+                meta.displayName(TttItems.nonItalic(locale.render("weapon.box-${kind.key}", player)))
+                meta.lore(locale.lore("weapon.box-lore", player, values).map(TttItems::nonItalic))
+                meta.persistentDataContainer.set(boxKey, PersistentDataType.STRING, kind.itemId)
+                meta.persistentDataContainer.set(boxRoundsKey, PersistentDataType.INTEGER, rounds)
+                // Only opened boxes have durability. Full ones remain stackable.
+                if (rounds < kind.capacity) {
+                    meta.setMaxStackSize(1)
+                    (meta as Damageable).setMaxDamage(kind.capacity)
+                }
+            }
+            if (rounds < kind.capacity) item.setData(DataComponentTypes.DAMAGE, kind.capacity - rounds)
+        }
+    }
+
+    /** The bar is presentation only. Vanilla repairs cannot refill the reserve. */
+    internal fun boxRounds(item: ItemStack): Int? {
+        if (item.type != Material.PAPER || item.isEmpty) return null
+        val pdc = item.persistentDataContainer
+        if (pdc.has(itemKindKey) || !pdc.has(boxKey, PersistentDataType.STRING) ||
+            !pdc.has(boxRoundsKey, PersistentDataType.INTEGER)) return null
+        val kind = AmmoBox.byId(pdc.get(boxKey, PersistentDataType.STRING)) ?: return null
+        return pdc.get(boxRoundsKey, PersistentDataType.INTEGER)?.takeIf {
+            it in 1..kind.capacity && (it == kind.capacity || item.amount == 1)
         }
     }
 
@@ -132,8 +167,9 @@ class TttFirearms(
         } }
 
     internal fun isWorldAmmunition(item: ItemStack): Boolean =
-        !item.isEmpty && !item.itemMeta.persistentDataContainer.has(itemKindKey) &&
-            item.itemMeta.persistentDataContainer.get(worldAmmoKey, PersistentDataType.BYTE) == 1.toByte()
+        item.type == Material.PAPER && !item.isEmpty && !item.persistentDataContainer.has(itemKindKey) &&
+            item.persistentDataContainer.has(worldAmmoKey, PersistentDataType.BYTE) &&
+            item.persistentDataContainer.get(worldAmmoKey, PersistentDataType.BYTE) == 1.toByte()
 
     private fun ammoVisual(modelId: Int, amount: Int): ItemStack = ItemStack.of(Material.PAPER, amount.coerceIn(1, 64)).also { item ->
         item.editMeta { meta ->

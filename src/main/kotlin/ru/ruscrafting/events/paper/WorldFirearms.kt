@@ -27,8 +27,6 @@ import ru.ruscrafting.events.domain.FirearmId
 import java.util.UUID
 import java.util.logging.Level
 
-internal const val AMMO_BOX = "arc:firearm_ammo_box"
-
 internal data class WorldFirearmState(val id: FirearmId, val loaded: Int)
 
 /** Owns ordinary ItemsAdder guns; event-tagged items remain exclusively with their match. */
@@ -46,12 +44,14 @@ class WorldFirearms(
     protectedArena: (Location) -> Boolean,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val reloadSounds: () -> Boolean = { true },
+    private val inExpedition: (Player) -> Boolean = { false },
 ) : AutoCloseable {
     private class Reload(
         val worldId: UUID,
         val slot: Int,
         val snapshot: ItemStack,
         val state: WorldFirearmState,
+        val box: AmmoBox?,
     ) {
         var task: ScheduledTask? = null
         var presentation: AutoCloseable? = null
@@ -60,7 +60,7 @@ class WorldFirearms(
     private val eventItemKey = NamespacedKey(plugin, "event_item")
     private val firearmKey = NamespacedKey(plugin, "world_firearm")
     private val loadedKey = NamespacedKey(plugin, "world_loaded_rounds")
-    private val vanillaAmmunition = ItemStack.of(Material.IRON_NUGGET)
+    private val ammunition = WorldAmmunition(firearms, itemIdentity, eventItemKey)
     private val reloads = mutableMapOf<UUID, Reload>()
     private val controls = FirearmControls(shots, clock)
     private var closed = false
@@ -88,8 +88,7 @@ class WorldFirearms(
         val held = player.inventory.itemInMainHand
         if (held.type != Material.PAPER || held != event.item || held.itemMeta.persistentDataContainer.has(eventItemKey)) return false
         val key = itemIdentity(held) ?: return false
-        val kind = GadgetKind.entries.firstOrNull { it.itemId == key }
-        if (kind == null && key != AMMO_BOX) return false
+        val kind = GadgetKind.entries.firstOrNull { it.itemId == key } ?: return false
         // A right click in air may be pre-cancelled by vanilla. Respect explicit item-use denials.
         val denied = event.useItemInHand() == Event.Result.DENY
         event.setUseInteractedBlock(Event.Result.DENY)
@@ -97,8 +96,6 @@ class WorldFirearms(
         if (denied) return true
         if (!eligible(player)) {
             feedback(player, "world-unavailable-actionbar")
-        } else if (kind == null) {
-            unpack(player, held)
         } else if (gadgets.launch(player, kind, held.asOne())) {
             if (player.gameMode != GameMode.CREATIVE) {
                 player.inventory.setItemInMainHand(if (held.amount == 1) ItemStack.empty() else held.asQuantity(held.amount - 1))
@@ -113,38 +110,6 @@ class WorldFirearms(
             player.sendEventActionBar(locale.render(hint, player))
         }
         return true
-    }
-
-    private fun unpack(player: Player, held: ItemStack) {
-        val ammo = firearms.worldAmmunition(player, 24)
-        val inventory = player.inventory
-        val creative = player.gameMode == GameMode.CREATIVE
-        if (!creative && held.amount == 1) {
-            inventory.setItemInMainHand(ammo)
-            return
-        }
-        // Replace individual copies in a detached slot array. No partial grant if the last rounds will not fit.
-        val slots = inventory.storageContents
-        var left = ammo.amount
-        for (index in slots.indices) {
-            val stack = slots[index] ?: continue
-            if (stack.isEmpty || !stack.isSimilar(ammo)) continue
-            val add = minOf(left, stack.maxStackSize - stack.amount)
-            if (add <= 0) continue
-            slots[index] = stack.asQuantity(stack.amount + add)
-            left -= add
-            if (left == 0) break
-        }
-        if (left > 0) {
-            val target = slots.indexOfFirst { it == null || it.isEmpty }
-            if (target < 0) {
-                player.sendEventActionBar(locale.render("debug.reason.inventory-full", player))
-                return
-            }
-            slots[target] = ammo.asQuantity(left)
-        }
-        if (!creative) slots[inventory.heldItemSlot] = held.asQuantity(held.amount - 1)
-        inventory.storageContents = slots
     }
 
     /** A packet attack replaces native melee; synthetic Bukkit damage does not re-enter here. */
@@ -179,11 +144,13 @@ class WorldFirearms(
         val state = state(held) ?: return null
         if (!eligible(player)) return null
         val spec = baseSpec(held)
+        val box = boxFor(player, held)
         val reloading = player.uniqueId in reloads || scopes.isReloading(player.uniqueId)
         return FirearmAmmoHudState(
             loaded = state.loaded,
             capacity = spec.magazineSize,
-            reserve = reserve(player.inventory.storageContents),
+            reserve = ammunition.reserve(player.inventory.storageContents, box),
+            ammoBox = box,
             creative = player.gameMode == GameMode.CREATIVE,
             reloading = reloading,
             zoom = scopes.projectedZoom(player.uniqueId) ?: 1f,
@@ -231,6 +198,7 @@ class WorldFirearms(
         scopes.cancelReload(playerId)
         val held = player.inventory.itemInMainHand
         val spec = spec(held)
+        val box = boxFor(player, held)
         val worldId = player.world.uid
         val valid = { eligible(player) && player.world.uid == worldId }
         val target: (Entity) -> Boolean = { entity ->
@@ -241,9 +209,9 @@ class WorldFirearms(
         return controls.fire(player, spec, firearms.selectedBurst(held, spec), state.loaded,
             { scopes.isAiming(playerId) }, valid, target,
             withLoaded = { item, rounds -> withLoaded(item, state.id, rounds, player) },
-            hasReserve = { reserve(player.inventory.storageContents) > 0 },
+            hasReserve = { ammunition.reserve(player.inventory.storageContents, box) > 0 },
             reload = { reload(player, automatic = true) }, empty = {
-                feedback(player, "world-empty-actionbar")
+                noAmmo(player, box)
                 if (reloadSounds()) player.playSound(player.location, Sound.BLOCK_LEVER_CLICK, SoundCategory.PLAYERS, .7f, 1.7f)
             },
             busy = { feedback(player, "world-busy-actionbar") }) { entity, _, amount ->
@@ -275,13 +243,14 @@ class WorldFirearms(
             feedback(player, "magazine-full-actionbar")
             return false
         }
-        if (reserve(player.inventory.storageContents) == 0) {
-            feedback(player, "world-no-ammo-actionbar")
+        val box = boxFor(player, player.inventory.itemInMainHand)
+        if (ammunition.reserve(player.inventory.storageContents, box) == 0) {
+            noAmmo(player, box)
             return false
         }
         if (!automatic) scopes.clear(player.uniqueId)
         val pending = Reload(player.world.uid, player.inventory.heldItemSlot,
-            player.inventory.itemInMainHand.clone(), state)
+            player.inventory.itemInMainHand.clone(), state, box)
         reloads[player.uniqueId] = pending
         try {
             pending.task = Tasks.scheduler.runLater(spec.reloadTicks.toLong()) { finishReload(player, pending) }
@@ -318,18 +287,17 @@ class WorldFirearms(
         val held = contents.getOrNull(pending.slot) ?: return
         if (held != pending.snapshot || state(held) != pending.state) return
         val spec = spec(pending.snapshot)
-        val consumed = minOf(spec.magazineSize - pending.state.loaded, reserve(contents))
-        if (consumed <= 0) return
-        val loaded = pending.state.loaded + consumed
-        val replacement = withLoaded(held, pending.state.id, loaded, player)
-        var remaining = consumed
-        for (slot in contents.indices) {
-            if (remaining == 0) break
-            val stack = contents[slot]?.takeIf(::usableAmmo) ?: continue
-            val take = minOf(stack.amount, remaining)
-            contents[slot] = if (take == stack.amount) null else stack.clone().also { it.amount -= take }
-            remaining -= take
+        if (boxFor(player, held) != pending.box) return
+        val consumed = ammunition.spend(player, contents, pending.box, spec.magazineSize - pending.state.loaded)
+        if (consumed == null) {
+            feedback(player, "box-space")
+            return
         }
+        if (consumed == 0) {
+            noAmmo(player, pending.box)
+            return
+        }
+        val replacement = withLoaded(held, pending.state.id, pending.state.loaded + consumed, player)
         contents[pending.slot] = replacement
         // One owning-thread inventory write commits both reserve consumption and the cloned gun.
         player.inventory.storageContents = contents
@@ -345,9 +313,11 @@ class WorldFirearms(
         }
     }
 
-    private fun usableAmmo(item: ItemStack): Boolean =
-        item.isSimilar(vanillaAmmunition) || firearms.isWorldAmmunition(item) ||
-            (!item.itemMeta.persistentDataContainer.has(eventItemKey) && itemIdentity(item) == "arc:firearm_ammo")
+    private fun boxFor(player: Player, held: ItemStack): AmmoBox? =
+        if (inExpedition(player)) null else requireNotNull(packedFirearms[itemIdentity(held)]).ammoBox
+
+    private fun noAmmo(player: Player, box: AmmoBox?) =
+        feedback(player, box?.let { "need-box-${it.key}" } ?: "expedition-no-ammo")
 
     private fun baseSpec(item: ItemStack) = packedFirearms[itemIdentity(item)]?.let { it.spec(firearms.spec(it.profile)) }
         ?: firearms.spec(requireNotNull(firearmId(item)))
@@ -367,10 +337,6 @@ class WorldFirearms(
         return if (eligible(player) && state(held) != null && player.uniqueId !in reloads) {
             scopeTarget(held, player.inventory.heldItemSlot)
         } else null
-    }
-
-    private fun reserve(contents: Array<ItemStack?>): Int = contents.sumOf { item ->
-        if (item != null && usableAmmo(item)) item.amount else 0
     }
 
     private fun feedback(player: Player, key: String) = player.sendEventActionBar(locale.render("weapon.$key", player))

@@ -42,6 +42,18 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 class FirearmAmmoHudTest : StringSpec({
+    "an empty world gun names the required ammunition in both compact HUD locales" {
+        for (language in listOf("ru", "en")) {
+            val localized = ammoHudLocale(language)
+            val hints = AmmoBox.entries.map { box ->
+                val hud = firearmAmmoHudText(FirearmAmmoHudState(0, 1, 0, ammoBox = box), localized)
+                (eventActionHudBounds(hud, ammunition = true).pixelWidth <= 164) shouldBe true
+                plainAmmoHud(hud).lines().last().also { it.isNotBlank() shouldBe true }
+            }
+            hints.toSet().size shouldBe 3
+        }
+    }
+
     "all magazines show two compact localized rows with exact counters and no per-round text" {
         for (language in listOf("ru", "en")) {
             val localized = ammoHudLocale(language)

@@ -16,6 +16,16 @@ internal data class PackedFirearm(
     val rounds: Int? = null,
     val pellets: Int? = null,
     val projectile: FirearmProjectile = FirearmProjectile.BULLET,
+    val ammoBox: AmmoBox = when (projectile) {
+        FirearmProjectile.GRENADE, FirearmProjectile.ROCKET -> AmmoBox.LAUNCHER
+        FirearmProjectile.BULLET -> when (profile) {
+            FirearmId.FIVE_SEVEN, FirearmId.G36, FirearmId.AEK_971, FirearmId.RPL_20 -> AmmoBox.LIGHT
+            // These native profile names predate their current G3A3, ARX200 and M79 models.
+            FirearmId.HAND_CANNON -> AmmoBox.LAUNCHER
+            FirearmId.FLINTLOCK, FirearmId.REVOLVER, FirearmId.DOUBLE_BARREL, FirearmId.VEPR_12,
+            FirearmId.M1_GARAND, FirearmId.VSS_VINTOREZ, FirearmId.MCMILLAN -> AmmoBox.HEAVY
+        }
+    },
 ) {
     fun spec(base: FirearmSpec): FirearmSpec = base.copy(
         magazineSize = magazine ?: base.magazineSize,
@@ -42,7 +52,7 @@ internal val packedFirearms: Map<String, PackedFirearm> = buildMap {
     gold("gold_vss_vintorez", PackedFirearm(FirearmId.VSS_VINTOREZ, animated = true))
     gold("gold_mcmillan_new", PackedFirearm(FirearmId.MCMILLAN, animated = true))
     gold("gold_beretta_arx200", PackedFirearm(FirearmId.G36, magazine = 20, damage = 7.0, range = 72.0,
-        cooldown = 8, reload = 42, rounds = 1, pellets = 1))
+        cooldown = 8, reload = 42, rounds = 1, pellets = 1, ammoBox = AmmoBox.HEAVY))
     gold("gold_g3a3", PackedFirearm(FirearmId.M1_GARAND, magazine = 20, damage = 8.0, range = 80.0, cooldown = 9, reload = 44))
     gold("gold_toz_34", PackedFirearm(FirearmId.DOUBLE_BARREL))
     gold("gold_vsk", PackedFirearm(FirearmId.VSS_VINTOREZ, magazine = 20, damage = 7.0, range = 70.0, cooldown = 7))

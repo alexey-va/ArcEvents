@@ -41,7 +41,7 @@ internal fun nativeScopePreviewItemIdentity(customData: NBTCompound?, native: St
     val namespace = identity.getStringTagValueOrNull("namespace") ?: return null
     val id = identity.getStringTagValueOrNull("id") ?: return null
     return "$namespace:$id".takeIf { key ->
-        scopePreviewFirearm(key) != null || key == "arc:firearm_ammo" || key == AMMO_BOX ||
+        scopePreviewFirearm(key) != null || key == LEGACY_CARTRIDGE || AmmoBox.entries.any { it.itemId == key } ||
             GadgetKind.entries.any { it.itemId == key }
     }
 }
