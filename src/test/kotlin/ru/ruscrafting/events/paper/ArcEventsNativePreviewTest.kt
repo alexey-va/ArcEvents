@@ -8,6 +8,8 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
+import net.kyori.adventure.text.ComponentIteratorType
+import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.entity.Player
@@ -57,6 +59,14 @@ class ArcEventsNativePreviewTest : StringSpec({
         try {
             Files.writeString(root.resolve("config.yml"), "locale:\n  default: ru\n  use-client-locale: true\nui:\n  dialogs-enabled: true\n")
             val config = ArcEventsConfig.load(root)
+            val practice = Files.createDirectories(root.resolve("practice"))
+            Files.writeString(practice.resolve("config.yml"), """
+                locale: {default: ru, use-client-locale: true}
+                ui: {dialogs-enabled: true}
+                arcade: {zombies: {arena: {enabled: false}}}
+            """.trimIndent())
+            val practiceConfig = ArcEventsConfig.load(practice)
+            var menuConfig = config
             val locale = ArcEventsLocale(root) { config }
             val player = mockk<Player>(relaxed = true)
             every { player.uniqueId } returns UUID.randomUUID()
@@ -68,7 +78,9 @@ class ArcEventsNativePreviewTest : StringSpec({
             every { service.modeUnavailable(any()) } returns null
             every { service.isParticipant(any()) } returns false
             var last: PaperDialogScreen? = null
-            val menu = ArcEventsDialogMenu(mockk<PaperDialogRuntime>(), service, locale, { config }, { _, _, _ -> },
+            val runtime = mockk<PaperDialogRuntime>()
+            every { runtime.willReturnAfterShow(player, any(), false) } returns true
+            val menu = ArcEventsDialogMenu(runtime, service, locale, { menuConfig }, { _, _, _ -> },
                 ClientProtocolResolver { MIN_DIALOG_PROTOCOL }, { false },
                 mainSlot = { error("Unexpected root click on $it during export") }) { _, screen, _, _, _ -> last = screen }
             val trader = FishingTraderDialog(mockk<PaperDialogRuntime>(), service, locale, { config }, { false })
@@ -120,7 +132,8 @@ class ArcEventsNativePreviewTest : StringSpec({
             fun primaryArena(mode: EventMode) = locale.render("arena.${mode.primaryArenaId}.name", player)
             fun save(id: String) {
                 val screen = requireNotNull(last)
-                val components = listOf(screen.title) + screen.body.map { it.text } + screen.buttons.flatMap { listOf(it.label, it.tooltip) }
+                val components = listOf(screen.title) + screen.body.map { it.text } +
+                    screen.buttons.flatMap { listOf(it.label, it.tooltip) } + listOfNotNull(screen.exitButton?.label)
                 components.map(plain::serialize).none { Regex("<(?:queue|waves|minimum|maximum|mode|minutes|rounds|availability|action|roster|arena|selected_arena|target|swap|duration|respawn|protection|activate|window|disable|prepare|kits|secondary)>").containsMatchIn(it) } shouldBe true
                 exports[id] = mapOf(
                     "title" to legacy.serialize(screen.title), "columns" to screen.columns,
@@ -160,8 +173,26 @@ class ArcEventsNativePreviewTest : StringSpec({
                 save("$language-apocalypse-equipment")
                 journal.buttons.single { it.id.value == "hazards" }.onClick.handle(click)
                 save("$language-apocalypse-hazards")
+                menuConfig = practiceConfig
+                menu.open(player, EventsView.Main); save("$language-practice-root")
+                val practiceCard = last!!.buttons.single { it.id.value == "action_arcade_zombies_practice_name" }
+                practiceCard.label.iterable(ComponentIteratorType.DEPTH_FIRST).count {
+                    it.font()?.asString() == "arc:dialog_button_icons"
+                } shouldBe 1
+                menuConfig = config
                 menu.open(player, EventsView.Main); save("$language-root")
-                val subjects = last!!.buttons.take(CatalogMode.entries.size).map { legacy.serialize(it.label).take(8) }
+                val catalog = requireNotNull(last)
+                catalog.buttons.size shouldBe 10
+                catalog.columns shouldBe 2
+                (catalog.buttons + requireNotNull(catalog.exitButton)).forEach { button ->
+                    val icons = button.label.iterable(ComponentIteratorType.DEPTH_FIRST).filterIsInstance<TextComponent>()
+                        .filter { it.font()?.asString() == "arc:dialog_button_icons" }
+                    icons.map { it.content() }.joinToString("").codePoints().count() shouldBe 1L
+                }
+                val subjects = catalog.buttons.take(CatalogMode.entries.size).map { button ->
+                    button.label.iterable(ComponentIteratorType.DEPTH_FIRST).filterIsInstance<TextComponent>()
+                        .first { it.content().any(Char::isLetter) }.color()
+                }
                 subjects.toSet().size shouldBe CatalogMode.entries.size
                 menu.open(player, EventsView.Help); save("$language-rules-index")
                 last!!.buttons.map { it.id.value }.toSet() shouldBe (EventMode.entries.map { "rules_${it.id}" } + "rules_apocalypse").toSet()

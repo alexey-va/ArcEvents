@@ -71,7 +71,7 @@ internal class FirearmControls(private val shots: FirearmShots, private val cloc
             if (creative) return
             remaining -= rounds
             expected = withLoaded(expected, remaining)
-            player.inventory.setItemInMainHand(expected)
+            player.inventory.updateHeldGun(expected)
         }
 
         if (selected != null || spec.roundsPerShot > 1) {

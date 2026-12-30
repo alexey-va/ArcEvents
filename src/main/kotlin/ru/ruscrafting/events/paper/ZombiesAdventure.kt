@@ -1009,7 +1009,9 @@ class ZombiesAdventure(
         val before = slots.associateWith { player.inventory.getItem(it)?.clone() }
         try { resupply(player, replacement, weapon) }
         catch (failure: Exception) {
-            before.forEach { (slot, item) -> player.inventory.setItem(slot, item) }
+            before.forEach { (slot, item) ->
+                if (player.inventory.getItem(slot) != item) player.inventory.setItem(slot, item)
+            }
             throw failure
         }
     }
@@ -1018,13 +1020,14 @@ class ZombiesAdventure(
         clearWeaponState(player.uniqueId)
         val id = weapon ?: director.players.getValue(player.uniqueId).weapon
         val spec = firearms.spec(id)
-        player.inventory.setItem(0, replacement ?: firearms.firearmItem(id, player, matchId.toString()))
-        for (slot in 9..12) player.inventory.setItem(slot, null)
+        val inventory = player.inventory
+        val weaponItem = replacement ?: firearms.firearmItem(id, player, matchId.toString())
+        if (inventory.getItem(0) != weaponItem) inventory.setItem(0, weaponItem)
         var rounds = spec.magazineSize * 4
         for (slot in 9..12) {
-            if (rounds <= 0) break
             val count = minOf(rounds, 64)
-            player.inventory.setItem(slot, firearms.ammunition(player, matchId.toString(), count))
+            val ammo = if (count > 0) firearms.ammunition(player, matchId.toString(), count) else null
+            if (inventory.getItem(slot)?.takeUnless { it.isEmpty } != ammo) inventory.setItem(slot, ammo)
             rounds -= count
         }
     }

@@ -8,6 +8,13 @@ import kotlin.math.roundToInt
 internal object FirearmReloadAnimation {
     const val FRAME_COUNT = 40
 
+    // Keep the quick wrist turns, magazine/clip exchange, bolt movement and both resting poses.
+    // The full pack timeline still drives the sounds. Nearest poses stay within one source frame.
+    private val poses = intArrayOf(0, 2, 3, 4, 5, 7, 10, 13, 16, 19, 22, 24, 26, 29, 31, 33, 34, 35, 37, 39)
+    private val poseByFrame = IntArray(FRAME_COUNT) { frame -> poses.minBy { kotlin.math.abs(it - frame) } }
+
+    fun pose(frame: Int): Int = poseByFrame[frame]
+
     fun frame(elapsedTicks: Int, durationTicks: Int): Int {
         require(durationTicks > 0)
         if (durationTicks == 1) return FRAME_COUNT - 1

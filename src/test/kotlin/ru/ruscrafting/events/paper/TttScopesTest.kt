@@ -384,13 +384,22 @@ class TttScopesTest : StringSpec({
         }
     }
 
-    "reload keeps hand sweeps continuous and uses as many distinct frames as the timer permits" {
+    "reload keeps the original cue timeline and sends at most twenty representative poses" {
         for (duration in 1..200) {
             val frames = (0 until duration).map { FirearmReloadAnimation.frame(it, duration) }
             frames.first() shouldBe if (duration == 1) 39 else 0
             frames.last() shouldBe 39
             frames.distinct().size shouldBe minOf(40, duration)
             frames shouldBe frames.sorted()
+            val poses = frames.map(FirearmReloadAnimation::pose)
+            poses.first() shouldBe frames.first()
+            poses.last() shouldBe 39
+            poses shouldBe poses.sorted()
+            (poses.distinct().size <= minOf(20, duration)) shouldBe true
+            frames.indices.all { kotlin.math.abs(frames[it] - poses[it]) <= 1 } shouldBe true
+            if (duration >= 40) {
+                poses.distinct() shouldBe listOf(0, 2, 3, 4, 5, 7, 10, 13, 16, 19, 22, 24, 26, 29, 31, 33, 34, 35, 37, 39)
+            }
             if (duration >= 28) {
                 frames.take(7) shouldBe (0..6).toList()
                 frames.takeLast(7) shouldBe (33..39).toList()
@@ -417,7 +426,10 @@ class TttScopesTest : StringSpec({
                 f.scopes.projectedZoom(f.playerId) shouldBe null
                 f.tick(duration - 1)
                 f.scopes.reloadProgress(f.playerId) shouldBe (duration - 1).toDouble() / duration
-                val samples = (0 until duration).map { FirearmReloadAnimation.frame(it, duration) }.distinct()
+                val samples = (0 until duration).map {
+                    FirearmReloadAnimation.pose(FirearmReloadAnimation.frame(it, duration))
+                }.distinct()
+                (f.models().size <= 20) shouldBe true
                 f.models() shouldBe if (packed) listOf("${prefix}_raw") else samples.map {
                     if (it == 0 || it == 39) "${prefix}_hip" else "${prefix}_reload_${it.toString().padStart(2, '0')}"
                 }

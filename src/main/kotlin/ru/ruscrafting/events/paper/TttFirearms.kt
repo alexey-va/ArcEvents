@@ -231,12 +231,10 @@ class TttFirearms(
             val stack = contents[slot] ?: return@forEach
             if (!ammunitionFor(stack, matchId)) return@forEach
             val take = minOf(stack.amount, remaining)
-            stack.amount -= take
-            if (stack.amount <= 0) contents[slot] = null
+            player.inventory.setItem(slot, if (take == stack.amount) null else stack.asQuantity(stack.amount - take))
             remaining -= take
             consumed += take
         }
-        player.inventory.storageContents = contents
         return consumed
     }
 

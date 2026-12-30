@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import ru.arc.paper.playerstate.PaperPlayerLoadout
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.title.Title
@@ -948,10 +949,12 @@ class ArcEventsService(
         val current = match
         current?.participants?.values?.filter { it.status !in DEPARTED }?.mapNotNull { plugin.server.getPlayer(it.playerId) }?.forEach { player ->
             runCatching {
-                player.inventory.storageContents = player.inventory.storageContents.map { stack ->
-                    stack?.let { firearms.refreshItem(it, player) }
-                }.toTypedArray()
-                player.inventory.setItemInOffHand(firearms.refreshItem(player.inventory.itemInOffHand, player))
+                val inventory = player.inventory
+                val before = inventory.storageContents
+                inventory.applyChangedSlots(before, before.map { it?.let { item -> firearms.refreshItem(item, player) } }.toTypedArray())
+                val offHand = inventory.itemInOffHand
+                val updated = firearms.refreshItem(offHand, player)
+                if (updated != offHand) inventory.setItemInOffHand(updated)
             }.onFailure { failure ->
                 plugin.logger.log(Level.WARNING, "ArcEvents could not refresh live items for ${player.uniqueId}", failure)
             }
@@ -1145,7 +1148,7 @@ class ArcEventsService(
         }
         runCatching {
             player.gameMode = GameMode.SPECTATOR
-            player.inventory.clear()
+            PaperPlayerLoadout.replace(player)
             player.showTitle(Title.title(
                 locale.render("match.eliminated-title", player),
                 locale.render("match.eliminated-subtitle", player),
@@ -1448,7 +1451,7 @@ class ArcEventsService(
                 val needed = spec.magazineSize - latest.loaded
                 val consumed = firearms.consumeReserve(player, latest.matchId, needed)
                 if (consumed <= 0) return@runLater
-                player.inventory.setItemInMainHand(firearms.updateLoaded(held, player, latest.loaded + consumed))
+                player.inventory.updateHeldGun(firearms.updateLoaded(held, player, latest.loaded + consumed))
             } finally {
                 presentation?.close()
             }
@@ -3765,9 +3768,7 @@ class ArcEventsService(
 
     private fun resetDisposablePlayer(player: Player) {
         player.closeInventory()
-        player.inventory.clear()
-        player.inventory.armorContents = arrayOfNulls(4)
-        player.inventory.setItemInOffHand(null)
+        PaperPlayerLoadout.replace(player)
         player.activePotionEffects.forEach { player.removePotionEffect(it.type) }
         player.gameMode = GameMode.SURVIVAL
         player.isInvulnerable = false

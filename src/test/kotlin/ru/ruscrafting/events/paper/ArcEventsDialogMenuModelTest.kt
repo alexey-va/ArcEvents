@@ -57,7 +57,9 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             val displayed = mutableListOf<PaperDialogScreen>()
             val layouts = ArcEventsMenuLayouts(root)
             val clicks = mutableListOf<Pair<EventsView, Int>>()
-            val menu = ArcEventsDialogMenu(mockk<PaperDialogRuntime>(relaxUnitFun = true), service, locale, { settings },
+            val runtime = mockk<PaperDialogRuntime>(relaxUnitFun = true)
+            every { runtime.willReturnAfterShow(player, any(), false) } returns false
+            val menu = ArcEventsDialogMenu(runtime, service, locale, { settings },
                 { _, view, slot -> clicks += view to slot }, ClientProtocolResolver { 771 }, { false },
                 mainSlot = { layouts.slot(EventsView.Main, it) }) { _, screen, _, _, _ -> displayed += screen }
 
@@ -79,7 +81,7 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             }
             mainButtons.getValue("action_arcade_gungame_name") shouldContain "›"
             mainButtons.getValue("action_arcade_crown_name") shouldContain "Охота за короной ›"
-            mainButtons.getValue("action_arcade_breach_name") shouldBe "Прорыв ›"
+            mainButtons.getValue("action_arcade_breach_name") shouldContain "Прорыв ›"
             mainButtons.getValue("action_arcade_disasters_name") shouldContain "›"
             mainButtons.getValue("action_arcade_fishing_name") shouldContain "›"
             PlainTextComponentSerializer.plainText().serialize(displayed.last().buttons.first().label) shouldContain "Начать одному"
@@ -145,6 +147,7 @@ class ArcEventsDialogMenuModelTest : StringSpec({
             checks shouldBe 2
 
             val rootButtons = displayed.first().buttons
+            plain.serialize(displayed.first().body.single().text) shouldContain "условия входа"
             val file = root.resolve("config.yml")
             Files.writeString(file, Files.readString(file).replace("statistics: {slot: 18}", "statistics: {slot: 26}")
                 .replace("help: {slot: 22}", "help: {slot: 18}"))

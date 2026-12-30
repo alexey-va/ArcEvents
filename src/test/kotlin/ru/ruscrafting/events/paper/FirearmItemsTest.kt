@@ -11,9 +11,24 @@ import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.persistence.PersistentDataType
 import ru.arc.core.PaperArcRuntime
 import ru.arc.core.Tasks
+import ru.arc.paper.playerstate.PaperPlayerLoadout
 import ru.arc.paper.testing.MockBukkitTestRuntime
 
 class FirearmItemsTest : FunSpec({
+    test("event preparation clears storage, armour and offhand without writing empty slots") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val fighter = paper.addPlayer("Fighter")
+            val inventory = fighter.inventory
+            inventory.setItem(12, ItemStack.of(Material.STONE))
+            inventory.setHelmet(ItemStack.of(Material.IRON_HELMET))
+            inventory.setItemInOffHand(ItemStack.of(Material.SHIELD))
+            PaperPlayerLoadout.replace(fighter)
+            inventory.contents.all { it == null || it.isEmpty } shouldBe true
+            PaperPlayerLoadout.replace(fighter)
+            inventory.contents.all { it == null || it.isEmpty } shouldBe true
+        }
+    }
+
     test("only recognized main-hand guns suppress the native arm animation for observers") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("FirearmSwingTest")

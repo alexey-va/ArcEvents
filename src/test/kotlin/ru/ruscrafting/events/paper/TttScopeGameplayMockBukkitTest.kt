@@ -10,6 +10,7 @@ import io.mockk.verify
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.PlayerInventory
 import org.bukkit.entity.Player
 import org.bukkit.World
 import org.bukkit.GameMode
@@ -64,6 +65,31 @@ class TttScopeGameplayMockBukkitTest : StringSpec({
             f.service.useFirearm(player) shouldBe true
             accepted.last() shouldBe shotgun
             f.firearms.state(player.inventory.itemInMainHand)?.loaded shouldBe 0
+        }
+    }
+
+    "reload writes only affected ammo slots and never rewrites storage or another match" {
+        TttRoundFixture().use { f ->
+            val owner = f.paper.addPlayer("ReloadOwner")
+            val inventory = mockk<PlayerInventory>(relaxUnitFun = true)
+            val player = mockk<Player>()
+            every { player.inventory } returns inventory
+            val slots = arrayOfNulls<ItemStack>(36)
+            slots[4] = ItemStack.of(Material.DIAMOND)
+            slots[10] = f.firearms.ammunition(owner, "here", 2)
+            slots[11] = f.firearms.ammunition(owner, "another", 20)
+            slots[15] = f.firearms.ammunition(owner, "here", 8)
+            every { inventory.storageContents } returns slots
+            every { inventory.setItem(any<Int>(), any()) } answers { slots[firstArg<Int>()] = secondArg() }
+            f.firearms.consumeReserve(player, "here", 5) shouldBe 5
+            f.firearms.consumeReserve(player, "absent", 1) shouldBe 0
+            f.firearms.consumeReserve(player, "here", 0) shouldBe 0
+            verify(exactly = 0) { inventory.storageContents = any() }
+            verify(exactly = 2) { inventory.setItem(any<Int>(), any()) }
+            slots[4]?.type shouldBe Material.DIAMOND
+            slots[10] shouldBe null
+            slots[11]?.amount shouldBe 20
+            slots[15]?.amount shouldBe 5
         }
     }
 

@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import ru.arc.paper.playerstate.PaperPlayerLoadout
 import io.papermc.paper.datacomponent.DataComponentTypes
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
@@ -95,29 +96,30 @@ class TttItems(
         }
 
     fun givePreparationLoadout(player: Player, matchId: String, forceClear: Boolean = false) {
-        clearForEvent(player, forceClear)
-        player.inventory.setItem(0, simple(Material.IRON_SWORD, locale.render("loadout.blade", player)))
-        val rations = settings().gameplay.preparationRations
-        if (rations > 0) player.inventory.setItem(1, simple(Material.COOKED_BEEF, locale.render("loadout.rations", player), rations))
-        player.inventory.setItem(8, tagged(
-            Material.WRITTEN_BOOK,
-            EventItemKind.GUIDE,
-            matchId,
-            locale.render("guide.item-name", player),
-            locale.lore("guide.item-lore", player),
-        ))
-        player.inventory.heldItemSlot = 0
-        player.updateInventory()
+        val loadout = buildMap {
+            put(0, simple(Material.IRON_SWORD, locale.render("loadout.blade", player)))
+            val rations = settings().gameplay.preparationRations
+            if (rations > 0) put(1, simple(Material.COOKED_BEEF, locale.render("loadout.rations", player), rations))
+            put(8, tagged(
+                Material.WRITTEN_BOOK,
+                EventItemKind.GUIDE,
+                matchId,
+                locale.render("guide.item-name", player),
+                locale.lore("guide.item-lore", player),
+            ))
+        }
+        if (!clearForEvent(player, forceClear, loadout)) {
+            loadout.forEach { (slot, item) -> player.inventory.setItem(slot, item) }
+            player.inventory.heldItemSlot = 0
+            player.updateInventory()
+        }
     }
 
-    fun clearForEvent(player: Player, practice: Boolean = false): Boolean {
+    fun clearForEvent(player: Player, practice: Boolean = false, loadout: Map<Int, ItemStack> = emptyMap()): Boolean {
         if (!practice && !settings().gameplay.clearInventory) return false
-        player.inventory.clear()
-        player.inventory.armorContents = arrayOfNulls(4)
-        player.inventory.setItemInOffHand(ItemStack.empty())
-        player.setItemOnCursor(ItemStack.empty())
-        player.inventory.heldItemSlot = 0
-        player.updateInventory()
+        if (!player.itemOnCursor.isEmpty) player.setItemOnCursor(ItemStack.empty())
+        if (player.inventory.heldItemSlot != 0) player.inventory.heldItemSlot = 0
+        PaperPlayerLoadout.replace(player, loadout)
         return true
     }
 

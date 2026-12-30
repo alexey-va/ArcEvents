@@ -34,7 +34,7 @@ class ZombiesDialogModelTest : StringSpec({
             val service = mockk<ArcEventsService>(relaxed = true)
             every { service.snapshot() } returns ServiceSnapshot("survival", NodeMode.RELAY, "parkour", true, true, true, null, 1, null, null, 0, 0, 0, 0, 0, 0)
             val displayed = mutableListOf<PaperDialogScreen>()
-            val menu = ArcEventsDialogMenu(mockk(), service, locale, { settings }, { _, _, _ -> error("Unexpected action") },
+            val menu = ArcEventsDialogMenu(mockk(relaxed = true), service, locale, { settings }, { _, _, _ -> error("Unexpected action") },
                 ClientProtocolResolver { MIN_DIALOG_PROTOCOL }, mainSlot = { 15 }) { _, screen, _, _, _ -> displayed += screen }
             val plain = PlainTextComponentSerializer.plainText()
             for ((language, invitation) in listOf(Locale.forLanguageTag("ru") to "по приглашению на Спавне", Locale.US to "by invitation only")) {

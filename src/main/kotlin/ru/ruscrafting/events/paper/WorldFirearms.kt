@@ -283,7 +283,8 @@ class WorldFirearms(
         if (!eligible(player) || player.gameMode == GameMode.CREATIVE || player.world.uid != pending.worldId ||
             player.inventory.heldItemSlot != pending.slot
         ) return
-        val contents = player.inventory.storageContents
+        val before = player.inventory.storageContents
+        val contents = before.copyOf()
         val held = contents.getOrNull(pending.slot) ?: return
         if (held != pending.snapshot || state(held) != pending.state) return
         val spec = spec(pending.snapshot)
@@ -299,8 +300,8 @@ class WorldFirearms(
         }
         val replacement = withLoaded(held, pending.state.id, pending.state.loaded + consumed, player)
         contents[pending.slot] = replacement
-        // One owning-thread inventory write commits both reserve consumption and the cloned gun.
-        player.inventory.storageContents = contents
+        // Finish the plan before changing any slot, then commit in this same owning-thread callback.
+        player.inventory.applyChangedSlots(before, contents)
     }
 
     private fun withLoaded(item: ItemStack, id: FirearmId, loaded: Int, player: Player): ItemStack = item.clone().also { replacement ->

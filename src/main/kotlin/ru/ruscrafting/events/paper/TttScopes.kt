@@ -443,12 +443,15 @@ class TttScopes internal constructor(
         }
         val frame = FirearmReloadAnimation.frame(elapsed, duration)
         val animated = scope.target.nativeItemId == null && scope.target.firearm in ANIMATED_EVENT_PROFILES
-        val next = Frame(if (animated) model(scope.target, FirearmReloadAnimation.frameName(frame)) else null, null, reloading = true)
-        if (scope.frame != next) showPose(scope, reload.sourceItem, next, updateZoom = elapsed == 0)
+        val pose = FirearmReloadAnimation.pose(frame)
+        if (elapsed == 0 || (animated && pose != FirearmReloadAnimation.pose(reload.lastFrame))) {
+            val model = if (animated) model(scope.target, FirearmReloadAnimation.frameName(pose)) else null
+            showPose(scope, reload.sourceItem, Frame(model, null, reloading = true), updateZoom = elapsed == 0)
+        }
         if (reload.sounds && elapsed == 0 && duration > 1) {
             scope.player.playSound(scope.player, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, .7f, 1.25f)
         }
-        // A short reload can cross several accents in one tick. Play only the one closest to the shown pose.
+        // Sampling fewer poses must not retime sounds. Keep at most one accent on a short tick.
         if (reload.sounds) reload.cues.lastOrNull { it.frame > reload.lastFrame && it.frame <= frame }?.let { cue ->
             scope.player.playSound(scope.player, cue.sound, SoundCategory.PLAYERS, 1f, cue.pitch)
         }

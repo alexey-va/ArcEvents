@@ -837,6 +837,8 @@ class ZombiesAdventureTest : StringSpec({
         for (failure in listOf("expiry", "chest", "inventory", "leave", "shutdown")) withZombieController { f ->
             f.fundBox()
             val oldWeapon = f.game.director.players.getValue(f.player.uniqueId).weapon
+            // Force a real reserve change even if the new weapon also starts with a full first stack.
+            if (failure == "inventory") f.inventory.getValue(9)!!.amount = 1
             val oldStack = f.inventory[0]?.clone()
             val oldInventory = f.inventory.mapValues { it.value?.clone() }
             f.clickBox()

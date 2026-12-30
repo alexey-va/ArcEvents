@@ -238,6 +238,57 @@ class ApocalypseColdStartTest : FunSpec({
         }
     }
 
+    test("first admission prepares the starter kit and admin supplies never partially replace storage") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("StarterKit")
+            val home = paper.addSimpleWorld("world")
+            val expedition = paper.expeditionWorld()
+            PaperArcRuntime.installScheduling(plugin)
+            val work = ColdStartWork()
+            try {
+                val player = paper.addPlayer("Medic")
+                player.addAttachment(plugin, "arcevents.admin", true)
+                player.teleport(home.spawnLocation) shouldBe true
+                val inventory = player.inventory
+                inventory.setItem(0, ItemStack.of(Material.DIAMOND, 3))
+                inventory.setItemInOffHand(ItemStack.of(Material.SHIELD))
+                inventory.setChestplate(ItemStack.of(Material.IRON_CHESTPLATE))
+                val settings = coldSettings(NodeMode.HOST)
+                ApocalypseRuntime(plugin, { settings }, coldLocale(), mockk(relaxed = true), work, InMemoryRedis(), mockk(),
+                    occupied = { false }, queued = { CompletableFuture.completedFuture(null) },
+                    returnToOrigin = { _, _ -> false }, sourceLayout = testLayout(), chunkTickets = mockk()).use { runtime ->
+                    runtime.start()
+                    runtime.useTestWorld(expedition)
+                    paper.awaitHostJoins(runtime)
+                    runtime.enter(player, "spawn")
+                    paper.advanceUntil("first kit issued") { runtime.isPlaying(player.uniqueId) }
+                    val axe = requireNotNull(inventory.getItem(0))
+                    axe.type shouldBe Material.IRON_AXE
+                    (axe.itemMeta as org.bukkit.inventory.meta.Damageable).damage shouldBe 42
+                    inventory.getItem(1) shouldBe ItemStack.of(Material.BREAD, 9)
+                    val vaccine = requireNotNull(inventory.getItem(2))
+                    vaccine.type shouldBe Material.HONEY_BOTTLE
+                    vaccine.amount shouldBe 6
+                    vaccine.itemMeta.persistentDataContainer.has(NamespacedKey(plugin, "apocalypse_medicine"), PersistentDataType.BYTE) shouldBe true
+                    inventory.getItem(3) shouldBe ItemStack.of(Material.SPYGLASS)
+                    inventory.boots?.type shouldBe Material.IRON_BOOTS
+                    inventory.helmet?.type shouldBe Material.LEATHER_HELMET
+                    (inventory.chestplate?.isEmpty != false) shouldBe true
+                    inventory.itemInOffHand.isEmpty shouldBe true
+                    runtime.grantAdminSupply(player, "medical") shouldBe false
+                    inventory.getItem(2)?.amount shouldBe 6
+                    player.addAttachment(plugin, "arcevents.play", true)
+                    runtime.grantAdminSupply(player, "medical") shouldBe true
+                    inventory.getItem(2)?.amount shouldBe 7
+                    for (slot in inventory.storageContents.indices) inventory.setItem(slot, ItemStack.of(Material.STONE, 64))
+                    val full = inventory.storageContents.map { it?.clone() }
+                    runtime.grantAdminSupply(player, "medical") shouldBe false
+                    inventory.storageContents.toList() shouldBe full
+                }
+            } finally { work.close(); Tasks.reset() }
+        }
+    }
+
     test("disconnect parks the common expedition before releasing an ordinary login and only explicit entry wakes it") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("SleepingExpedition")

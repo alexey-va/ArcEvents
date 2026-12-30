@@ -6,6 +6,10 @@ import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.entity.Player
+import ru.arc.paper.menu.DialogDecoration
+import ru.arc.paper.menu.DialogDecoration.Glyph
+import ru.arc.paper.menu.DialogHeading
+import ru.arc.paper.menu.DialogTextLayout
 import ru.arc.paper.menu.PaperDialogActionId
 import ru.arc.paper.menu.DialogTables
 import ru.arc.paper.menu.DialogTables.PanelSkin
@@ -90,6 +94,46 @@ internal enum class CatalogMode(val match: EventMode?, val skin: PanelSkin) {
     }
 }
 
+/** Four pairs of modes on native widgets, then a distinct pair of service actions. */
+private object EventCatalogLayout {
+    const val WIDTH = 149
+    private val theme = DialogDecoration.library()
+
+    fun entry(element: String, button: PaperDialogButton): PaperDialogButton = when (element) {
+        "ttt" -> icon(button, 0xF9066)
+        "gungame" -> icon(button, 0xE5C0)
+        "crown" -> icon(button, 0x10A001)
+        "breach" -> icon(button, 0xE5B3)
+        "disasters" -> icon(button, 0xE5C1)
+        "fishing" -> icon(button, 0xE504)
+        "zombies" -> icon(button, 0x10A015)
+        "apocalypse" -> icon(button, 0x10A01E)
+        "statistics" -> icon(button, 0x10A018, 0xF9020)
+        "help" -> icon(button, 0x10A01C, 0xF9018)
+        else -> button
+    }
+
+    fun finish(screen: PaperDialogScreen, exit: PaperDialogButton): PaperDialogScreen {
+        val title = DialogHeading.H2.apply(screen.title)
+        val width = DialogTextLayout.naturalWidth(title)
+        val heading = if (width != null && width in 1..128) {
+            val row = theme.headingBody(title, minOf(width + 152, 248), DialogDecoration.HeadingStyle.DIAMOND)
+            DialogTextLayout.spacing.padding(30).append(row.text)
+        } else screen.title
+        val footer = if (exit.closeDialogBeforeAction) icon(exit, 0xF9060) else {
+            val caption = exit.label.replaceText { it.match("^‹ ").replacement(Component.empty()).once() }
+            icon(exit.copy(label = caption), 0xF9063, 0xF9050)
+        }
+        return screen.copy(title = heading, exitButton = footer)
+    }
+
+    private fun icon(button: PaperDialogButton, point: Int, base: Int? = null): PaperDialogButton {
+        val frame = base?.let { DialogDecoration.ButtonFrame(Glyph(it, 16), Glyph(it + 1, 17), Glyph(it + 3, 15)) }
+        val label = theme.iconButtonLabel(button.label, button.width, point, frame) ?: return button
+        return button.copy(label = label)
+    }
+}
+
 private val NATIVE_DESTINATIONS = mapOf(
     "menu.main.ttt-name" to NativeButtonRole.ACTIVITY_DESTINATION,
     "arcade.gungame-name" to NativeButtonRole.ACTIVITY_DESTINATION,
@@ -113,7 +157,7 @@ private val NATIVE_DESTINATIONS = mapOf(
 )
 
 private val NATIVE_TITLE_COLORS = mapOf(
-    "menu.main.title" to WHITE_COLOR,
+    "menu.main.title" to AMBER_COLOR,
     "menu.stats.title" to VIOLET_COLOR,
     "menu.report.title" to VIOLET_COLOR,
     "menu.help.title" to CYAN_COLOR,
@@ -218,9 +262,20 @@ internal class ArcEventsDialogMenu(
         val state = service.snapshot()
         fun entry(element: String, key: String, values: Map<String, Component> = emptyMap()): PaperDialogButton {
             val name = "$key-name"
-            return styledButton(player, name, "$key-lore", NATIVE_DESTINATIONS.getValue(name), actionId(name), values, 200) { actor ->
+            val caption = when (key) {
+                "arcade.zombies" -> "dialog.root-zombies"
+                "arcade.zombies-practice" -> "dialog.root-zombies-practice"
+                else -> name
+            }
+            val label = locale.render(caption, player, values).decoration(TextDecoration.BOLD, false)
+            val control = styledButton(player, label, "$key-lore", NATIVE_DESTINATIONS.getValue(name), actionId(name),
+                values, EventCatalogLayout.WIDTH) { actor ->
                 dispatch(actor, EventsView.Main, mainSlot(element))
             }
+            val tooltip = if (caption == name) control.tooltip else Component.newline()
+                .append(nativeText(locale.render(name, player))).appendNewline().appendNewline()
+                .append(control.tooltip).appendNewline()
+            return EventCatalogLayout.entry(element, control.copy(tooltip = tooltip))
         }
         val actions = buildList {
             add(entry("ttt", "menu.main.ttt",
@@ -244,8 +299,10 @@ internal class ArcEventsDialogMenu(
             ReservationStartResult.BUSY in modes -> "dialog.busy"
             else -> "dialog.arena-pending"
         }
-        return screen(player, "menu.main.title", listOf(panel(player, listOf("dialog.root-status"), mapOf(
-            "queue" to locale.text(state.queueSize), "availability" to locale.render(availability, player)))), actions, 2, "events.main")
+        val guide = panel(player, listOf("dialog.root-guide", "dialog.root-status"), mapOf(
+            "queue" to locale.text(state.queueSize), "availability" to locale.render(availability, player)),
+            width = 300)
+        return screen(player, "menu.main.title", listOf(guide), actions, 2, "events.main")
     }
 
     private fun fishing(player: Player, entry: EventEntryStatus, feedback: String? = null, checkEntry: () -> Unit): PaperDialogScreen {
@@ -474,22 +531,26 @@ internal class ArcEventsDialogMenu(
     }))
 
     private fun panel(player: Player, keys: List<String>, values: Map<String, Component> = emptyMap(),
-                      skin: PanelSkin = PanelSkin.NAVY): PaperDialogBody =
+                      skin: PanelSkin = PanelSkin.NAVY, width: Int = 340): PaperDialogBody =
         DialogTables.filledBody(rows = listOf(listOf(nativeText(Component.join(JoinConfiguration.newlines(),
             keys.flatMapIndexed { index, key ->
                 val lines = locale.lore(key, player, values)
                 if (index == 0 && key.endsWith("-overview") && keys.size > 1) lines + Component.empty() else lines
-            })))), headers = null, width = 340,
+            })))), headers = null, width = width,
             columnWeights = listOf(1), skin = skin)
 
     private fun screen(player: Player, titleKey: String, bodies: List<PaperDialogBody>, buttons: List<PaperDialogButton>, columns: Int, id: String): PaperDialogScreen {
-        val closes = id == "events.main" || escapeCloses(player)
         val title = locale.render(titleKey, player)
         val styledTitle = if (NATIVE_DESTINATIONS[titleKey] == NativeButtonRole.ACTIVITY_DESTINATION) nativeText(title)
             else nativeTint(title, NATIVE_TITLE_COLORS[titleKey] ?: WHITE_COLOR)
-        return PaperDialogScreen(styledTitle, body = bodies.map { it.copy(text = nativeText(it.text)) }, buttons = buttons, columns = columns,
-            exitButton = button(player, if (closes) "menu.common.close-name" else "menu.common.back-name",
-                if (closes) "menu.common.close-lore" else "menu.common.back-lore", EventsView.Main, -1, width = 200), id = id)
+        val screen = PaperDialogScreen(styledTitle, body = bodies.map { it.copy(text = nativeText(it.text)) },
+            buttons = buttons, columns = columns, id = id)
+        // A direct command has no parent. The same command inside ARC retains the actual visited screen.
+        val closes = if (id == "events.main") !runtime.willReturnAfterShow(player, screen, escapeCloses(player))
+            else escapeCloses(player)
+        val exit = button(player, if (closes) "menu.common.close-name" else "menu.common.back-name",
+            if (closes) "menu.common.close-lore" else "menu.common.back-lore", EventsView.Main, -1, width = 200)
+        return if (id == "events.main") EventCatalogLayout.finish(screen, exit) else screen.copy(exitButton = exit)
     }
 
     private fun body(player: Player, nameKey: String, loreKey: String, values: Map<String, Component> = emptyMap()): PaperDialogBody {
@@ -554,16 +615,16 @@ internal class ArcEventsDialogMenu(
             NativeButtonRole.CLOSE -> PaperDialogActionId.of("close")
             else -> actionId(nameKey)
         }
-        return styledButton(player, nameKey, loreKey, role, id, values, width) { actor ->
+        return styledButton(player, locale.render(nameKey, player, values), loreKey, role, id, values, width) { actor ->
             if (slot >= 0 && role != NativeButtonRole.UNAVAILABLE) dispatch(actor, view, slot)
         }
     }
 
     private fun actionId(nameKey: String) = PaperDialogActionId.of("action_" + nameKey.replace(Regex("[^a-z0-9_]"), "_").take(38))
 
-    private fun styledButton(player: Player, nameKey: String, loreKey: String, role: NativeButtonRole, id: PaperDialogActionId,
+    private fun styledButton(player: Player, label: Component, loreKey: String, role: NativeButtonRole, id: PaperDialogActionId,
                              values: Map<String, Component>, width: Int, click: (Player) -> Unit): PaperDialogButton =
-        PaperDialogButton(id, nativeLabel(player, locale.render(nameKey, player, values), role),
+        PaperDialogButton(id, nativeLabel(player, label, role),
             tooltip = Component.join(JoinConfiguration.newlines(), nativeLore(loreKey, player, values)), width = width,
             closeDialogBeforeAction = role == NativeButtonRole.CLOSE,
             onClick = PaperDialogClickHandler { context -> if (context.player.isOnline) click(context.player) })

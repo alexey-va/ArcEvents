@@ -1534,6 +1534,9 @@ zombies:
     cost: '<icon> <#ffdf84><price>'
     short: '<icon> <#ff9383><price>'
 dialog:
+  root-guide: '<#e8dfd2>Pick a <#ffb277>mode<#e8dfd2> to see how to join.<newline>Open <#86dcf1>Rules<#e8dfd2> for objectives and controls.'
+  root-zombies: '<#ff9c82>Zombies'
+  root-zombies-practice: '<#ff9c82>Zombies · practice'
   root-status: '<#e8dfd2>Queued: <#ffffff><queue>   <#e8dfd2><availability>'
   ready: <#e8dfd2>No active match
   busy: <#ffb277>Match in progress

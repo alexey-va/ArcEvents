@@ -1,5 +1,6 @@
 package ru.ruscrafting.events.paper
 
+import ru.arc.paper.playerstate.PaperPlayerLoadout
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.title.Title
@@ -111,9 +112,7 @@ class ArcadeSession(
             check(builderArea?.readyFor(arena.spawns) != false) { "The builder practice floor changed during preparation" }
             mutationAttempted = true
             resetPlayer(player)
-            player.inventory.clear()
-            player.inventory.armorContents = arrayOfNulls(4)
-            player.inventory.setItemInOffHand(null)
+            PaperPlayerLoadout.replace(player)
             val point = if (preparing.mode == EventMode.BREACH)
                 BreachRound.spawn(requireNotNull(plugin.server.getWorld(arena.world)), preparing, player.uniqueId)
             else arena.spawnFor(slot, players.size)
@@ -506,8 +505,7 @@ class ArcadeSession(
         gadgets?.remove(player.uniqueId)
         clearWeaponState(player.uniqueId)
         player.gameMode = GameMode.SPECTATOR
-        player.inventory.clear()
-        player.inventory.setItemInOffHand(null)
+        PaperPlayerLoadout.replace(player)
         if (after.mode == EventMode.BREACH) {
             if (after.phase == MatchPhase.ACTIVE) player.sendEventMessage(locale.render("arcade.breach-out", player))
             onElimination(before, after, killer)
@@ -624,20 +622,26 @@ class ArcadeSession(
 
     private fun giveLoadout(player: Player) {
         val match = requireNotNull(current)
-        player.inventory.clear()
-        player.inventory.setItemInOffHand(null)
-        if (!match.mode.isRespawningPvp) return
-        val firearm = pvpFirearm(player.uniqueId)
-        if (firearm == null) player.inventory.setItem(0, items.arcadeKnife(player, match.matchId.toString()))
-        else {
-            player.inventory.setItem(0, firearms.firearmItem(firearm, player, match.matchId.toString()))
-            if (match.mode == EventMode.CROWN) {
-                player.inventory.setItem(1, items.crownGrenade(player, match.matchId.toString()))
-                player.inventory.setItem(2, items.crownMine(player, match.matchId.toString()))
-            }
-            val reserve = if (match.mode == EventMode.CROWN) 9..12 else 1..4
-            for (slot in reserve) player.inventory.setItem(slot, firearms.ammunition(player, match.matchId.toString(), 64))
+        if (!match.mode.isRespawningPvp) {
+            PaperPlayerLoadout.replace(player)
+            return
         }
+        val firearm = pvpFirearm(player.uniqueId)
+        val matchId = match.matchId.toString()
+        val loadout = buildMap {
+            if (firearm == null) {
+                put(0, items.arcadeKnife(player, matchId))
+            } else {
+                put(0, firearms.firearmItem(firearm, player, matchId))
+                if (match.mode == EventMode.CROWN) {
+                    put(1, items.crownGrenade(player, matchId))
+                    put(2, items.crownMine(player, matchId))
+                }
+                val reserve = if (match.mode == EventMode.CROWN) 9..12 else 1..4
+                for (slot in reserve) put(slot, firearms.ammunition(player, matchId, 64))
+            }
+        }
+        PaperPlayerLoadout.replace(player, loadout)
         player.inventory.heldItemSlot = 0
     }
 

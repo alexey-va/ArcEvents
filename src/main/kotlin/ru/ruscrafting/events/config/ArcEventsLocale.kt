@@ -170,6 +170,7 @@ class ArcEventsLocale(
             "arcade.zombies-title", "arcade.zombies-name", "arcade.zombies-guide-name", "arcade.zombies-hud", "arcade.zombies-dialog-unavailable", "arena.zombies.name",
             "arcade.zombies-solo-name", "arcade.zombies-team-name", "arcade.zombies-practice-name",
             "arcade.gungame-briefing", "arcade.disasters-briefing", "arcade.fishing-briefing", "arcade.zombies-briefing",
+            "dialog.root-guide", "dialog.root-zombies", "dialog.root-zombies-practice",
             "dialog.root-status", "dialog.ready", "dialog.busy", "dialog.unavailable", "dialog.working",
             "dialog.queue-facts", "dialog.queue-status", "dialog.ttt-overview", "dialog.ttt-map", "dialog.map",
             "dialog.gungame-overview", "dialog.disasters-overview", "dialog.zombies-overview", "dialog.fishing-overview",

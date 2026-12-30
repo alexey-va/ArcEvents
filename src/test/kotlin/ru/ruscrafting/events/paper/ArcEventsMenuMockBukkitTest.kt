@@ -10,6 +10,10 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import io.papermc.paper.connection.PlayerGameConnection
+import io.papermc.paper.event.player.PlayerCustomClickEvent
+import net.kyori.adventure.key.Key
+import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -18,8 +22,11 @@ import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.inventory.Inventory
+import org.bukkit.plugin.Plugin
 import ru.arc.core.PaperArcRuntime
 import ru.arc.core.Tasks
+import ru.arc.paper.menu.PaperDialogActionId
+import ru.arc.paper.menu.PaperDialogButton
 import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogRuntime
 import ru.arc.paper.menu.PaperDialogScreen
@@ -43,6 +50,75 @@ import java.util.concurrent.CompletableFuture
 import java.nio.file.Files
 
 class ArcEventsMenuMockBukkitTest : FunSpec({
+    test("events returns to the other plugin's activities dialog and respects direct entry and Close") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("EventsQA")
+            PaperArcRuntime.installScheduling(plugin)
+            val player = spyk(paper.addPlayer("HistoryQA"))
+            every { player.protocolVersion } returns MIN_DIALOG_PROTOCOL
+            every { player.closeDialog() } returns Unit
+            val root = Files.createTempDirectory("arcevents-root-navigation-")
+            try {
+                Files.writeString(root.resolve("config.yml"), "ui:\n  dialogs-enabled: true\n")
+                val settings = ArcEventsConfig.load(root)
+                val locale = ArcEventsLocale(root) { settings }
+                val service = mockk<ArcEventsService>(relaxed = true) {
+                    every { snapshot() } returns testSnapshot(2)
+                    every { modeUnavailable(any()) } returns null
+                }
+                lateinit var shown: PaperDialogScreen
+                lateinit var route: String
+                // MockBukkit cannot paint native dialogs. Capture only that final boundary, retaining Core history.
+                fun runtime(owner: Plugin): PaperDialogRuntime {
+                    val present: (org.bukkit.entity.Player, PaperDialogScreen, Any) -> Unit = { _, screen, registration ->
+                        shown = screen
+                        val nonce = registration.javaClass.getMethod("getNonce").invoke(registration)
+                        route = "${owner.name.lowercase()}:dialog/$nonce"
+                    }
+                    return PaperDialogRuntime::class.java.getDeclaredConstructor(Plugin::class.java, Function3::class.java)
+                        .apply { isAccessible = true }.newInstance(owner, present)
+                }
+                val connection = mockk<PlayerGameConnection> { every { this@mockk.player } returns player }
+                fun click(runtime: PaperDialogRuntime, action: String) {
+                    val key = Key.key("$route/$action")
+                    runtime.onCustomClick(mockk<PlayerCustomClickEvent> {
+                        every { commonConnection } returns connection
+                        every { identifier } returns key
+                        every { dialogResponseView } returns null
+                    })
+                }
+                var close = false
+                runtime(paper.createSimplePlugin("ActivitiesQA")).use { parent ->
+                    runtime(plugin).use { dialogs ->
+                        ArcEventsMenu(plugin, service, mockk(), locale, { settings }, ArcEventsMenuLayouts(root),
+                            escapeCloses = { close }, dialogs = dialogs).use { menu ->
+                            parent.openRoot(player, PaperDialogScreen(Component.text("Activities"), id = "help.activities",
+                                buttons = listOf(PaperDialogButton(PaperDialogActionId.of("events"), Component.text("Events")) {
+                                    menu.openRoot(player)
+                                })))
+                            repeat(3) {
+                                click(parent, "events")
+                                shown.id shouldBe "events.main"
+                                shown.exitButton!!.id.value shouldBe "back"
+                                click(dialogs, "back")
+                                shown.id shouldBe "help.activities"
+                            }
+                            verify(exactly = 0) { player.closeDialog() }
+                            close = true
+                            click(parent, "events")
+                            shown.exitButton!!.id.value shouldBe "close"
+                            click(dialogs, "close")
+                            dialogs.hasCurrentVisit(player) shouldBe false
+                            close = false
+                            menu.openRoot(player)
+                            shown.exitButton!!.id.value shouldBe "close"
+                        }
+                    }
+                }
+            } finally { Tasks.reset(); root.toFile().deleteRecursively() }
+        }
+    }
+
     test("unsafe hotbar swap is cancelled without dispatching the configured main action") {
         failOnUnsupportedMockBukkitOperation { MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ArcEventsMenuTest")

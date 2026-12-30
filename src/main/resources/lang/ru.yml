@@ -1534,6 +1534,9 @@ zombies:
     cost: '<icon> <#ffdf84><price>'
     short: '<icon> <#ff9383><price>'
 dialog:
+  root-guide: '<#e8dfd2>Выберите <#ffb277>режим<#e8dfd2>, чтобы узнать условия входа.<newline>В разделе <#86dcf1>Правила<#e8dfd2> — цель игры и управление.'
+  root-zombies: '<#ff9c82>Зомби'
+  root-zombies-practice: '<#ff9c82>Зомби · тренировка'
   root-status: '<#e8dfd2>В очереди: <#ffffff><queue>   <#e8dfd2><availability>'
   ready: <#e8dfd2>Матча пока нет
   busy: <#ffb277>Идёт матч

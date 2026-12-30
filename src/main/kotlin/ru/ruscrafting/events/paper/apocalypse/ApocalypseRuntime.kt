@@ -36,6 +36,7 @@ import ru.arc.paper.network.BackendTransfer
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.menu.PaperDialogRuntime
 import ru.arc.paper.chunk.PaperChunkTicketRegistry
+import ru.arc.paper.playerstate.PaperPlayerLoadout
 import ru.arc.paper.playerstate.PaperPlayerStateService
 import ru.arc.paper.playerstate.PaperPlayerStateCodec
 import ru.arc.paper.playerstate.PaperPlayerStateEnvelope
@@ -52,6 +53,7 @@ import ru.ruscrafting.events.paper.ArenaStagingFiles
 import ru.ruscrafting.events.paper.ArenaWorldPaths
 import ru.ruscrafting.events.paper.ARENA_TEMPLATE_MARKER
 import ru.ruscrafting.events.paper.TttFirearms
+import ru.ruscrafting.events.paper.applyChangedSlots
 import ru.ruscrafting.events.paper.canManageEventMenus
 import ru.ruscrafting.events.paper.isArcEventsCommandLabel
 import ru.ruscrafting.events.paper.eventTravelCommand
@@ -752,7 +754,7 @@ class ApocalypseRuntime internal constructor(
         val planned = Bukkit.createInventory(null, storage.size)
         planned.contents = storage.map { it?.clone() }.toTypedArray()
         if (planned.addItem(item).isNotEmpty()) return false
-        inventory.storageContents = planned.contents
+        inventory.applyChangedSlots(storage, planned.contents)
         plugin.logger.info("ArcEvents apocalypse admin-supply player=${player.uniqueId} world=${player.world.name} supply=$supply")
         return true
     }
@@ -1032,18 +1034,22 @@ class ApocalypseRuntime internal constructor(
                         if (record.expedition != null) playerStates.restoreAndVerify(player, record.expedition, target) { p, at -> p.teleport(at) }
                         else {
                             check(player.teleport(location(layout.spawn)))
-                            player.inventory.clear(); player.inventory.armorContents = arrayOfNulls(4)
-                            player.setItemOnCursor(null); player.inventory.setItemInOffHand(null)
+                            // CW's active Starter Kit: fire axe (42 wear), bread9, vaccine6, boots, mask, binoculars.
+                            val axe = ItemStack.of(Material.IRON_AXE).also { item -> item.editMeta(org.bukkit.inventory.meta.Damageable::class.java) { it.damage = 42 } }
+                            PaperPlayerLoadout.replace(player, mapOf(
+                                0 to axe,
+                                1 to ItemStack.of(Material.BREAD, 9),
+                                2 to vaccine().asQuantity(6),
+                                3 to ItemStack.of(Material.SPYGLASS),
+                            ))
+                            if (!player.itemOnCursor.isEmpty) player.setItemOnCursor(null)
                             player.gameMode = GameMode.SURVIVAL; player.allowFlight = false
                             player.health = player.getAttribute(Attribute.MAX_HEALTH)!!.value
                             player.foodLevel = 20; player.saturation = 5f
                             player.level = 0; player.exp = 0f; player.totalExperience = 0
                             player.activePotionEffects.forEach { player.removePotionEffect(it.type) }
-                            // CW's active Starter Kit: fire axe (42 wear), bread9, vaccine6, boots, mask, binoculars.
-                            val axe = ItemStack.of(Material.IRON_AXE).also { item -> item.editMeta(org.bukkit.inventory.meta.Damageable::class.java) { it.damage = 42 } }
                             player.inventory.boots = ItemStack.of(Material.IRON_BOOTS)
                             player.inventory.helmet = ItemStack.of(Material.LEATHER_HELMET)
-                            player.inventory.addItem(axe, ItemStack.of(Material.BREAD, 9), vaccine().asQuantity(6), ItemStack.of(Material.SPYGLASS))
                         }
                         // Only a completely applied loadout receives a native admission marker.
                         player.persistentDataContainer.remove(adminVisit)
